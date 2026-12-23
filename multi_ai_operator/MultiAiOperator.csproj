@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <ApplicationManifest>packaging\MultiAiOperator.exe.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="frame_observer/**/*.cs" />
+    <Compile Remove="realtime_screen_agent/**/*.cs" />
+    <Content Include="assets/cursors/skydive-black-blue-arrow.cur">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <TargetPath>assets/cursors/skydive-black-blue-arrow.cur</TargetPath>
+    </Content>
+    <Content Include="assets/cursors/skydive-black-blue-arrow-system32.cur">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <TargetPath>assets/cursors/skydive-black-blue-arrow-system32.cur</TargetPath>
+    </Content>
+    <Content Include="assets/cursors/skydive-black-blue-arrow-native32.cur">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <TargetPath>assets/cursors/skydive-black-blue-arrow-native32.cur</TargetPath>
+    </Content>
+  </ItemGroup>
+</Project>

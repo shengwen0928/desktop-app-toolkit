@@ -1,0 +1,18 @@
+# Build & runtime artifacts
+bin/
+obj/
+__pycache__/
+*.pyc
+*.pyo
+*.exe
+*.dll
+*.pdb
+*.log
+*.tmp
+.vs/
+node_modules/
+
+# Local secrets & runtime configs
+.env
+.env.*
+actors.json
