@@ -65,6 +65,11 @@ def main() -> int:
         "--emit-egui-rs", str(bridge / "src" / "ui_specs.rs"),
     ])
 
+    _run_step(toolkit_py, "egui-dialog-codegen", [
+        "--ui-ir", str(rep / "ui_spec_ir.json"),
+        "--output-rs", str(bridge / "src" / "generated_dialogs.rs"),
+    ])
+
     if args.target_tsv_dir is not None:
         _run_step(toolkit_py, "asset-i18n-sync", [
             "--unpacked-root", str(unpacked),
@@ -100,6 +105,7 @@ def main() -> int:
         "--target-workspace", str(target_ws),
         "--bridge-crate", str(bridge),
         "--output-plan", str(rep / "rust_parity_injection_plan.json"),
+        "--emit-runtime-store",
         "--verify-clippy",
     ])
     print("=== [parity-pipeline] COMPLETE ===", flush=True)

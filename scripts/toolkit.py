@@ -61,6 +61,7 @@ Routes a single command (`python toolkit.py <subcommand> ...`) across all evolve
   unpack-to-rust -> Generic Unpacked Desktop App -> Compilable Safe Rust Workspace compiler (`#![forbid(unsafe_code)]`, CAD assets, UI/dialogs, i18n, shaders, Managed C# IR, Native Ghidra IR).
   command-spec-extract -> Generic Command, SysVar & Stubbed-Option Parity Extractor & Rust Catalog Emitter.
   ui-spec-to-egui -> Generic PE DIALOGEX / DCL / CUIX Declarative UI IR & egui-Ready Rust Spec Generator.
+  egui-dialog-codegen -> Generic Interactive Dialog Renderer & State Code Generator (UI-backend-agnostic + optional egui adapter).
   asset-i18n-sync -> Generic Multi-Locale TSV Coverage Audit & Rust i18n Glossary Emitter.
   format-codec-bridge -> Generic Binary/Structured Format Specimen Auditor & Rust Magic-Byte Format Detector Emitter.
   algo-behavior-lifter -> Generic Subsystem Behavior & Algorithm Slice Lifter over unpacked Native + Managed IR.
@@ -131,6 +132,7 @@ ROUTES = {
     "unpack-to-rust": ("python", "transpile_unpacked_to_rust.py"),
     "command-spec-extract": ("python_module", "rust_generators.command_spec_extractor"),
     "ui-spec-to-egui": ("python_module", "rust_generators.ui_spec_to_egui"),
+    "egui-dialog-codegen": ("python_module", "rust_generators.egui_dialog_codegen"),
     "asset-i18n-sync": ("python_module", "rust_generators.asset_i18n_sync"),
     "format-codec-bridge": ("python_module", "rust_generators.format_codec_bridge"),
     "algo-behavior-lifter": ("python_module", "rust_generators.algo_behavior_lifter"),
