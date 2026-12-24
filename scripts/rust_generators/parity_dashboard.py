@@ -119,6 +119,14 @@ def _extract_aliases(data: Dict[str, Any]) -> Dict[str, Any]:
     if "baseline_delta" in data and data["baseline_delta"] is not None:
         bd = _require_dict(data, "baseline_delta", label)
         out["delta_resolved"] = _require_int(bd, "delta_resolved", f"{label}.baseline_delta")
+    if "unresolved_by_domain" in data and data["unresolved_by_domain"] is not None:
+        ubd = _require_dict(data, "unresolved_by_domain", label)
+        domains: Dict[str, int] = {}
+        for dom, info in ubd.items():
+            if not isinstance(info, dict):
+                raise ValueError(f"alias.unresolved_by_domain.{dom} must be an object")
+            domains[str(dom)] = _require_int(info, "alias_count", f"alias.unresolved_by_domain.{dom}")
+        out["unresolved_by_domain"] = domains
     return out
 
 
@@ -147,7 +155,7 @@ def _extract_dialogs(data: Dict[str, Any]) -> Dict[str, Any]:
     unwired_buttons = _require_int(data, "total_unwired_buttons", label)
     total = handled + unwired
     wired_pct = round((handled / total) * 100.0, 2) if total else 0.0
-    return {
+    out: Dict[str, Any] = {
         "handled_controls": handled,
         "unwired_controls": unwired,
         "total_controls": total,
@@ -155,6 +163,19 @@ def _extract_dialogs(data: Dict[str, Any]) -> Dict[str, Any]:
         "handled_buttons": handled_buttons,
         "unwired_buttons": unwired_buttons,
     }
+    if "closed_controls_since_baseline" in data and data["closed_controls_since_baseline"] is not None:
+        out["closed_controls_since_baseline"] = _require_int(data, "closed_controls_since_baseline", label)
+    if "closed_buttons_since_baseline" in data and data["closed_buttons_since_baseline"] is not None:
+        out["closed_buttons_since_baseline"] = _require_int(data, "closed_buttons_since_baseline", label)
+    if "unwired_by_group" in data and data["unwired_by_group"] is not None:
+        ubg = _require_dict(data, "unwired_by_group", label)
+        groups: Dict[str, int] = {}
+        for grp, info in ubg.items():
+            if not isinstance(info, dict):
+                raise ValueError(f"dialog.unwired_by_group.{grp} must be an object")
+            groups[str(grp)] = _require_int(info, "control_count", f"dialog.unwired_by_group.{grp}")
+        out["unwired_by_group"] = groups
+    return out
 
 
 def _extract_stubs(data: Dict[str, Any]) -> Dict[str, Any]:
@@ -235,14 +256,32 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
         )
     if "dialog_bindings" in sec:
         d = sec["dialog_bindings"]
+        delta_s = (
+            f", closed_controls={d['closed_controls_since_baseline']:+d}"
+            if "closed_controls_since_baseline" in d
+            else ""
+        )
         lines.append(
             f"| Dialog Controls | {d['handled_controls']}/{d['total_controls']} ({d['wired_pct']}%) | "
-            f"buttons={d['handled_buttons']}/{d['handled_buttons'] + d['unwired_buttons']}, unwired_controls={d['unwired_controls']} |"
+            f"buttons={d['handled_buttons']}/{d['handled_buttons'] + d['unwired_buttons']}, unwired_controls={d['unwired_controls']}{delta_s} |"
         )
     if "engine_stubs" in sec:
         st = sec["engine_stubs"]
         by_kind_cell = _escape_md_cell(json.dumps(st["by_kind"], ensure_ascii=False))
         lines.append(f"| Engine Stubs | {st['total_stubs']} remaining | {by_kind_cell} |")
+    action_lines: List[str] = []
+    if "dialog_bindings" in sec and sec["dialog_bindings"].get("unwired_by_group"):
+        top_groups = sorted(sec["dialog_bindings"]["unwired_by_group"].items(), key=lambda kv: (-kv[1], kv[0]))[:5]
+        action_lines.append(
+            "- **Top unwired dialog groups**: " + ", ".join(f"`{_escape_md_cell(k)}` ({v})" for k, v in top_groups)
+        )
+    if "command_aliases" in sec and sec["command_aliases"].get("unresolved_by_domain"):
+        top_domains = sorted(sec["command_aliases"]["unresolved_by_domain"].items(), key=lambda kv: (-kv[1], kv[0]))[:5]
+        action_lines.append(
+            "- **Top unresolved alias domains**: " + ", ".join(f"`{_escape_md_cell(k)}` ({v})" for k, v in top_domains)
+        )
+    if action_lines:
+        lines.extend(["", "## Action Plan", ""] + action_lines)
     lines.append("")
     return "\n".join(lines)
 
