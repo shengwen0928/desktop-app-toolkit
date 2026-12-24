@@ -30,8 +30,10 @@ FN_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_][A
 CODE_EXTS = {".rs", ".py", ".ts", ".tsx", ".js", ".cpp", ".cc", ".c", ".h", ".hpp", ".cs"}
 
 
-def strip_comments(line: str, is_python: bool, in_block_comment: bool) -> tuple[str, bool]:
+def strip_comments(line: str, ext: str, in_block_comment: bool) -> tuple[str, bool]:
     """Strip comments while preserving string literals; returns (code_only, in_block_comment)."""
+    is_python = ext == ".py"
+    allow_single_quote_str = ext in {".py", ".js", ".ts", ".tsx"}
     out: List[str] = []
     i = 0
     n = len(line)
@@ -55,7 +57,7 @@ def strip_comments(line: str, is_python: bool, in_block_comment: bool) -> tuple[
                 in_str = None
             i += 1
             continue
-        if ch in ('"', "'"):
+        if ch == '"' or (allow_single_quote_str and ch == "'"):
             in_str = ch
             out.append(ch)
             i += 1
@@ -94,13 +96,14 @@ def scan_directory(source_dir: Path, include_tests: bool, exclude_dirs: List[str
             lines = f.read_text(encoding="utf-8", errors="ignore").splitlines()
         except OSError:
             continue
-        is_python = f.suffix.lower() == ".py"
+        ext = f.suffix.lower()
+        is_python = ext == ".py"
         current_fn = "<module>"
         in_block_comment = False
         cfg_test_pending = False
         cfg_test_depth = 0
         for idx, line in enumerate(lines, start=1):
-            code, in_block_comment = strip_comments(line, is_python, in_block_comment)
+            code, in_block_comment = strip_comments(line, ext, in_block_comment)
             stripped = code.strip()
             if not include_tests and not is_python:
                 if cfg_test_depth > 0:
@@ -120,7 +123,16 @@ def scan_directory(source_dir: Path, include_tests: bool, exclude_dirs: List[str
                         cfg_test_pending = False
                     continue
                 if stripped.startswith("#[cfg(test)]"):
-                    cfg_test_pending = True
+                    rest = stripped[len("#[cfg(test)]"):].strip()
+                    if rest:
+                        opens = rest.count("{")
+                        closes = rest.count("}")
+                        if opens > 0:
+                            cfg_test_depth = max(0, opens - closes)
+                        elif ";" not in rest:
+                            cfg_test_pending = True
+                    else:
+                        cfg_test_pending = True
                     continue
             if not stripped:
                 continue
@@ -175,7 +187,11 @@ def main(argv: List[str] | None = None) -> int:
         except (OSError, json.JSONDecodeError) as exc:
             print(f"error: invalid baseline JSON ({base_path}): {exc}", file=sys.stderr)
             return 2
-        base_total = int(base_data.get("total_stubs", 0))
+        total_val = base_data.get("total_stubs") if isinstance(base_data, dict) else None
+        if not isinstance(total_val, int) or isinstance(total_val, bool):
+            print(f"error: baseline JSON must be an object with integer 'total_stubs': {base_path}", file=sys.stderr)
+            return 2
+        base_total = int(total_val)
         report["baseline_total_stubs"] = base_total
         report["closed_since_baseline"] = base_total - len(findings)
 
