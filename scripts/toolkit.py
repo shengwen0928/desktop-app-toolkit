@@ -57,6 +57,7 @@ Routes a single command (`python toolkit.py <subcommand> ...`) across all evolve
   csmap-csd-extract -> OSGeo CS-Map compiled coordinate-system dictionary (.CSD) binary struct decoder (Ellipsoids, Datums, Coordsys, Transforms, Categories).
   asar-extract -> Pure-Python Electron ASAR archive unpacker with SHA-256 provenance and path-traversal protection.
   lmdb-extract -> Pure-Python read-only LMDB (`data.mdb`) B+tree database dumper with SHA-256 provenance.
+  deflate-dat-extract -> Generic BitRock InstallBuilder / raw-deflate `.dat` container decompressor with UTF-8/UTF-16 XML decoding.
   external-unpack -> Multi-root SHA-256 deduplicated external desktop component unpacker (PE rsrc, pkg Node overlay, Managed .NET, DWG/DWT, CUIX, COM TLB, CHM, ZIP/ADSKLIB, SQLite, text).
   native-forwarder-markers -> Cross-audit Ghidra marker comments against declared PE forwarded exports; supplemental, not semantic recovery.
   ghidra-resource-refs -> Literal resource-ID candidate index over exported Ghidra function text.
@@ -116,6 +117,7 @@ ROUTES = {
     "csmap-csd-extract": ("python", "extract_csmap_csd.py"),
     "asar-extract": ("python", "extract_asar_archives.py"),
     "lmdb-extract": ("python", "extract_lmdb_database.py"),
+    "deflate-dat-extract": ("python", "extract_deflate_dat.py"),
     "external-unpack": ("python", "unpack_external_components.py"),
     "mnr-extract": ("python", "extract_autocad_mnr_icons.py"),
     "pkg-node-extract": ("python", "extract_pkg_node_overlay.py"),

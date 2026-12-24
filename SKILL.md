@@ -84,6 +84,7 @@ python ...\toolkit.py source-asset-index --coverage-report "<coverage.json>" --o
 python ...\toolkit.py csmap-csd-extract --input-dir "<geospatial_dir>" --output-dir "<out>" --manifest "<csd_manifest.json>"
 python ...\toolkit.py asar-extract --input-dir "<electron_dir>" --output-dir "<out>" --manifest "<asar_manifest.json>"
 python ...\toolkit.py lmdb-extract --input "<data.mdb>" --output "<lmdb_dump.json>"
+python ...\toolkit.py deflate-dat-extract --input "<uninstall.dat>" --output-dir "<out>" --manifest "<dat_manifest.json>"
 python ...\toolkit.py native-decompile-large --binary "<big.dll>" --source-root "<src>" --output-root "<out>" --project-dir "<proj>" --project-name "<name>" --manifest "<route_run.json>" --max-memory 14G --threads 6
 python ...\toolkit.py native-decompile-recover --route-manifest "<ghidra_run.json>" --project-search-root "<proj_root>" --fallback-project-root "<fb_proj>" --output-root "<out>" --manifest "<rec_run.json>" --workers 2
 python ...\toolkit.py native-decompile-queue --queue-json "<external_native_queue.json>" --output-root "<out>" --project-root "<proj>" --manifest "<ext_ghidra.json>" --ghidra-install "<ghidra>" --workers 2 --threads 2 --max-memory 4G
