@@ -1,0 +1,10 @@
+{
+  "version": 2,
+  "dgSpecHash": "cq/DvFJl7y8=",
+  "success": true,
+  "projectFilePath": "D:\\aiwcad-private\\toolkit-evolution\\desktop-app-toolkit\\codex_session_agent\\CodexSessionAgent.csproj",
+  "expectedPackageFiles": [
+    "C:\\Users\\ad565\\.nuget\\packages\\microsoft.windows.sdk.net.ref\\10.0.19041.56\\microsoft.windows.sdk.net.ref.10.0.19041.56.nupkg.sha512"
+  ],
+  "logs": []
+}

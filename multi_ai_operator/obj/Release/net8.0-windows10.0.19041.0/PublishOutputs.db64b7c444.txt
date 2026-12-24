@@ -1,0 +1,7 @@
+D:\aiwcad-private\work\operator-heart-cursor-publish-20261221\MultiAiOperator.exe
+D:\aiwcad-private\work\operator-heart-cursor-publish-20261221\MultiAiOperator.dll
+D:\aiwcad-private\work\operator-heart-cursor-publish-20261221\MultiAiOperator.deps.json
+D:\aiwcad-private\work\operator-heart-cursor-publish-20261221\MultiAiOperator.runtimeconfig.json
+D:\aiwcad-private\work\operator-heart-cursor-publish-20261221\MultiAiOperator.pdb
+D:\aiwcad-private\work\operator-heart-cursor-publish-20261221\Microsoft.Windows.SDK.NET.dll
+D:\aiwcad-private\work\operator-heart-cursor-publish-20261221\WinRT.Runtime.dll

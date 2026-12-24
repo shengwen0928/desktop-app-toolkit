@@ -95,6 +95,7 @@ python ...\toolkit.py command-codegen --parity-json "<cmd_gap.json>" --output-rs
 python ...\toolkit.py ui-spec-to-egui --unpacked-root "<unpacked_root>" --source-root "<app_root>" --output-ir "<ui_ir.json>" --emit-egui-rs "<ui_specs.rs>"
 python ...\toolkit.py egui-dialog-codegen --ui-ir "<ui_ir.json>" --output-rs "<generated_dialogs.rs>" [--with-egui-adapter]
 python ...\toolkit.py cuix-icon-map --cuix-dir "<cuix_unpacked_dir>" --dark-icon-dir "<dark_icons>" --light-icon-dir "<light_icons>" --output-json "<cuix_icon_map.json>" --emit-rust "<generated_cuix_icons.rs>"
+python ...\toolkit.py cuix-ribbon-codegen --cuix-dir "<cuix_unpacked_dir>" --icon-map-json "<cuix_icon_map.json>" --output-json "<ribbon_tree.json>" --emit-rust "<generated_ribbon_tree.rs>"
 python ...\toolkit.py icon-atlas-packager --cuix-map-json "<cuix_icon_map.json>" --dark-icon-dir "<dark_icons>" --light-icon-dir "<light_icons>" --out-icons-dir "<out_png_dir>" --output-manifest "<icon_atlas.json>" --emit-rust "<parity_icon_atlas.rs>"
 python ...\toolkit.py pe-rsrc-dialog-batch --source-root "<app_root>" --output-root "<fresh_pe_rsrc_dir>" --manifest "<pe_dialog_batch.json>" --workers 8
 python ...\toolkit.py binary-asset-rust --source-root "<app_root>" --output-report "<bin_assets.json>" --emit-rust "<generated_binary_assets.rs>"

@@ -1,0 +1,10 @@
+{
+  "version": 2,
+  "dgSpecHash": "qR83Bo/fUVc=",
+  "success": true,
+  "projectFilePath": "D:\\aiwcad-private\\toolkit-evolution\\desktop-app-toolkit\\multi_ai_operator\\realtime_screen_agent\\RealtimeScreenAgent.csproj",
+  "expectedPackageFiles": [
+    "C:\\Users\\ad565\\.nuget\\packages\\microsoft.windows.sdk.net.ref\\10.0.19041.56\\microsoft.windows.sdk.net.ref.10.0.19041.56.nupkg.sha512"
+  ],
+  "logs": []
+}

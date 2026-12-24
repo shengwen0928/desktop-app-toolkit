@@ -135,6 +135,7 @@ def emit_parity_facade_rs(bridge_crate: Path) -> dict[str, Any]:
         "generated_cuix_icons",
         "generated_dialogs",
         "generated_entity_schema",
+        "generated_ribbon_tree",
         "generated_shaders_wgsl",
         "i18n_glossary",
         "parity_facade",

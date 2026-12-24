@@ -1,0 +1,149 @@
+{
+  "format": 1,
+  "restore": {
+    "D:\\aiwcad-private\\toolkit-evolution\\desktop-app-toolkit\\multi_ai_operator\\realtime_screen_agent\\RealtimeScreenAgent.csproj": {}
+  },
+  "projects": {
+    "D:\\aiwcad-private\\toolkit-evolution\\desktop-app-toolkit\\multi_ai_operator\\MultiAiOperator.csproj": {
+      "version": "1.0.0",
+      "restore": {
+        "projectUniqueName": "D:\\aiwcad-private\\toolkit-evolution\\desktop-app-toolkit\\multi_ai_operator\\MultiAiOperator.csproj",
+        "projectName": "MultiAiOperator",
+        "projectPath": "D:\\aiwcad-private\\toolkit-evolution\\desktop-app-toolkit\\multi_ai_operator\\MultiAiOperator.csproj",
+        "packagesPath": "C:\\Users\\ad565\\.nuget\\packages\\",
+        "outputPath": "D:\\aiwcad-private\\toolkit-evolution\\desktop-app-toolkit\\multi_ai_operator\\obj\\",
+        "projectStyle": "PackageReference",
+        "configFilePaths": [
+          "C:\\Users\\ad565\\AppData\\Roaming\\NuGet\\NuGet.Config"
+        ],
+        "originalTargetFrameworks": [
+          "net8.0-windows10.0.19041.0"
+        ],
+        "sources": {
+          "https://api.nuget.org/v3/index.json": {}
+        },
+        "frameworks": {
+          "net8.0-windows10.0.19041": {
+            "targetAlias": "net8.0-windows10.0.19041.0",
+            "projectReferences": {}
+          }
+        },
+        "warningProperties": {
+          "warnAsError": [
+            "NU1605"
+          ]
+        },
+        "restoreAuditProperties": {
+          "enableAudit": "true",
+          "auditLevel": "low",
+          "auditMode": "direct"
+        }
+      },
+      "frameworks": {
+        "net8.0-windows10.0.19041": {
+          "targetAlias": "net8.0-windows10.0.19041.0",
+          "imports": [
+            "net461",
+            "net462",
+            "net47",
+            "net471",
+            "net472",
+            "net48",
+            "net481"
+          ],
+          "assetTargetFallback": true,
+          "warn": true,
+          "downloadDependencies": [
+            {
+              "name": "Microsoft.Windows.SDK.NET.Ref",
+              "version": "[10.0.19041.56, 10.0.19041.56]"
+            }
+          ],
+          "frameworkReferences": {
+            "Microsoft.NETCore.App": {
+              "privateAssets": "all"
+            },
+            "Microsoft.Windows.SDK.NET.Ref": {
+              "privateAssets": "all"
+            },
+            "Microsoft.WindowsDesktop.App": {
+              "privateAssets": "none"
+            }
+          },
+          "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\8.0.428/PortableRuntimeIdentifierGraph.json"
+        }
+      }
+    },
+    "D:\\aiwcad-private\\toolkit-evolution\\desktop-app-toolkit\\multi_ai_operator\\realtime_screen_agent\\RealtimeScreenAgent.csproj": {
+      "version": "1.0.0",
+      "restore": {
+        "projectUniqueName": "D:\\aiwcad-private\\toolkit-evolution\\desktop-app-toolkit\\multi_ai_operator\\realtime_screen_agent\\RealtimeScreenAgent.csproj",
+        "projectName": "RealtimeScreenAgent",
+        "projectPath": "D:\\aiwcad-private\\toolkit-evolution\\desktop-app-toolkit\\multi_ai_operator\\realtime_screen_agent\\RealtimeScreenAgent.csproj",
+        "packagesPath": "C:\\Users\\ad565\\.nuget\\packages\\",
+        "outputPath": "D:\\aiwcad-private\\toolkit-evolution\\desktop-app-toolkit\\multi_ai_operator\\realtime_screen_agent\\obj\\",
+        "projectStyle": "PackageReference",
+        "configFilePaths": [
+          "C:\\Users\\ad565\\AppData\\Roaming\\NuGet\\NuGet.Config"
+        ],
+        "originalTargetFrameworks": [
+          "net8.0-windows10.0.19041.0"
+        ],
+        "sources": {
+          "https://api.nuget.org/v3/index.json": {}
+        },
+        "frameworks": {
+          "net8.0-windows10.0.19041": {
+            "targetAlias": "net8.0-windows10.0.19041.0",
+            "projectReferences": {
+              "D:\\aiwcad-private\\toolkit-evolution\\desktop-app-toolkit\\multi_ai_operator\\MultiAiOperator.csproj": {
+                "projectPath": "D:\\aiwcad-private\\toolkit-evolution\\desktop-app-toolkit\\multi_ai_operator\\MultiAiOperator.csproj"
+              }
+            }
+          }
+        },
+        "warningProperties": {
+          "warnAsError": [
+            "NU1605"
+          ]
+        },
+        "restoreAuditProperties": {
+          "enableAudit": "true",
+          "auditLevel": "low",
+          "auditMode": "direct"
+        }
+      },
+      "frameworks": {
+        "net8.0-windows10.0.19041": {
+          "targetAlias": "net8.0-windows10.0.19041.0",
+          "imports": [
+            "net461",
+            "net462",
+            "net47",
+            "net471",
+            "net472",
+            "net48",
+            "net481"
+          ],
+          "assetTargetFallback": true,
+          "warn": true,
+          "downloadDependencies": [
+            {
+              "name": "Microsoft.Windows.SDK.NET.Ref",
+              "version": "[10.0.19041.56, 10.0.19041.56]"
+            }
+          ],
+          "frameworkReferences": {
+            "Microsoft.NETCore.App": {
+              "privateAssets": "all"
+            },
+            "Microsoft.Windows.SDK.NET.Ref": {
+              "privateAssets": "all"
+            }
+          },
+          "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\8.0.428/PortableRuntimeIdentifierGraph.json"
+        }
+      }
+    }
+  }
+}

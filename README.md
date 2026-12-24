@@ -1,6 +1,6 @@
 # Toolkit 實機對標版本鏡像
 
-此目錄保存安裝於 `<TOOLKIT_DIR>` 的相關版本，以便 AIWCAD 倉庫追蹤通用工具演進。執行工具時以該技能目錄為準；此鏡像不自動同步。
+此目錄保存安裝於 `C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit` 的相關版本，以便 AIWCAD 倉庫追蹤通用工具演進。執行工具時以該技能目錄為準；此鏡像不自動同步。
 
 本次能力更新：
 - 可用 PID 或 HWND 精確指定參考程式與候選程式；檢查 HWND/PID 關係，防止同名程序誤選。
@@ -24,7 +24,7 @@
 
 本次能力更新（2026-12-19）：稽核 `universal_full_compiler.py` 發現舊預設會產生並啟動合成應用殼、ARX 外掛及 DWG/DXF，並執行命令／選單／快捷鍵矩陣與其他探針。一次對真實解包來源的中斷執行已意外跑到這些探針；結果已排除於準確度證據，事件紀錄見 `docs/toolkit-evolution/interrupted-full-compiler-probes-2026-12-19.md`。現已將探針改為明確 opt-in，預設只編譯來源抽取函式庫、不產生或啟動合成 app shell，且略過狀態與編譯錯誤分開記錄。這些護欄尚未經新的完整來源建置驗證；不得把 Rust 編譯成功等同功能或視覺等價。
 
-本次能力更新（2026-12-19）：將 `audit_unpack_coverage.py` 升級為 `unpack-coverage-v2`，分開輸出相對路徑命中、跨目錄同名、跨目錄 SHA-256 相同與未映射相對路徑；刪除重複來源雜湊讀取。以實際 AutoCAD 2027 安裝樹對 `<UNPACKED_ROOT>` 稽核：來源 2,614 檔、輸出 17,716 檔、4 個相對路徑且 SHA-256 相同、567 個跨目錄 SHA-256 相同。因解包重新分層且許多二進位被反編譯，這不代表 567/2614 是完整度分數；逐容器／資源 ID 對帳仍缺。詳見 `docs/toolkit-evolution/autocad-unpack-coverage-2026-12-19.md`。
+本次能力更新（2026-12-19）：將 `audit_unpack_coverage.py` 升級為 `unpack-coverage-v2`，分開輸出相對路徑命中、跨目錄同名、跨目錄 SHA-256 相同與未映射相對路徑；刪除重複來源雜湊讀取。以實際 AutoCAD 2027 安裝樹對 `D:\AutoCAD2027_unpacked` 稽核：來源 2,614 檔、輸出 17,716 檔、4 個相對路徑且 SHA-256 相同、567 個跨目錄 SHA-256 相同。因解包重新分層且許多二進位被反編譯，這不代表 567/2614 是完整度分數；逐容器／資源 ID 對帳仍缺。詳見 `docs/toolkit-evolution/autocad-unpack-coverage-2026-12-19.md`。
 
 全 PE 資源葉位元組盤點工具 `scripts/audit_pe_resource_coverage.py` 已新增，用來源資源 payload SHA-256 對整個解包輸出樹做精確命中索引，並可將全部 payload 無損匯入一個全新補充目錄、逐檔驗證 hash；模組 SHA-256 與資源 ID 路徑一併進入 manifest，`--verify-existing-dump` 可安全重驗且不寫入 payload。實際 AutoCAD 2027 資源補充包已匯出 23,567 個 payload（103,543,496 bytes），重驗全數 hash 相符。它與 dialog/menu manifest 對帳互補：前者涵蓋所有 PE 資源葉原始位元組，後者核對特定 manifest 的解析語義。SHA-256 未命中不表示資料遺失，轉換資產仍須做格式專屬來源對帳。實際執行結果記錄於 `docs/toolkit-evolution/autocad-unpack-coverage-2026-12-19.md`。
 
@@ -44,7 +44,7 @@
 
 本次能力更新（2026-12-19）：新增 `audit_font_metadata.py` 並加入 `toolkit.py font-audit` 路由；以 AutoCAD 真實來源解析 162 個 WOFF2、30 個 OTF、8 個 TTF，200/200 成功、解析錯誤 0。逐檔輸出名稱、字型表、glyph 數、cmap 範圍、字重、變體軸及來源 SHA-256；辨識出 25 個 family 名稱。此為字型 metadata／字元覆蓋盤點，不抽取全部 glyph 實作，也不證明文字 shaping、fallback、rasterization 或 UI 字型等價。`fontTools` 4.63.0 與 Brotli 1.2.1 使用當前環境已安裝版本，未安裝新套件；完整 manifest `outputs/unpack-audit-2026-12-19/font-metadata-real-source-2026-12-19.json`。
 
-本次能力更新（2026-12-19）：`supplement_exact_source_files.py` 新增 `--include-no-extension`，使明確副檔名篩選可涵蓋無副檔名來源。以 AutoCAD 2027 真實安裝來源 2,614 檔對 `<UNPACKED_ROOT>` 全樹比對，先前已有 1,044 個位元組精確副本，將缺少的 1,570 檔（1,487,351,344 bytes）補入全新 `source_files_exact_supplement_all_20261219` 目錄並逐檔驗證；之後 `audit_unpack_coverage.py --sha256` 全樹重核為 2,614/2,614 來源檔存在精確 SHA-256 副本。這是原始來源位元組保存，不代表容器內資源、程式語義或應用功能均已解出；整體完整性仍為 `NOT_PROVEN`。詳見 `outputs/unpack-audit-2026-12-19/source-byte-supplement-review-2026-12-19.md`。
+本次能力更新（2026-12-19）：`supplement_exact_source_files.py` 新增 `--include-no-extension`，使明確副檔名篩選可涵蓋無副檔名來源。以 AutoCAD 2027 真實安裝來源 2,614 檔對 `D:\AutoCAD2027_unpacked` 全樹比對，先前已有 1,044 個位元組精確副本，將缺少的 1,570 檔（1,487,351,344 bytes）補入全新 `source_files_exact_supplement_all_20261219` 目錄並逐檔驗證；之後 `audit_unpack_coverage.py --sha256` 全樹重核為 2,614/2,614 來源檔存在精確 SHA-256 副本。這是原始來源位元組保存，不代表容器內資源、程式語義或應用功能均已解出；整體完整性仍為 `NOT_PROVEN`。詳見 `outputs/unpack-audit-2026-12-19/source-byte-supplement-review-2026-12-19.md`。
 
 本次能力更新（2026-12-20）：新增通用唯讀 `manifest-reconcile`，以完整正規化路徑連接兩份 JSON 檔案清單，對照版本來源大小／SHA-256 並重新雜湊真實安裝目標，可依套件欄位和 VFS 前綴篩選。使用真實 AutoCAD 2027 baseline／1.1.1 shared package manifests 產生 709 路徑的對照；結果為 660 exact、46 hash mismatch、3 size mismatch。此能力只提供位元組來源對帳，不解釋安裝差異、不證明語義或功能等價；未執行合成測試。
 
@@ -62,4 +62,4 @@
 
 本次實際來源追查（2026-12-20）：desktop-app-toolkit 既有 `font-audit` 解析 AutoCAD shared 套件兩組 installed/update 字型，發現已安裝 AIGDT 1.006/143 glyph 對更新包 1.005/139 glyph；AMGDT 1.002/124 glyph/122 Unicode 字元對更新包 1.001/103 glyph/101 Unicode 字元。這是字型內部 metadata 觀察，不是 glyph 外形、字型 fallback 或實際畫面等價證明；來源差異原因仍未確認。逐檔記錄在 `docs/toolkit-evolution/autocad-acadshared-font-installed-update-metadata-reconciliation-2026-12-20.json`。
 
-本次能力更新（2026-12-19）：新增通用 ZIP 成員逐筆對帳／抽取器 `extract_zip_containers.py` 並加入已安裝技能包 `toolkit.py zip-extract` 路由。從 AutoCAD 真實來源簽章識別 8 個 ZIP 結構封裝（6 個 CUIX、1 個 XPS、1 個 OGSF），2,737 個成員均以 CRC、SHA-256、大小及現有輸出逐項對帳；70 個成員已存在位元組完全相同輸出，另外 2,667 個缺失成員（21,209,405 bytes）抽至 `<UNPACKED_ROOT>\zip_container_members_all_20261219`，之後逐筆從來源封裝回讀比對，2,737/2,737 成功、錯誤 0。主 `acad.CUIX` 的 4 個缺失成員另見 `outputs/unpack-audit-2026-12-19/cuix-member-extraction-review-2026-12-19.md`。工具保留來源封裝相對路徑和內部成員路徑，拒絕危險路徑及特殊成員。這只證明目前這 8 個 ZIP 結構封裝的成員位元組對帳，不推廣到其他容器或 UI 行為；全量 manifest `outputs/unpack-audit-2026-12-19/zip-member-extraction-all-2026-12-19.json`。
+本次能力更新（2026-12-19）：新增通用 ZIP 成員逐筆對帳／抽取器 `extract_zip_containers.py` 並加入已安裝技能包 `toolkit.py zip-extract` 路由。從 AutoCAD 真實來源簽章識別 8 個 ZIP 結構封裝（6 個 CUIX、1 個 XPS、1 個 OGSF），2,737 個成員均以 CRC、SHA-256、大小及現有輸出逐項對帳；70 個成員已存在位元組完全相同輸出，另外 2,667 個缺失成員（21,209,405 bytes）抽至 `D:\AutoCAD2027_unpacked\zip_container_members_all_20261219`，之後逐筆從來源封裝回讀比對，2,737/2,737 成功、錯誤 0。主 `acad.CUIX` 的 4 個缺失成員另見 `outputs/unpack-audit-2026-12-19/cuix-member-extraction-review-2026-12-19.md`。工具保留來源封裝相對路徑和內部成員路徑，拒絕危險路徑及特殊成員。這只證明目前這 8 個 ZIP 結構封裝的成員位元組對帳，不推廣到其他容器或 UI 行為；全量 manifest `outputs/unpack-audit-2026-12-19/zip-member-extraction-all-2026-12-19.json`。
