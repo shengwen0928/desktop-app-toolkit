@@ -198,7 +198,11 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
     sec = dashboard["sections"]
     if "real_corpus" in sec:
         c = sec["real_corpus"]
-        delta_s = f", delta={c['delta_roundtrip_lossless']:+d}" if "delta_roundtrip_lossless" in c else ""
+        delta_s = (
+            f", lossless_delta={c['delta_roundtrip_lossless']:+d}, drifted_delta={c['delta_roundtrip_drifted_files']:+d}"
+            if "delta_roundtrip_lossless" in c and "delta_roundtrip_drifted_files" in c
+            else ""
+        )
         lines.append(
             f"| Real File Corpus | {c['roundtrip_lossless']}/{c['roundtrip_attempted']} lossless ({c['roundtrip_lossless_pct']}%) | "
             f"Inspect {c['inspect_passed']}/{c['total_files']} ({c['inspect_pass_pct']}%), drifted={c['roundtrip_drifted_files']}{delta_s} |"
