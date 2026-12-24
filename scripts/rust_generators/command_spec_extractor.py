@@ -142,10 +142,35 @@ def extract_source_specs(unpacked_root: Path, source_root: Path) -> dict[str, An
     }
 
 
-def _classify_default_rust(raw: str) -> str:
+def _classify_default_rust(raw: str, data_type: str = "") -> str:
     s = raw.strip().strip('"').strip("'")
+    dt = data_type.strip().lower()
     if not s:
         return 'DefaultSysVarValue::Text("")'
+    if "integer" in dt or dt in ("int", "short", "long", "switch"):
+        cleaned = s.replace(",", "").replace(" ", "")
+        try:
+            iv = int(cleaned)
+            if -9_000_000_000_000_000_000 <= iv <= 9_000_000_000_000_000_000:
+                return f"DefaultSysVarValue::Int({iv})"
+        except ValueError:
+            pass
+    if "point" in dt or "2d" in dt or "3d" in dt:
+        if "," in s:
+            parts = [p.strip() for p in s.split(",")]
+            if len(parts) in (2, 3):
+                try:
+                    nums = [float(p) for p in parts]
+                    if all(n == n and abs(n) < 1e300 for n in nums):
+                        rx = repr(nums[0])
+                        ry = repr(nums[1])
+                        if "." not in rx and "e" not in rx and "E" not in rx:
+                            rx += ".0"
+                        if "." not in ry and "e" not in ry and "E" not in ry:
+                            ry += ".0"
+                        return f"DefaultSysVarValue::Point({rx}, {ry})"
+                except ValueError:
+                    pass
     try:
         iv = int(s)
         if -2_147_483_648 <= iv <= 2_147_483_647:
@@ -181,6 +206,7 @@ def emit_parity_rust(
         "    Int(i64),",
         "    Real(f64),",
         "    Text(&'static str),",
+        "    Point(f64, f64),",
         "}",
         "",
         "/// System variable present in the unpacked source application but missing from target runtime.",
@@ -215,7 +241,7 @@ def emit_parity_rust(
             f"    MissingSysVarSpec {{ name: {rust_str(sv['name'])}, "
             f"data_type: {rust_str(sv['data_type'])}, "
             f"storage: {rust_str(sv['storage'])}, "
-            f"default_value: {_classify_default_rust(sv['default_value'])}, "
+            f"default_value: {_classify_default_rust(sv['default_value'], sv['data_type'])}, "
             f"description: {rust_str(sv['description'][:240])} }},"
         )
     lines += [

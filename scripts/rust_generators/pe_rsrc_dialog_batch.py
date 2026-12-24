@@ -97,7 +97,8 @@ def main() -> int:
     args.manifest.parent.mkdir(parents=True, exist_ok=True)
     args.manifest.write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(json.dumps(summary, indent=2, ensure_ascii=False))
-    return 0
+    unexpected_errors = [e for e in err_files if not str(e.get("error", "")).startswith("Not a PE file:")]
+    return 1 if unexpected_errors else 0
 
 
 if __name__ == "__main__":
