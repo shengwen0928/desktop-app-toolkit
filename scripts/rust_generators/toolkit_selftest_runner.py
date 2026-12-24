@@ -38,6 +38,7 @@ def run_all(toolkit_root: Path) -> tuple[int, Dict[str, Any]]:
         ("portability_audit", [sys.executable, str(toolkit_py), "portability-audit", "--root", str(toolkit_root), "--scripts-only", "--fail-on-hardcoded"]),
         ("dialog_binding_auditor_selftest", [sys.executable, str(toolkit_py), "dialog-binding-auditor", "--self-test"]),
         ("stub_closure_auditor_selftest", [sys.executable, str(toolkit_py), "stub-closure-auditor", "--self-test"]),
+        ("icon_parity_sync_selftest", [sys.executable, str(toolkit_py), "icon-parity-sync", "--self-test"]),
     ]
 
     all_ok = len(syntax_errors) == 0 and len(py_files) > 0
