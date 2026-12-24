@@ -99,6 +99,7 @@ python ...\toolkit.py cuix-ribbon-codegen --cuix-dir "<cuix_unpacked_dir>" --ico
 python ...\toolkit.py icon-atlas-packager --cuix-map-json "<cuix_icon_map.json>" --dark-icon-dir "<dark_icons>" --light-icon-dir "<light_icons>" --out-icons-dir "<out_png_dir>" --output-manifest "<icon_atlas.json>" --emit-rust "<parity_icon_atlas.rs>"
 python ...\toolkit.py icon-parity-sync --target-icons-dir "<target_icons_dir>" --unpacked-icons-dir "<unpacked_icons_dir>" --source-dirs "<ui_src_dir>" --sync-missing --fallback-opposite-theme --report "<icon_parity_audit.json>"
 python ...\toolkit.py stub-closure-auditor --source-dir "<engine_src_dir>" --output-report "<stub_baseline.json>"
+python ...\toolkit.py dialog-binding-auditor --source-dir "<ui_options_dir>" [--baseline "<prev_report.json>"] --output-report "<ui_dead_buttons.json>" # exits 2 if --baseline is missing or malformed
 python ...\toolkit.py pe-rsrc-dialog-batch --source-root "<app_root>" --output-root "<fresh_pe_rsrc_dir>" --manifest "<pe_dialog_batch.json>" --workers 8
 python ...\toolkit.py binary-asset-rust --source-root "<app_root>" --output-report "<bin_assets.json>" --emit-rust "<generated_binary_assets.rs>"
 python ...\toolkit.py asset-i18n-sync --unpacked-root "<unpacked_root>" --target-tsv-dir "<target_i18n_dir>" --locale "zh_tw" --output-report "<i18n_audit.json>" --emit-rust "<i18n_glossary.rs>"
