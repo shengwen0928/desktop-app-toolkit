@@ -89,6 +89,7 @@ python ...\toolkit.py native-decompile-large --binary "<big.dll>" --source-root 
 python ...\toolkit.py native-decompile-recover --route-manifest "<ghidra_run.json>" --project-search-root "<proj_root>" --fallback-project-root "<fb_proj>" --output-root "<out>" --manifest "<rec_run.json>" --workers 2
 python ...\toolkit.py native-decompile-queue --queue-json "<external_native_queue.json>" --output-root "<out>" --project-root "<proj>" --manifest "<ext_ghidra.json>" --ghidra-install "<ghidra>" --workers 2 --threads 2 --max-memory 4G
 python ...\toolkit.py external-unpack --baseline-json "<audit.json>" --root "Label=C:\Path" --output-root "<out>" --manifest "<ext_manifest.json>"
+python ...\toolkit.py unpack-to-rust --unpacked-root "<unpacked_root>" --source-root "<app_root>" --output-workspace "<rust_workspace>" --manifest "<rust_manifest.json>" --cargo-check
 ```
 
 ### 多 AI 同桌面操作與獨立彩色游標
