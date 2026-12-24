@@ -63,6 +63,9 @@ Routes a single command (`python toolkit.py <subcommand> ...`) across all evolve
   ui-spec-to-egui -> Generic PE DIALOGEX / DCL / CUIX Declarative UI IR & egui-Ready Rust Spec Generator.
   asset-i18n-sync -> Generic Multi-Locale TSV Coverage Audit & Rust i18n Glossary Emitter.
   format-codec-bridge -> Generic Binary/Structured Format Specimen Auditor & Rust Magic-Byte Format Detector Emitter.
+  algo-behavior-lifter -> Generic Subsystem Behavior & Algorithm Slice Lifter over unpacked Native + Managed IR.
+  rust-parity-injector -> Generic Safe Rust Parity Facade Generator & Target Workspace Integration Planner.
+  parity-oracle-verifier -> Generic Closed-Loop Parity Scorecard Aggregator & Rust Scorecard Emitter.
   external-unpack -> Multi-root SHA-256 deduplicated external desktop component unpacker (PE rsrc, pkg Node overlay, Managed .NET, DWG/DWT, CUIX, COM TLB, CHM, ZIP/ADSKLIB, SQLite, text).
   native-forwarder-markers -> Cross-audit Ghidra marker comments against declared PE forwarded exports; supplemental, not semantic recovery.
   ghidra-resource-refs -> Literal resource-ID candidate index over exported Ghidra function text.
@@ -128,6 +131,9 @@ ROUTES = {
     "ui-spec-to-egui": ("python_module", "rust_generators.ui_spec_to_egui"),
     "asset-i18n-sync": ("python_module", "rust_generators.asset_i18n_sync"),
     "format-codec-bridge": ("python_module", "rust_generators.format_codec_bridge"),
+    "algo-behavior-lifter": ("python_module", "rust_generators.algo_behavior_lifter"),
+    "rust-parity-injector": ("python_module", "rust_generators.rust_parity_injector"),
+    "parity-oracle-verifier": ("python_module", "rust_generators.parity_oracle_verifier"),
     "external-unpack": ("python", "unpack_external_components.py"),
     "mnr-extract": ("python", "extract_autocad_mnr_icons.py"),
     "pkg-node-extract": ("python", "extract_pkg_node_overlay.py"),

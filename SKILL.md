@@ -94,6 +94,9 @@ python ...\toolkit.py command-spec-extract --unpacked-root "<unpacked_root>" --s
 python ...\toolkit.py ui-spec-to-egui --unpacked-root "<unpacked_root>" --source-root "<app_root>" --output-ir "<ui_ir.json>" --emit-egui-rs "<ui_specs.rs>"
 python ...\toolkit.py asset-i18n-sync --unpacked-root "<unpacked_root>" --target-tsv-dir "<target_i18n_dir>" --locale "zh_tw" --output-report "<i18n_audit.json>" --emit-rust "<i18n_glossary.rs>"
 python ...\toolkit.py format-codec-bridge --specimen-root "<app_root>" --output-report "<fmt_audit.json>" --emit-rust "<format_registry.rs>"
+python ...\toolkit.py algo-behavior-lifter --code-ir-src-dir "<code_ir_src>" --output-report "<algo_specs.json>" --emit-rust "<subsystem_specs.rs>"
+python ...\toolkit.py rust-parity-injector --target-workspace "<target_rust_repo>" --bridge-crate "<bridge_crate>" --output-plan "<inject_plan.json>" --verify-clippy
+python ...\toolkit.py parity-oracle-verifier --reports-dir "<reports_dir>" --workspace-manifest "<rust_manifest.json>" --output-scorecard "<scorecard.json>" --emit-rust "<parity_scorecard.rs>"
 ```
 
 ### 多 AI 同桌面操作與獨立彩色游標
