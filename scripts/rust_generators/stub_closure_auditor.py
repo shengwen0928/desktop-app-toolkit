@@ -154,16 +154,69 @@ def scan_directory(source_dir: Path, include_tests: bool, exclude_dirs: List[str
     return findings
 
 
+def run_self_test() -> int:
+    import tempfile
+
+    rs_fixture = """
+fn lifetime_ok<'a>(s: &'a str) -> &'a str { s } // todo!() in trailing comment on same line as lifetime must be stripped
+/* multi-line block comment:
+   not available yet
+   unimplemented!()
+*/
+#[cfg(test)]
+mod unit_tests {
+    fn helper() {
+        todo!("inside cfg(test) must be excluded");
+    }
+}
+#[cfg(test)] fn inline_test() { todo!("single-line cfg(test) excluded"); }
+
+fn real_cmd() -> &'static str {
+    "feature is not available yet"
+}
+"""
+    py_fixture = """
+# not available yet in python comment must be stripped
+def real_py():
+    return "not yet implemented"
+"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        (root / "real.rs").write_text(rs_fixture, encoding="utf-8")
+        (root / "real.py").write_text(py_fixture, encoding="utf-8")
+        (root / "excluded").mkdir()
+        (root / "excluded" / "gen.rs").write_text('fn g() { todo!(); }\n', encoding="utf-8")
+        findings = scan_directory(root, include_tests=False, exclude_dirs=["excluded"])
+
+    got = [(f["file"], f["function"], f["kind"]) for f in findings]
+    expected = [
+        ("real.py", "<module>", "not_yet_implemented"),
+        ("real.rs", "real_cmd", "not_available_yet"),
+    ]
+    if got != expected:
+        print(json.dumps({"self_test": "FAIL", "got": got, "expected": expected}, indent=2), file=sys.stderr)
+        return 1
+    print(json.dumps({"self_test": "PASS", "cases": 6}, indent=2))
+    return 0
+
+
 def main(argv: List[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Audit unimplemented stubs and placeholders across a codebase."
     )
-    parser.add_argument("--source-dir", required=True, help="Root directory or file to scan.")
+    parser.add_argument("--source-dir", default="", help="Root directory or file to scan.")
     parser.add_argument("--include-tests", action="store_true", help="Include test modules/files in scan.")
     parser.add_argument("--exclude-dirs", nargs="*", default=[], help="Directory names to skip (e.g. parity_generated vendor).")
     parser.add_argument("--baseline", default="", help="Optional previous JSON report to compute closure delta.")
     parser.add_argument("--output-report", default="", help="Optional JSON report output path.")
+    parser.add_argument("--self-test", action="store_true", help="Run built-in regression test and exit.")
     args = parser.parse_args(argv)
+
+    if args.self_test:
+        return run_self_test()
+    if not args.source_dir:
+        print("error: --source-dir is required unless --self-test is passed", file=sys.stderr)
+        return 2
 
     source_dir = Path(args.source_dir)
     findings = scan_directory(source_dir, include_tests=args.include_tests, exclude_dirs=args.exclude_dirs)
