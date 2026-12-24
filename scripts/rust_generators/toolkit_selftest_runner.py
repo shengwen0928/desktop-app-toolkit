@@ -36,6 +36,7 @@ def run_all(toolkit_root: Path) -> tuple[int, Dict[str, Any]]:
     sub_checks: List[Dict[str, Any]] = []
     commands = [
         ("portability_audit", [sys.executable, str(toolkit_py), "portability-audit", "--root", str(toolkit_root), "--scripts-only", "--fail-on-hardcoded"]),
+        ("portability_audit_selftest", [sys.executable, str(toolkit_py), "portability-audit", "--self-test"]),
         ("dialog_binding_auditor_selftest", [sys.executable, str(toolkit_py), "dialog-binding-auditor", "--self-test"]),
         ("stub_closure_auditor_selftest", [sys.executable, str(toolkit_py), "stub-closure-auditor", "--self-test"]),
         ("icon_parity_sync_selftest", [sys.executable, str(toolkit_py), "icon-parity-sync", "--self-test"]),
