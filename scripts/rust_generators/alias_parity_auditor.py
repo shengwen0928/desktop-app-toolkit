@@ -187,6 +187,227 @@ def load_baseline(path: Path) -> Dict[str, Any]:
     return data
 
 
+_PREFIX_3D_RENDER = (
+    "3D",
+    "SURF",
+    "MESH",
+    "SOLIDEDIT",
+    "SOLIDHIST",
+    "CVSHOW",
+    "CVHIDE",
+    "CVADD",
+    "CVREMOVE",
+    "CVREBUILD",
+    "CONVTOSURFACE",
+    "CONVTOSOLID",
+    "CONVTOMESH",
+    "CONVTONURBS",
+    "POINTLIGHT",
+    "SPOTLIGHT",
+    "DISTANTLIGHT",
+    "WEBLIGHT",
+    "FREESPOT",
+    "FREEWEB",
+    "TARGETPOINT",
+    "LIGHTLIST",
+    "RENDER",
+    "MATERIALS",
+    "MATBROWSER",
+    "MATERIALMAP",
+    "VISUALSTYLE",
+    "ANALYSIS",
+    "SECTIONPLANE",
+    "LIVESECTION",
+    "FLATSHOT",
+    "INTERFERE",
+    "SLICE",
+    "PRESSPULL",
+    "SUNPROPERTIES",
+    "GEOGRAPHICLOCATION",
+    "ANIPATH",
+    "WALKFLYSETTINGS",
+    "CAMERA",
+)
+
+_PREFIX_DYNAMIC_BLOCKS = (
+    "BACTION",
+    "BPARAMETER",
+    "BCPARAMETER",
+    "BVSTATE",
+    "BSEARCH",
+    "BDETECT",
+    "BTEST",
+    "BCLOSE",
+    "BEDIT",
+    "BSAVE",
+    "BCOUNT",
+    "BATTSYNC",
+    "BATTMAN",
+)
+
+_PREFIX_SHEETS_DATA = (
+    "STANDARDS",
+    "CHECKSTANDARDS",
+    "SHEETSET",
+    "NEWSHEETSET",
+    "OPENSHEETSET",
+    "DBCONNECT",
+    "ADCENTER",
+    "COORDINATIONMODEL",
+    "DATAEXTRACTION",
+    "DATALINK",
+    "TABLE",
+    "EXPORTTOAUTOCAD",
+    "ETRANSMIT",
+    "ARCHIVE",
+    "PUBLISH",
+    "MARKUP",
+)
+
+_PREFIX_CLOUD_MACROS = (
+    "ACTIVITYINSIGHT",
+    "AUTOCADASSISTANT",
+    "ASSISTANT",
+    "TRACEOPEN",
+    "TRACECLOSE",
+    "TRACEPALETTE",
+    "SHARE",
+    "OPENFROMWEBMOBILE",
+    "SAVETOWEBMOBILE",
+    "CLOUD",
+    "ONLINE",
+    "ALLPLAY",
+    "ACTRECORD",
+    "ACTSTOP",
+    "ACTUSERMESSAGE",
+    "ACTUSERINPUT",
+    "ACTMANAGER",
+)
+
+_PREFIX_DRAFTING_UI = (
+    "QSELECT",
+    "FILTER",
+    "SELECT",
+    "MATCHPROP",
+    "HIGHLIGHT",
+    "ISOLATE",
+    "UNISOLATE",
+    "HIDEOBJECTS",
+    "LAYER",
+    "DIM",
+    "TEXT",
+    "MTEXT",
+    "MLEADER",
+    "HATCH",
+    "GRADIENT",
+    "BLOCK",
+    "INSERT",
+    "XREF",
+    "IMAGE",
+    "PDF",
+    "DWF",
+    "DGN",
+    "UNDERLAY",
+    "VIEW",
+    "VPOINT",
+    "ZOOM",
+    "PAN",
+    "UCS",
+    "SNAP",
+    "GRID",
+    "OSNAP",
+    "ORTHO",
+    "POLAR",
+    "PLOT",
+    "PAGESETUP",
+    "OPTIONS",
+    "CUI",
+    "TOOLPALETTES",
+    "PROPERTIES",
+    "QUICKCALC",
+    "STYLE",
+    "LINETYPE",
+    "LWEIGHT",
+    "COLOR",
+    "UNITS",
+    "PURGE",
+    "AUDIT",
+    "RECOVER",
+    "OVERKILL",
+    "JOIN",
+    "EXPLODE",
+    "OFFSET",
+    "TRIM",
+    "EXTEND",
+    "FILLET",
+    "CHAMFER",
+    "BLEND",
+    "ARRAY",
+    "MIRROR",
+    "ROTATE",
+    "SCALE",
+    "STRETCH",
+    "LENGTHEN",
+    "BREAK",
+    "ALIGN",
+    "SPLINE",
+    "PLINE",
+    "MLINE",
+    "XLINE",
+    "RAY",
+    "REVCLOUD",
+    "WIPEOUT",
+    "REGION",
+    "BOUNDARY",
+)
+
+
+def classify_unresolved_target(target: str) -> str:
+    """Classify an unresolved command target into an engineering domain for action planning.
+
+    Uses explicit command prefixes rather than loose substrings so commands like MATCHPROP,
+    HIGHLIGHT, INTERSECTION, or EXTRACT are not misclassified. Unmatched commands go into
+    an explicit 'unclassified' bucket rather than being silently merged into another domain.
+    """
+    t = target.lstrip("-_'").upper()
+    if not t:
+        return "unclassified"
+    if t.startswith(_PREFIX_3D_RENDER):
+        return "3d_surface_mesh_render"
+    if t.startswith(_PREFIX_DYNAMIC_BLOCKS):
+        return "dynamic_blocks"
+    if t.startswith(_PREFIX_SHEETS_DATA):
+        return "sheets_standards_data"
+    if t.startswith(_PREFIX_CLOUD_MACROS):
+        return "cloud_collab_macros"
+    if t.startswith(_PREFIX_DRAFTING_UI):
+        return "drafting_selection_ui"
+    return "unclassified"
+
+
+def build_unresolved_action_plan(unresolved: List[Dict[str, str]]) -> Dict[str, Any]:
+    """Group unresolved alias rows by domain.
+
+    `alias_count` counts alias entries (multiple aliases may map to the same canonical target);
+    `unique_targets_count` counts distinct canonical targets (case-insensitive).
+    """
+    buckets: Dict[str, List[Dict[str, str]]] = {}
+    for row in unresolved:
+        target = str(row.get("target", ""))
+        dom = classify_unresolved_target(target)
+        buckets.setdefault(dom, []).append(row)
+    summary: Dict[str, Any] = {}
+    for dom in sorted(buckets, key=lambda k: (-len(buckets[k]), k)):
+        items = buckets[dom]
+        unique_targets = sorted({str(r.get("target", "")).upper() for r in items if r.get("target")})
+        summary[dom] = {
+            "alias_count": len(items),
+            "unique_targets_count": len(unique_targets),
+            "targets": unique_targets,
+        }
+    return summary
+
+
 def audit_aliases(
     alias_file: Path,
     commands_json: Optional[Path] = None,
@@ -194,6 +415,7 @@ def audit_aliases(
     ui_commands_src: Optional[List[Path]] = None,
     sysvars_src: Optional[List[Path]] = None,
     baseline_path: Optional[Path] = None,
+    emit_action_plan: bool = False,
 ) -> Dict[str, Any]:
     aliases, external_cmds = load_aliases(alias_file)
     known, to_id = load_commands_catalog(commands_json, cli_cmd)
@@ -243,6 +465,8 @@ def audit_aliases(
         "resolved_sysvar": resolved_sysvar,
         "unresolved_sample": unresolved[:40],
     }
+    if emit_action_plan:
+        report["unresolved_by_domain"] = build_unresolved_action_plan(unresolved)
     if baseline_path is not None:
         base = load_baseline(baseline_path)
         delta: Dict[str, Any] = {
@@ -265,6 +489,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--ui-commands-src", nargs="*", default=[], help="Optional Rust UI commands source file(s) (e.g. menus.rs).")
     parser.add_argument("--sysvars-src", nargs="*", default=[], help="Optional Rust sysvars source file(s) resolved as bare commands.")
     parser.add_argument("--baseline", default="", help="Optional baseline JSON report for delta tracking.")
+    parser.add_argument("--emit-action-plan", action="store_true", help="Group unresolved targets by engineering domain to prioritize next implementation rounds.")
     parser.add_argument("--fail-on-near-miss", action="store_true", help="Exit 1 if any dash-prefix near-miss aliases remain.")
     parser.add_argument("--min-resolution-pct", type=float, default=-1.0, help="Exit 1 if resolution_pct is below this threshold.")
     parser.add_argument("--output-report", default="", help="Optional JSON report output path.")
@@ -292,6 +517,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             ui_commands_src=ui_paths,
             sysvars_src=sysvar_paths,
             baseline_path=baseline_path,
+            emit_action_plan=args.emit_action_plan,
         )
     except (OSError, ValueError, RuntimeError, ImportError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
