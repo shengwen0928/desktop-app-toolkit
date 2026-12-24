@@ -96,6 +96,8 @@ python ...\toolkit.py ui-spec-to-egui --unpacked-root "<unpacked_root>" --source
 python ...\toolkit.py egui-dialog-codegen --ui-ir "<ui_ir.json>" --output-rs "<generated_dialogs.rs>" [--with-egui-adapter]
 python ...\toolkit.py asset-i18n-sync --unpacked-root "<unpacked_root>" --target-tsv-dir "<target_i18n_dir>" --locale "zh_tw" --output-report "<i18n_audit.json>" --emit-rust "<i18n_glossary.rs>"
 python ...\toolkit.py format-codec-bridge --specimen-root "<app_root>" --output-report "<fmt_audit.json>" --emit-rust "<format_registry.rs>"
+python ...\toolkit.py shader-to-wgsl --shader-root "<shaders_dir>" --output-ir "<shader_wgsl_ir.json>" --emit-rust "<generated_shaders_wgsl.rs>"
+python ...\toolkit.py dwg-entity-codegen --managed-ir-rs "<managed_ir.rs>" --output-ir "<entity_schema_ir.json>" --emit-rust "<generated_entity_schema.rs>"
 python ...\toolkit.py algo-behavior-lifter --code-ir-src-dir "<code_ir_src>" --output-report "<algo_specs.json>" --emit-rust "<subsystem_specs.rs>"
 python ...\toolkit.py rust-parity-injector --target-workspace "<target_rust_repo>" --bridge-crate "<bridge_crate>" --output-plan "<inject_plan.json>" --verify-clippy
 python ...\toolkit.py parity-oracle-verifier --reports-dir "<reports_dir>" --workspace-manifest "<rust_manifest.json>" --output-scorecard "<scorecard.json>" --emit-rust "<parity_scorecard.rs>"
