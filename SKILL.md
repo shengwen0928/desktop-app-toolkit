@@ -95,6 +95,8 @@ python ...\toolkit.py command-codegen --parity-json "<cmd_gap.json>" --output-rs
 python ...\toolkit.py ui-spec-to-egui --unpacked-root "<unpacked_root>" --source-root "<app_root>" --output-ir "<ui_ir.json>" --emit-egui-rs "<ui_specs.rs>"
 python ...\toolkit.py egui-dialog-codegen --ui-ir "<ui_ir.json>" --output-rs "<generated_dialogs.rs>" [--with-egui-adapter]
 python ...\toolkit.py cuix-icon-map --cuix-dir "<cuix_unpacked_dir>" --dark-icon-dir "<dark_icons>" --light-icon-dir "<light_icons>" --output-json "<cuix_icon_map.json>" --emit-rust "<generated_cuix_icons.rs>"
+python ...\toolkit.py pe-rsrc-dialog-batch --source-root "<app_root>" --output-root "<fresh_pe_rsrc_dir>" --manifest "<pe_dialog_batch.json>" --workers 8
+python ...\toolkit.py binary-asset-rust --source-root "<app_root>" --output-report "<bin_assets.json>" --emit-rust "<generated_binary_assets.rs>"
 python ...\toolkit.py asset-i18n-sync --unpacked-root "<unpacked_root>" --target-tsv-dir "<target_i18n_dir>" --locale "zh_tw" --output-report "<i18n_audit.json>" --emit-rust "<i18n_glossary.rs>"
 python ...\toolkit.py format-codec-bridge --specimen-root "<app_root>" --output-report "<fmt_audit.json>" --emit-rust "<format_registry.rs>"
 python ...\toolkit.py shader-to-wgsl --shader-root "<shaders_dir>" --output-ir "<shader_wgsl_ir.json>" --emit-rust "<generated_shaders_wgsl.rs>"

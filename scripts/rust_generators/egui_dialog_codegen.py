@@ -73,6 +73,7 @@ def generate_interactive_dialogs_rs(
         "    pub module: &'static str,",
         "    pub name: &'static str,",
         "    pub title: &'static str,",
+        "    pub dlu_size: [u32; 2],",
         "    pub width: u32,",
         "    pub height: u32,",
         "    pub font_face: &'static str,",
@@ -216,10 +217,12 @@ def generate_interactive_dialogs_rs(
     lines += ["", "pub const GENERATED_DIALOGS: &[DialogDef] = &["]
     for idx, d in enumerate(dialogs):
         c_ref = f"CTRLS_{idx}" if d.get("controls") else "&[]"
+        ds = d.get("dlu_size", [0, 0])
         lines.append(
             f"    DialogDef {{ module: {rust_str(str(d.get('module', '')))}, "
             f"name: {rust_str(str(d.get('name', '')))}, "
             f"title: {rust_str(str(d.get('title', '')))}, "
+            f"dlu_size: [{int(ds[0])}, {int(ds[1])}], "
             f"width: {int(d.get('width', 0))}, height: {int(d.get('height', 0))}, "
             f"font_face: {rust_str(str(d.get('font_face', '')))}, "
             f"font_size_pt: {int(d.get('font_size_pt', 0))}, "
