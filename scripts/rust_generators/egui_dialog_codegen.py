@@ -61,7 +61,11 @@ def generate_interactive_dialogs_rs(
         "    pub id: &'static str,",
         "    pub kind: DialogControlKind,",
         "    pub text: &'static str,",
+        "    pub dlu_rect: [i32; 4],",
         "    pub rect: [i32; 4],",
+        "    pub style: u32,",
+        "    pub ex_style: u32,",
+        "    pub help_id: u32,",
         "}",
         "",
         "#[derive(Clone, Copy, Debug)]",
@@ -71,6 +75,11 @@ def generate_interactive_dialogs_rs(
         "    pub title: &'static str,",
         "    pub width: u32,",
         "    pub height: u32,",
+        "    pub font_face: &'static str,",
+        "    pub font_size_pt: u16,",
+        "    pub style: u32,",
+        "    pub ex_style: u32,",
+        "    pub help_id: u32,",
         "    pub controls: &'static [DialogControlDef],",
         "}",
         "",
@@ -192,11 +201,15 @@ def generate_interactive_dialogs_rs(
             lines.append(f"const CTRLS_{idx}: &[DialogControlDef] = &[")
             for c in ctrls:
                 r = c.get("rect", [0, 0, 0, 0])
+                dr = c.get("dlu_rect", [0, 0, 0, 0])
                 lines.append(
                     f"    DialogControlDef {{ id: {rust_str(str(c.get('id', '')))}, "
                     f"kind: DialogControlKind::{c.get('kind', 'Custom')}, "
                     f"text: {rust_str(str(c.get('text', '')))}, "
-                    f"rect: [{int(r[0])}, {int(r[1])}, {int(r[2])}, {int(r[3])}] }},"
+                    f"dlu_rect: [{int(dr[0])}, {int(dr[1])}, {int(dr[2])}, {int(dr[3])}], "
+                    f"rect: [{int(r[0])}, {int(r[1])}, {int(r[2])}, {int(r[3])}], "
+                    f"style: {int(c.get('style', 0))}, ex_style: {int(c.get('ex_style', 0))}, "
+                    f"help_id: {int(c.get('help_id', 0))} }},"
                 )
             lines.append("];")
 
@@ -208,6 +221,10 @@ def generate_interactive_dialogs_rs(
             f"name: {rust_str(str(d.get('name', '')))}, "
             f"title: {rust_str(str(d.get('title', '')))}, "
             f"width: {int(d.get('width', 0))}, height: {int(d.get('height', 0))}, "
+            f"font_face: {rust_str(str(d.get('font_face', '')))}, "
+            f"font_size_pt: {int(d.get('font_size_pt', 0))}, "
+            f"style: {int(d.get('style', 0))}, ex_style: {int(d.get('ex_style', 0))}, "
+            f"help_id: {int(d.get('help_id', 0))}, "
             f"controls: {c_ref} }},"
         )
     lines += [

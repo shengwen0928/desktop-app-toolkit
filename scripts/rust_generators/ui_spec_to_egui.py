@@ -29,8 +29,18 @@ _DCL_CTRL_RE = re.compile(
 _DCL_KEY_RE = re.compile(r'key\s*=\s*"([^"]*)"')
 
 
+_WIN32_CLASS_ORDINALS: dict[str, str] = {
+    "#128": "Button",
+    "#129": "Edit",
+    "#130": "Static",
+    "#131": "ListBox",
+    "#132": "ScrollBar",
+    "#133": "ComboBox",
+}
+
+
 def _map_control_kind(raw_kind: str) -> str:
-    k = raw_kind.strip().lower()
+    k = _WIN32_CLASS_ORDINALS.get(raw_kind.strip(), raw_kind.strip()).lower()
     if "button" in k or k == "ok_cancel":
         if "radio" in k:
             return "Radio"
@@ -54,65 +64,92 @@ def _map_control_kind(raw_kind: str) -> str:
     return "Custom"
 
 
+def _decode_dcl_bytes(raw: bytes) -> tuple[str, str]:
+    """Decode DCL text strictly trying UTF-8 -> CP950 (Big5) -> Big5-HKSCS -> CP1252."""
+    for enc in ("utf-8-sig", "cp950", "big5hkscs", "cp1252"):
+        try:
+            return raw.decode(enc, errors="strict"), enc
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace"), "utf-8-replace"
+
+
 def collect_ui_ir(unpacked_root: Path, source_root: Path) -> dict[str, Any]:
     dialogs: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
+    parse_errors: list[dict[str, str]] = []
+    legacy_without_exstyle = 0
 
     # 1. PE DIALOGEX definitions from pe-resource-report.json
     for jf in walk_files_pruned(unpacked_root, exact_name="pe-resource-report.json"):
         try:
             d = json.loads(jf.read_text(encoding="utf-8-sig"))
-        except Exception:
+        except Exception as exc:
+            parse_errors.append({"file": str(jf), "error": str(exc)})
             continue
         mod = str(d.get("file_name") or jf.parent.name)
         for dlg in d.get("dialogs", []):
-            name = str(dlg.get("id") or dlg.get("name") or "")
+            name = str(dlg.get("resource_id") or dlg.get("id") or dlg.get("name") or "")
             key = (mod, name)
             if not name or key in seen:
                 continue
             seen.add(key)
+            if "ex_style" not in dlg:
+                legacy_without_exstyle += 1
+            dlu_box = dlg.get("dlu_xywh") or [0, 0, 0, 0]
+            px_box = dlg.get("px96_xywh") or dlu_box
+            font = dlg.get("font") or {}
             ctrls = []
-            for idx, c in enumerate(dlg.get("controls", [])[:64]):
+            for idx, c in enumerate(dlg.get("controls", [])):
+                cdlu = c.get("dlu_xywh") or [0, 0, 0, 0]
+                cbox = c.get("px96_xywh") or cdlu
                 ctrls.append({
                     "id": str(c.get("id") or f"ctrl_{idx}"),
                     "kind": _map_control_kind(str(c.get("class") or c.get("kind") or "Custom")),
-                    "text": str(c.get("text") or c.get("title") or "").strip()[:120],
-                    "rect": [
-                        int(c.get("x", 0) or 0),
-                        int(c.get("y", 0) or 0),
-                        int(c.get("width", c.get("w", 0)) or 0),
-                        int(c.get("height", c.get("h", 0)) or 0),
-                    ],
+                    "text": str(c.get("text") or c.get("title") or "").strip(),
+                    "dlu_rect": [int(round(float(v or 0))) for v in cdlu[:4]],
+                    "rect": [int(round(float(v or 0))) for v in cbox[:4]],
+                    "style": int(c.get("style", 0) or 0),
+                    "ex_style": int(c.get("ex_style", 0) or 0),
+                    "help_id": int(c.get("help_id", 0) or 0),
                 })
             dialogs.append({
                 "module": mod,
                 "name": name,
-                "source_kind": "pe_dialog",
-                "title": str(dlg.get("title") or dlg.get("caption") or "").strip()[:120],
-                "width": int(dlg.get("width", 0) or 0),
-                "height": int(dlg.get("height", 0) or 0),
+                "source_kind": str(dlg.get("template_type") or "pe_dialog").lower(),
+                "encoding": "utf-16-le",
+                "title": str(dlg.get("title") or dlg.get("caption") or "").strip(),
+                "dlu_size": [int(round(float(dlu_box[2] or 0))), int(round(float(dlu_box[3] or 0)))],
+                "width": int(round(float(px_box[2] or 0))),
+                "height": int(round(float(px_box[3] or 0))),
+                "font_face": str(font.get("face") or "").strip(),
+                "font_size_pt": int(font.get("size_pt", 0) or 0),
+                "style": int(dlg.get("style", 0) or 0),
+                "ex_style": int(dlg.get("ex_style", 0) or 0),
+                "help_id": int(dlg.get("help_id", 0) or 0),
                 "controls": ctrls,
             })
 
-    # 2. DCL dialogs from source_root
+    # 2. DCL dialogs from source_root (strict encoding detection, no block truncation)
     for dcl in sorted(source_root.rglob("*.dcl")):
         try:
-            text = dcl.read_bytes().decode("utf-8-sig", errors="replace")
-        except OSError:
+            text, enc = _decode_dcl_bytes(dcl.read_bytes())
+        except OSError as exc:
+            parse_errors.append({"file": str(dcl), "error": str(exc)})
             continue
-        for m in _DCL_DIALOG_RE.finditer(text):
+        matches = list(_DCL_DIALOG_RE.finditer(text))
+        for mi, m in enumerate(matches):
             dname = m.group(1)
             key = (dcl.name, dname)
             if key in seen:
                 continue
             seen.add(key)
-            block = text[m.start() : m.start() + 4000]
+            end_pos = matches[mi + 1].start() if mi + 1 < len(matches) else len(text)
+            block = text[m.start() : end_pos]
             lm = _DCL_LABEL_RE.search(block[:400])
             title = lm.group(1).strip() if lm else dname
             ctrls = []
             for idx, cm in enumerate(_DCL_CTRL_RE.finditer(block)):
-                if idx >= 48:
-                    break
                 ckind = _map_control_kind(cm.group(1))
                 body = cm.group(2)
                 km = _DCL_KEY_RE.search(body)
@@ -120,16 +157,27 @@ def collect_ui_ir(unpacked_root: Path, source_root: Path) -> dict[str, Any]:
                 ctrls.append({
                     "id": km.group(1) if km else f"dcl_{idx}",
                     "kind": ckind,
-                    "text": clm.group(1).strip()[:120] if clm else "",
+                    "text": clm.group(1).strip() if clm else "",
+                    "dlu_rect": [0, 0, 0, 0],
                     "rect": [0, 0, 0, 0],
+                    "style": 0,
+                    "ex_style": 0,
+                    "help_id": 0,
                 })
             dialogs.append({
                 "module": dcl.name,
                 "name": dname,
                 "source_kind": "dcl_dialog",
-                "title": title[:120],
+                "encoding": enc,
+                "title": title,
+                "dlu_size": [0, 0],
                 "width": 0,
                 "height": 0,
+                "font_face": "",
+                "font_size_pt": 0,
+                "style": 0,
+                "ex_style": 0,
+                "help_id": 0,
                 "controls": ctrls,
             })
 
@@ -139,7 +187,8 @@ def collect_ui_ir(unpacked_root: Path, source_root: Path) -> dict[str, Any]:
     for jf in walk_files_pruned(unpacked_root, exact_name="cuix_ui_index.json"):
         try:
             d = json.loads(jf.read_text(encoding="utf-8-sig"))
-        except Exception:
+        except Exception as exc:
+            parse_errors.append({"file": str(jf), "error": str(exc)})
             continue
         src_rel = str(d.get("source_relative_path") or jf.parent.name)
         if src_rel in seen_cuix:
@@ -155,11 +204,14 @@ def collect_ui_ir(unpacked_root: Path, source_root: Path) -> dict[str, Any]:
     dialogs.sort(key=lambda x: (x["module"].lower(), x["name"].lower()))
     ribbons.sort(key=lambda x: x["source"].lower())
     return {
-        "schema": "toolkit-ui-spec-ir-v1",
+        "schema": "toolkit-ui-spec-ir-v2",
         "summary": {
             "dialog_count": len(dialogs),
             "total_controls": sum(len(d["controls"]) for d in dialogs),
             "ribbon_archive_count": len(ribbons),
+            "legacy_pe_reports_without_exstyle": legacy_without_exstyle,
+            "parse_error_count": len(parse_errors),
+            "sample_parse_errors": parse_errors[:20],
         },
         "dialogs": dialogs,
         "ribbons": ribbons,

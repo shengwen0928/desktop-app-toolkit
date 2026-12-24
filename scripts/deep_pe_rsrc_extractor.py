@@ -345,6 +345,33 @@ def align4(off: int) -> int:
     return (off + 3) & ~3
 
 
+_WIN32_CLASS_ORDINALS: dict[str, str] = {
+    "#128": "Button",
+    "#129": "Edit",
+    "#130": "Static",
+    "#131": "ListBox",
+    "#132": "ScrollBar",
+    "#133": "ComboBox",
+}
+
+
+def _dlu_scale_for_font(font_info: dict | None) -> tuple[float, float]:
+    """Compute Win32 DLU-to-px96 (scale_x, scale_y) from DIALOGEX font face & point size."""
+    if not font_info:
+        return (1.5, 1.625)
+    face = str(font_info.get("face") or "").strip().lower()
+    pt = int(font_info.get("size_pt") or 8)
+    ratio = max(0.5, pt / 8.0)
+    if "segoe ui" in face:
+        return (round(1.55 * ratio, 4), round(1.66 * ratio, 4))
+    if "jhenghei" in face or "微軟正黑體" in face or "yahei" in face:
+        return (round(1.55 * ratio, 4), round(1.68 * ratio, 4))
+    if "mingliu" in face or "細明體" in face or "simsun" in face:
+        return (round(1.5 * (pt / 9.0), 4), round(1.5 * (pt / 9.0), 4))
+    # Default MS Shell Dlg / MS Shell Dlg 2 / MS Sans Serif 8pt -> avgW=6, avgH=13 -> (1.5, 1.625)
+    return (round(1.5 * ratio, 4), round(1.625 * ratio, 4))
+
+
 def parse_dialog_blob(blob: bytes, res_id: str) -> dict | None:
     if len(blob) < 26:
         return None
@@ -352,7 +379,9 @@ def parse_dialog_blob(blob: bytes, res_id: str) -> dict | None:
     is_ex = (sig == 0xFFFF0001)
     try:
         if is_ex:
-            # DLGTEMPLATEEX
+            # DLGTEMPLATEEX: dlgVer(2), signature(2), helpID(4), exStyle(4), style(4), cDlgItems(2), x,y,cx,cy(8)
+            help_id = read_u32(blob, 4)
+            ex_style = read_u32(blob, 8)
             style = read_u32(blob, 12)
             c_items = read_u16(blob, 16)
             x, y, cx, cy = read_i16(blob, 18), read_i16(blob, 20), read_i16(blob, 22), read_i16(blob, 24)
@@ -363,12 +392,23 @@ def parse_dialog_blob(blob: bytes, res_id: str) -> dict | None:
             font_info = None
             if style & 0x40:  # DS_SETFONT
                 pt = read_u16(blob, off)
+                weight = read_u16(blob, off + 2)
+                italic = bool(blob[off + 4])
+                charset = int(blob[off + 5])
                 off += 6  # pointsize(2) + weight(2) + italic(1) + charset(1)
                 face, off = read_sz_or_ord(blob, off)
-                font_info = {"size_pt": pt, "face": face}
+                font_info = {
+                    "size_pt": pt,
+                    "weight": weight,
+                    "italic": italic,
+                    "charset": charset,
+                    "face": face,
+                }
         else:
-            # Standard DLGTEMPLATE
+            # Standard DLGTEMPLATE: style(4), dwExtendedStyle(4), cdit(2), x,y,cx,cy(8)
+            help_id = 0
             style = read_u32(blob, 0)
+            ex_style = read_u32(blob, 4)
             c_items = read_u16(blob, 8)
             x, y, cx, cy = read_i16(blob, 10), read_i16(blob, 12), read_i16(blob, 14), read_i16(blob, 16)
             off = 18
@@ -380,14 +420,23 @@ def parse_dialog_blob(blob: bytes, res_id: str) -> dict | None:
                 pt = read_u16(blob, off)
                 off += 2
                 face, off = read_sz_or_ord(blob, off)
-                font_info = {"size_pt": pt, "face": face}
+                font_info = {
+                    "size_pt": pt,
+                    "weight": 400,
+                    "italic": False,
+                    "charset": 1,
+                    "face": face,
+                }
 
+        sx, sy = _dlu_scale_for_font(font_info)
         controls = []
-        for _ in range(min(c_items, 200)):
+        for _ in range(c_items):
             off = align4(off)
             if is_ex:
                 if off + 24 > len(blob):
                     break
+                c_help_id = read_u32(blob, off)
+                c_ex_style = read_u32(blob, off + 4)
                 c_style = read_u32(blob, off + 8)
                 ix, iy, icx, icy = read_i16(blob, off + 12), read_i16(blob, off + 14), read_i16(blob, off + 16), read_i16(blob, off + 18)
                 cid = read_u32(blob, off + 20)
@@ -395,29 +444,38 @@ def parse_dialog_blob(blob: bytes, res_id: str) -> dict | None:
             else:
                 if off + 18 > len(blob):
                     break
+                c_help_id = 0
                 c_style = read_u32(blob, off)
+                c_ex_style = read_u32(blob, off + 4)
                 ix, iy, icx, icy = read_i16(blob, off + 8), read_i16(blob, off + 10), read_i16(blob, off + 12), read_i16(blob, off + 14)
                 cid = read_u16(blob, off + 16)
                 off += 18
             wcls, off = read_sz_or_ord(blob, off)
+            wcls = _WIN32_CLASS_ORDINALS.get(wcls, wcls)
             wtitle, off = read_sz_or_ord(blob, off)
             extra = read_u16(blob, off) if off + 2 <= len(blob) else 0
             off += 2 + extra
             controls.append({
                 "id": cid,
+                "help_id": c_help_id,
                 "class": wcls,
                 "style": c_style,
+                "ex_style": c_ex_style,
                 "text": wtitle,
                 "dlu_xywh": [ix, iy, icx, icy],
-                "px96_xywh": [round(ix * 1.5, 1), round(iy * 1.5, 1), round(icx * 1.5, 1), round(icy * 1.5, 1)],
+                "px96_xywh": [round(ix * sx, 1), round(iy * sy, 1), round(icx * sx, 1), round(icy * sy, 1)],
             })
 
         return {
             "resource_id": res_id,
             "template_type": "DIALOGEX" if is_ex else "DIALOG",
+            "help_id": help_id,
+            "style": style,
+            "ex_style": ex_style,
             "title": title,
             "dlu_xywh": [x, y, cx, cy],
-            "px96_xywh": [round(x * 1.5, 1), round(y * 1.5, 1), round(cx * 1.5, 1), round(cy * 1.5, 1)],
+            "dlu_scale_xy": [sx, sy],
+            "px96_xywh": [round(x * sx, 1), round(y * sy, 1), round(cx * sx, 1), round(cy * sy, 1)],
             "font": font_info,
             "control_count": len(controls),
             "controls": controls,
