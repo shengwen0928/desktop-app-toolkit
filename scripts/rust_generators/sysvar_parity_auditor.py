@@ -33,6 +33,14 @@ TABLE_OR_MATCH_STR_RE = re.compile(
     r'^\s*"(?P<array>[A-Z0-9*_][A-Z0-9_]{1,})"\s*,?\s*$)',
     re.MULTILINE,
 )
+STRICT_TABLE_BLOCK_RE = re.compile(
+    r"const\s+(?:SESSION_VARS|HEADER|SETTINGS|DOLLAR_VARS|READ_ONLY)\s*:[^=]+=\s*&\[(?P<body>.*?)\]\s*;",
+    re.DOTALL,
+)
+STRICT_TABLE_ENTRY_RE = re.compile(
+    r'(?:\(\s*"(?P<tuple>[A-Z0-9*_][A-Z0-9_]{1,})"\s*,|^\s*"(?P<array>[A-Z0-9*_][A-Z0-9_]{1,})"\s*,?\s*$)',
+    re.MULTILINE,
+)
 OPTIONS_SYSVAR_CALL_RE = re.compile(
     r'(?:setvar[^;\n]*?"name"\s*:\s*"(?P<setvar>[A-Z0-9*_][A-Z0-9_]{1,})"|'
     r'pending_set\s*\(\s*"(?P<pending>[A-Z0-9*_][A-Z0-9_]{1,})"|'
@@ -312,6 +320,7 @@ def scan_implemented_vars(
     exclude_dirs: Set[str],
     include_tests: bool = False,
     var_regex: Optional[re.Pattern[str]] = None,
+    strict_tables: bool = False,
 ) -> Tuple[Set[str], Dict[str, List[str]]]:
     """Scan one or more source files/directories for implemented variable definitions."""
     found: Set[str] = set()
@@ -328,6 +337,12 @@ def scan_implemented_vars(
                     g = m.group(1) if m.lastindex else m.group(0)
                     if g:
                         file_vars.add(g.upper())
+            elif strict_tables:
+                for bm in STRICT_TABLE_BLOCK_RE.finditer(clean):
+                    for m in STRICT_TABLE_ENTRY_RE.finditer(bm.group("body")):
+                        val = m.group("tuple") or m.group("array")
+                        if val:
+                            file_vars.add(val.upper())
             else:
                 for m in TABLE_OR_MATCH_STR_RE.finditer(clean):
                     val = m.group("tuple") or m.group("match") or m.group("array")
@@ -337,6 +352,8 @@ def scan_implemented_vars(
                 rel = f.name if source_dir.is_file() else f.relative_to(source_dir).as_posix()
                 by_file[rel] = sorted(file_vars)
                 found.update(file_vars)
+    if strict_tables and not found:
+        raise ValueError("No sysvar definition tables matched under --strict-tables")
     return found, by_file
 
 
@@ -391,6 +408,7 @@ def audit(
     var_regex_str: str = "",
     baseline_path: Optional[Path] = None,
     sample_missing_limit: int = 50,
+    strict_tables: bool = False,
 ) -> Dict[str, Any]:
     exts = {".rs"}
     excludes = set(exclude_dirs or [])
@@ -402,6 +420,7 @@ def audit(
         exclude_dirs=excludes,
         include_tests=include_tests,
         var_regex=var_re,
+        strict_tables=strict_tables,
     )
 
     catalog: List[str] = []
@@ -465,9 +484,18 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--exclude-dirs", nargs="*", default=[], help="Subdirectory names to exclude from scanning.")
     parser.add_argument("--include-tests", action="store_true", help="Include #[cfg(test)] blocks when scanning.")
     parser.add_argument("--var-regex", default="", help="Optional custom regex (group 1 or match) for variable names.")
+    parser.add_argument("--strict-tables", action="store_true", help="Only extract sysvars from named definition tables (SESSION_VARS/HEADER/SETTINGS/DOLLAR_VARS/READ_ONLY).")
+    parser.add_argument("--min-coverage-pct", type=float, default=-1.0, help="Exit 1 if coverage_pct is below this threshold.")
     parser.add_argument("--baseline", default="", help="Optional baseline JSON report for delta tracking.")
     parser.add_argument("--output-report", default="", help="Optional path to write JSON report.")
     args = parser.parse_args(argv)
+
+    if args.strict_tables and args.var_regex:
+        print("error: --strict-tables cannot be combined with --var-regex", file=sys.stderr)
+        return 2
+    if args.min_coverage_pct >= 0.0 and not args.catalog:
+        print("error: --min-coverage-pct requires --catalog", file=sys.stderr)
+        return 2
 
     source_paths = [Path(p) for p in args.source_dir]
     for sp in source_paths:
@@ -495,6 +523,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             include_tests=args.include_tests,
             var_regex_str=args.var_regex,
             baseline_path=baseline_path,
+            strict_tables=args.strict_tables,
         )
     except (ValueError, re.error) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -506,6 +535,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(text + "\n", encoding="utf-8")
     print(text)
+    if args.min_coverage_pct >= 0.0 and report["coverage_pct"] < args.min_coverage_pct:
+        return 1
     return 0
 
 
