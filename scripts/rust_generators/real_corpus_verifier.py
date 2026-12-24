@@ -18,8 +18,12 @@ Features:
 from __future__ import annotations
 
 import argparse
+import errno
 import json
+import math
+import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -147,7 +151,32 @@ def discover_files(corpus_dir: Path, extensions: List[str], max_files: int) -> L
 DEFAULT_IGNORE_JSON_KEYS = {"path", "file", "filename", "size", "bytes", "source", "format"}
 
 
-def _summarize_list_drift(before: List[Any], after: List[Any]) -> Dict[str, Any]:
+def _values_equal(a: Any, b: Any, float_rtol: float) -> bool:
+    """Compare JSON values recursively with optional relative tolerance for floats (and NaN equality)."""
+    if type(a) is bool or type(b) is bool:
+        return a == b and type(a) is type(b)
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        if isinstance(a, float) or isinstance(b, float):
+            try:
+                fa, fb = float(a), float(b)
+            except OverflowError:
+                return a == b
+            if math.isnan(fa) and math.isnan(fb):
+                return True
+            if math.isnan(fa) or math.isnan(fb):
+                return False
+            if float_rtol > 0.0:
+                return math.isclose(fa, fb, rel_tol=float_rtol, abs_tol=0.0)
+            return fa == fb
+        return a == b
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_values_equal(x, y, float_rtol) for x, y in zip(a, b))
+    if isinstance(a, dict) and isinstance(b, dict):
+        return set(a) == set(b) and all(_values_equal(a[k], b[k], float_rtol) for k in a)
+    return a == b
+
+
+def _summarize_list_drift(before: List[Any], after: List[Any], float_rtol: float = 1e-15) -> Dict[str, Any]:
     """Produce a concise structural diff for list-valued JSON fields (preserving duplicates via Counter)."""
     if all(isinstance(x, dict) and "name" in x for x in before) and all(isinstance(x, dict) and "name" in x for x in after):
         b_counts = Counter(str(x["name"]) for x in before)
@@ -164,20 +193,27 @@ def _summarize_list_drift(before: List[Any], after: List[Any]) -> Dict[str, Any]
         for k in sorted(set(b_by_name) & set(a_by_name)):
             blist, alist = b_by_name[k], a_by_name[k]
             if len(blist) == 1 and len(alist) == 1:
-                if blist[0] != alist[0]:
+                if not _values_equal(blist[0], alist[0], float_rtol):
                     fdiffs = {
                         fk: {"before": blist[0].get(fk), "after": alist[0].get(fk)}
                         for fk in sorted(set(blist[0]) | set(alist[0]))
-                        if blist[0].get(fk) != alist[0].get(fk)
+                        if not _values_equal(blist[0].get(fk), alist[0].get(fk), float_rtol)
                     }
                     changed.append({"name": k, "fields": fdiffs})
-            elif blist != alist:
+            elif not _values_equal(blist, alist, float_rtol):
                 changed.append({"name": k, "before_occurrences": len(blist), "after_occurrences": len(alist)})
+        order_only = (
+            len(removed_all) == 0
+            and len(added_all) == 0
+            and len(changed) == 0
+            and not _values_equal(before, after, float_rtol)
+        )
         return {
             "before_count": len(before),
             "after_count": len(after),
             "removed_count": len(removed_all),
             "added_count": len(added_all),
+            "order_only_change": order_only,
             "removed": removed_all[:10],
             "added": added_all[:10],
             "changed_count": len(changed),
@@ -193,31 +229,66 @@ def _summarize_list_drift(before: List[Any], after: List[Any]) -> Dict[str, Any]
             "after_count": len(after),
             "removed_count": len(removed_all),
             "added_count": len(added_all),
+            "order_only_change": (b_counts == a_counts and before != after),
             "removed": removed_all[:10],
             "added": added_all[:10],
         }
     return {"before_count": len(before), "after_count": len(after), "before_sample": before[:3], "after_sample": after[:3]}
 
 
-def compute_json_drift(before: Dict[str, Any], after: Dict[str, Any], ignore_keys: set[str]) -> Dict[str, Any]:
+def compute_json_drift(
+    before: Dict[str, Any],
+    after: Dict[str, Any],
+    ignore_keys: set[str],
+    float_rtol: float = 1e-15,
+) -> Dict[str, Any]:
     """Compare inspect_json (before) vs reopen_json (after) and return changed keys."""
     drift: Dict[str, Any] = {}
     for k in sorted((set(before) | set(after)) - ignore_keys):
         bv = before.get(k)
         av = after.get(k)
-        if bv != av:
+        if not _values_equal(bv, av, float_rtol):
             if isinstance(bv, dict) and isinstance(av, dict):
                 sub_drift = {}
                 for sk in sorted(set(bv) | set(av)):
-                    if bv.get(sk) != av.get(sk):
+                    if not _values_equal(bv.get(sk), av.get(sk), float_rtol):
                         sub_drift[sk] = {"before": bv.get(sk), "after": av.get(sk)}
                 if sub_drift:
                     drift[k] = sub_drift
             elif isinstance(bv, list) and isinstance(av, list):
-                drift[k] = _summarize_list_drift(bv, av)
+                drift[k] = _summarize_list_drift(bv, av, float_rtol=float_rtol)
             else:
                 drift[k] = {"before": bv, "after": av}
     return drift
+
+
+def _is_link_unsupported_error(exc: OSError) -> bool:
+    if exc.errno in (errno.EXDEV, errno.EPERM, errno.EACCES, errno.ENOTSUP, errno.EOPNOTSUPP):
+        return True
+    winerr = getattr(exc, "winerror", None)
+    return winerr in (1, 5, 17, 50)
+
+
+def _stage_mirrored_tree(corpus_dir: Path, mirror_root: Path) -> int:
+    """Mirror corpus_dir into mirror_root using hardlinks (falling back to copy only on link-unsupported errors).
+    Returns the number of files that fell back to copy2.
+    """
+    copy_fallbacks = 0
+    for src in corpus_dir.rglob("*"):
+        if not src.is_file():
+            continue
+        rel = src.relative_to(corpus_dir)
+        dst = mirror_root / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.link(src, dst)
+        except OSError as exc:
+            if _is_link_unsupported_error(exc):
+                shutil.copy2(src, dst)
+                copy_fallbacks += 1
+            else:
+                raise
+    return copy_fallbacks
 
 
 def verify_corpus(
@@ -229,6 +300,8 @@ def verify_corpus(
     max_files: int = 0,
     timeout_s: float = 30.0,
     ignore_json_keys: Optional[List[str]] = None,
+    preserve_tree: bool = False,
+    float_rtol: float = 1e-15,
 ) -> Dict[str, Any]:
     files = discover_files(corpus_dir, extensions, max_files)
     results: List[Dict[str, Any]] = []
@@ -244,8 +317,13 @@ def verify_corpus(
     roundtrip_drifted_files = 0
     roundtrip_unverified = 0
 
+    mirror_copy_fallbacks = 0
     with tempfile.TemporaryDirectory() as tmp_dir:
         tmp_root = Path(tmp_dir)
+        mirror_root: Optional[Path] = None
+        if preserve_tree and roundtrip_cmd and corpus_dir.is_dir():
+            mirror_root = tmp_root / "mirror"
+            mirror_copy_fallbacks = _stage_mirrored_tree(corpus_dir, mirror_root)
         for idx, fpath in enumerate(files):
             rel = fpath.name if corpus_dir.is_file() else fpath.relative_to(corpus_dir).as_posix()
             insp = run_template(inspect_cmd, {"file": str(fpath)}, timeout_s)
@@ -273,9 +351,14 @@ def verify_corpus(
                 out_ext = roundtrip_ext if roundtrip_ext else fpath.suffix
                 if out_ext and not out_ext.startswith("."):
                     out_ext = f".{out_ext}"
-                out_dir = tmp_root / f"rt_{idx}"
-                out_dir.mkdir(parents=True, exist_ok=True)
-                out_file = out_dir / f"{fpath.stem}{out_ext}"
+                if mirror_root is not None:
+                    rel_parent = fpath.relative_to(corpus_dir).parent
+                    out_file = mirror_root / rel_parent / f"__rt_{idx}_{fpath.stem}{out_ext}"
+                    out_file.parent.mkdir(parents=True, exist_ok=True)
+                else:
+                    out_dir = tmp_root / f"rt_{idx}"
+                    out_dir.mkdir(parents=True, exist_ok=True)
+                    out_file = out_dir / f"{fpath.stem}{out_ext}"
                 rt = run_template(roundtrip_cmd, {"file": str(fpath), "out": str(out_file)}, timeout_s)
                 entry["roundtrip_ok"] = rt["ok"] and out_file.is_file() and out_file.stat().st_size > 0
                 entry["roundtrip_ms"] = rt["elapsed_ms"]
@@ -293,7 +376,14 @@ def verify_corpus(
                         re_json = parse_json_if_possible(reinsp["stdout"])
                         if re_json is not None and isinstance(entry.get("inspect_json"), dict):
                             entry["reopen_json"] = re_json
-                            drift = compute_json_drift(entry["inspect_json"], re_json, ignore_keys)
+                            eff_ignore = set(ignore_keys)
+                            if (
+                                mirror_root is not None
+                                and entry["inspect_json"].get("title") == fpath.name
+                                and re_json.get("title") == out_file.name
+                            ):
+                                eff_ignore.add("title")
+                            drift = compute_json_drift(entry["inspect_json"], re_json, eff_ignore, float_rtol=float_rtol)
                             if drift:
                                 roundtrip_drifted_files += 1
                                 entry["roundtrip_drift"] = drift
@@ -329,6 +419,7 @@ def verify_corpus(
         "roundtrip_lossless": roundtrip_lossless,
         "roundtrip_drifted_files": roundtrip_drifted_files,
         "roundtrip_unverified": roundtrip_unverified,
+        "mirror_copy_fallbacks": mirror_copy_fallbacks,
         "drift_key_breakdown": dict(sorted(drift_key_counts.items(), key=lambda kv: (-kv[1], kv[0]))),
         "failure_breakdown": dict(sorted(failure_counts.items())),
         "failures": [r for r in results if not r["inspect_ok"] or (roundtrip_cmd and r.get("inspect_ok") and not (r.get("roundtrip_ok") and r.get("reopen_ok")))],
@@ -347,6 +438,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--max-files", type=int, default=0, help="Maximum number of files to process (0 = all).")
     parser.add_argument("--timeout", type=float, default=30.0, help="Per-command timeout in seconds.")
     parser.add_argument("--ignore-json-keys", nargs="*", default=[], help="Extra top-level JSON keys to ignore during round-trip drift comparison.")
+    parser.add_argument("--preserve-tree", action="store_true", help="Mirror corpus directory tree so relative XREF/linked sibling files resolve during round-trip reopen.")
+    parser.add_argument("--float-rtol", type=float, default=1e-15, help="Relative float tolerance for drift comparison (0 for exact match).")
     parser.add_argument("--fail-on-failures", action="store_true", help="Exit 1 if any inspect or round-trip command fails.")
     parser.add_argument("--max-drift", type=int, default=-1, help="Optional maximum allowed drifted files before exiting 1 (-1 disables).")
     parser.add_argument("--output-report", default="", help="Optional JSON report output path.")
@@ -366,6 +459,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         max_files=args.max_files,
         timeout_s=args.timeout,
         ignore_json_keys=args.ignore_json_keys,
+        preserve_tree=args.preserve_tree,
+        float_rtol=args.float_rtol,
     )
     text = json.dumps(report, ensure_ascii=False, indent=2)
     if args.output_report:
