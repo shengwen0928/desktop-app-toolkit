@@ -124,7 +124,7 @@ def _extract_aliases(data: Dict[str, Any]) -> Dict[str, Any]:
 
 def _extract_sysvars(data: Dict[str, Any]) -> Dict[str, Any]:
     label = "sysvar"
-    return {
+    out: Dict[str, Any] = {
         "catalog_count": _require_int(data, "catalog_count", label),
         "implemented_count": _require_int(data, "implemented_count", label),
         "implemented_in_catalog_count": _require_int(data, "implemented_in_catalog_count", label),
@@ -132,6 +132,11 @@ def _extract_sysvars(data: Dict[str, Any]) -> Dict[str, Any]:
         "coverage_pct": _require_float(data, "coverage_pct", label),
         "options_wired_count": _require_int(data, "options_wired_count", label),
     }
+    if "behavior_candidate_count" in data and data["behavior_candidate_count"] is not None:
+        out["behavior_candidate_count"] = _require_int(data, "behavior_candidate_count", label)
+        out["behavior_candidate_pct"] = _require_float(data, "behavior_candidate_pct", label)
+        out["no_consumer_detected_count"] = _require_int(data, "no_consumer_detected_count", label)
+    return out
 
 
 def _extract_dialogs(data: Dict[str, Any]) -> Dict[str, Any]:
@@ -216,9 +221,17 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
         )
     if "system_variables" in sec:
         s = sec["system_variables"]
+        if "behavior_candidate_count" in s and "no_consumer_detected_count" in s:
+            beh_total = s["behavior_candidate_count"] + s["no_consumer_detected_count"]
+            beh_s = (
+                f", behavior_candidates={s['behavior_candidate_count']}/{beh_total} "
+                f"({s['behavior_candidate_pct']}%), no_consumer={s['no_consumer_detected_count']}"
+            )
+        else:
+            beh_s = ""
         lines.append(
             f"| System Variables | {s['implemented_in_catalog_count']}/{s['catalog_count']} ({s['coverage_pct']}%) | "
-            f"engine_total={s['implemented_count']}, options_wired={s['options_wired_count']}, missing={s['missing_from_engine_count']} |"
+            f"engine_total={s['implemented_count']}, options_wired={s['options_wired_count']}, missing={s['missing_from_engine_count']}{beh_s} |"
         )
     if "dialog_bindings" in sec:
         d = sec["dialog_bindings"]
