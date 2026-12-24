@@ -465,16 +465,16 @@ internal sealed class OperatorOverlay : Form
             File.Copy(sourcePath, stablePath, true);
             using var cursorSettings = Registry.CurrentUser.CreateSubKey(@"Control Panel\Cursors", writable: true);
             if (cursorSettings is null) throw new UnauthorizedAccessException("The current-user cursor settings could not be opened.");
-            cursorSettings.SetValue("Arrow", stablePath, RegistryValueKind.String);
-            foreach (var cursorName in Native.SystemCursorRegistryNames.Where(name => name != "Arrow"))
-                cursorSettings.SetValue(cursorName, Native.InvisibleSystemCursorPath, RegistryValueKind.String);
+            foreach (var cursorName in Native.SystemCursorRegistryNames)
+                cursorSettings.SetValue(cursorName, stablePath, RegistryValueKind.String);
+            Native.SystemParametersInfo(Native.SpiSetCursors, 0, IntPtr.Zero, 0x0002);
         }
         catch (Exception exception)
         {
             Log("toolkit_system_cursor_persist_failed error=" + exception.GetType().Name);
         }
 
-        var applied = TrySetSystemArrowCursor(sourcePath);
+        var applied = TrySetSystemArrowCursor(stablePath) || TrySetSystemArrowCursor(sourcePath);
         _systemCursorVisible = applied;
         _systemCursorStateInitialized = applied;
         _systemCursorManaged = applied;

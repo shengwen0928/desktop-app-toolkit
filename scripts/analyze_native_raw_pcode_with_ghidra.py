@@ -6,6 +6,7 @@ and does not establish full semantics or runtime equivalence.
 """
 
 import argparse
+import os
 import json
 import os
 import re
@@ -24,7 +25,12 @@ def main() -> int:
     parser.add_argument("--project-dir", required=True, type=Path)
     parser.add_argument("--project-name", required=True)
     parser.add_argument("--reuse-project", action="store_true")
-    parser.add_argument("--ghidra-install", type=Path, default=Path(r"D:\tools\ghidra-12.2\ghidra_12.2_PUBLIC"))
+    parser.add_argument(
+        "--ghidra-install",
+        type=Path,
+        default=Path(os.environ.get("GHIDRA_INSTALL_DIR") or os.environ.get("GHIDRA_HOME") or "ghidra"),
+        help="Ghidra installation directory (or set GHIDRA_INSTALL_DIR / GHIDRA_HOME)",
+    )
     parser.add_argument("--max-memory", help="Optional Ghidra heap limit such as 4G")
     args = parser.parse_args()
 

@@ -97,7 +97,12 @@ def main() -> int:
     parser.add_argument("--fallback-project-root", required=True, type=Path, help="Project directory used when no retained .gpr exists")
     parser.add_argument("--output-root", required=True, type=Path)
     parser.add_argument("--manifest", required=True, type=Path)
-    parser.add_argument("--ghidra-install", type=Path, default=Path(os.environ.get("GHIDRA_INSTALL_DIR", r"D:\tools\ghidra-12.2\ghidra_12.2_PUBLIC")))
+    parser.add_argument(
+        "--ghidra-install",
+        type=Path,
+        default=Path(os.environ.get("GHIDRA_INSTALL_DIR") or os.environ.get("GHIDRA_HOME") or "ghidra"),
+        help="Ghidra installation directory (or set GHIDRA_INSTALL_DIR / GHIDRA_HOME)",
+    )
     parser.add_argument("--max-memory", default="6G")
     parser.add_argument("--max-cpu", type=int, default=4)
     parser.add_argument("--workers", type=int, default=1, help="Parallel Ghidra recovery workers (default 1)")

@@ -1709,6 +1709,25 @@ def main():
     pm.add_argument("--color-tolerance", type=float, default=24.0, help="Max RGB MAE for a match (255 disables color check)")
 
     sub.add_parser("self-test", help="Run synthetic detection self-tests")
+
+    pwa = sub.add_parser("widget-align", help="Structural UI widget-to-widget alignment & pixel drift audit")
+    pwa.add_argument("--ref", required=True)
+    pwa.add_argument("--actual", required=True)
+    pwa.add_argument("--max-dist", type=float, default=48.0)
+    pwa.add_argument("--min-area", type=int, default=120)
+    pwa.add_argument("--annotated", default=None)
+    pwa.add_argument("--out", default=None)
+
+    plg = sub.add_parser("layout-grid", help="Extract desktop UI structural skeleton (bars, sidebars, canvas, spacing)")
+    plg.add_argument("--image", required=True)
+    plg.add_argument("--out", default=None)
+
+    pbc = sub.add_parser("batch-compare", help="Batch visual + widget parity comparison across two screenshot directories")
+    pbc.add_argument("--ref-dir", required=True)
+    pbc.add_argument("--actual-dir", required=True)
+    pbc.add_argument("--ref-prefix", default="")
+    pbc.add_argument("--actual-prefix", default="")
+    pbc.add_argument("--out", default=None)
     args = p.parse_args()
     if args.cmd == "compare":
         cmd_compare(args)
@@ -1734,6 +1753,42 @@ def main():
         cmd_match(args)
     elif args.cmd == "self-test":
         cmd_self_test(args)
+    elif args.cmd == "widget-align":
+        from visual_recognize_v2 import analyze_widget_alignment
+        res = analyze_widget_alignment(
+            Path(args.ref),
+            Path(args.actual),
+            max_dist_px=args.max_dist,
+            min_area=args.min_area,
+            annotated_out=Path(args.annotated) if args.annotated else None,
+        )
+        txt = json.dumps(res, indent=2, ensure_ascii=False)
+        if args.out:
+            Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+            Path(args.out).write_text(txt + "\n", encoding="utf-8")
+        print(txt)
+    elif args.cmd == "layout-grid":
+        from visual_recognize_v2 import analyze_layout_grid
+        res = analyze_layout_grid(Path(args.image))
+        txt = json.dumps(res, indent=2, ensure_ascii=False)
+        if args.out:
+            Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+            Path(args.out).write_text(txt + "\n", encoding="utf-8")
+        print(txt)
+    elif args.cmd == "batch-compare":
+        from visual_recognize_v2 import run_batch_compare
+        res = run_batch_compare(
+            Path(args.ref_dir),
+            Path(args.actual_dir),
+            ref_prefix=args.ref_prefix,
+            actual_prefix=args.actual_prefix,
+            compute_metrics_fn=compute_metrics,
+        )
+        txt = json.dumps(res, indent=2, ensure_ascii=False)
+        if args.out:
+            Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+            Path(args.out).write_text(txt + "\n", encoding="utf-8")
+        print(txt)
 
 
 if __name__ == "__main__":

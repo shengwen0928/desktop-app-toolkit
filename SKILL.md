@@ -48,17 +48,17 @@ CodexSessionAgent 以本機 Codex app-server 與 ChatGPT 登入工作階段運�
 ## 統一總司令入口 (`toolkit.py`)
 所有進化引擎已收斂至單一入口 `scripts/toolkit.py`：
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py --help
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py probe
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py coverage --source "D:\AutoCAD2027\AutoCAD 2027" --output "D:\AutoCAD2027_unpacked" --report "C:\Temp\autocad2027-coverage.json" --sha256
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py manifest-reconcile --left "baseline-map.json" --right "update-map.json" --path-prefix "VFS/" --right-filter "package_archive=x64/acadshared/acadshared.adix" --out "C:\Temp\package-reconcile.json"
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py pe-rsrc --pe "path\to\res.dll"
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py odis-fetch --manifest "C:\Autodesk\WI\...\pkg.example.xml" --base-url "https://dds.autodesk.com/" --output "D:\AutoCAD2027_unpacked\source_odis_manifest_payloads_YYYYMMDD" --report "D:\AutoCAD2027_unpacked\source_odis_manifest_payloads_YYYYMMDD\fetch.json"
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py duel --ref-pid <AutoCAD-PID> --dut-pid <candidate-PID> --ref-hwnd <AutoCAD-HWND> --dut-hwnd <candidate-HWND> --activate-windows --capture-method screen --out "C:\Temp\duel" --src "D:\your-project" --with-uia --stable-check 2 --area frame
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py live-windows --ProcessName aiwcad --Out "work\aiwcad-windows.json" --RequireSingle
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py uia-action --ProcessId <PID> --Hwnd <HWND> --Path "0.5.4" --ExpectedName "3D 物件鎖點" --Action Invoke
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py multi-ai-operator
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py evolve --root "D:\your-project" --rounds 2
+python <TOOLKIT_DIR>\scripts\toolkit.py --help
+python <TOOLKIT_DIR>\scripts\toolkit.py probe
+python <TOOLKIT_DIR>\scripts\toolkit.py coverage --source "<APP_ROOT>" --output "<UNPACKED_ROOT>" --report "C:\Temp\autocad2027-coverage.json" --sha256
+python <TOOLKIT_DIR>\scripts\toolkit.py manifest-reconcile --left "baseline-map.json" --right "update-map.json" --path-prefix "VFS/" --right-filter "package_archive=x64/acadshared/acadshared.adix" --out "C:\Temp\package-reconcile.json"
+python <TOOLKIT_DIR>\scripts\toolkit.py pe-rsrc --pe "path\to\res.dll"
+python <TOOLKIT_DIR>\scripts\toolkit.py odis-fetch --manifest "C:\Autodesk\WI\...\pkg.example.xml" --base-url "https://dds.autodesk.com/" --output "<UNPACKED_ROOT>\source_odis_manifest_payloads_YYYYMMDD" --report "<UNPACKED_ROOT>\source_odis_manifest_payloads_YYYYMMDD\fetch.json"
+python <TOOLKIT_DIR>\scripts\toolkit.py duel --ref-pid <AutoCAD-PID> --dut-pid <candidate-PID> --ref-hwnd <AutoCAD-HWND> --dut-hwnd <candidate-HWND> --activate-windows --capture-method screen --out "C:\Temp\duel" --src "D:\your-project" --with-uia --stable-check 2 --area frame
+python <TOOLKIT_DIR>\scripts\toolkit.py live-windows --ProcessName aiwcad --Out "work\aiwcad-windows.json" --RequireSingle
+python <TOOLKIT_DIR>\scripts\toolkit.py uia-action --ProcessId <PID> --Hwnd <HWND> --Path "0.5.4" --ExpectedName "3D 物件鎖點" --Action Invoke
+python <TOOLKIT_DIR>\scripts\toolkit.py multi-ai-operator
+python <TOOLKIT_DIR>\scripts\toolkit.py evolve --root "D:\your-project" --rounds 2
 python ...\toolkit.py strict-audit checklist --out "C:\Temp\parity\checklist.json" --app "MyApp"
 python ...\toolkit.py strict-audit audit --checklist "C:\Temp\parity\checklist.json" --manifest "...\full_compile_manifest.json" --out "C:\Temp\parity\strict_report.json"
 python ...\toolkit.py recognize compare --ref ref.png --actual dut.png --out-dir "C:\Temp\parity\recog"
@@ -97,6 +97,11 @@ python ...\toolkit.py format-codec-bridge --specimen-root "<app_root>" --output-
 python ...\toolkit.py algo-behavior-lifter --code-ir-src-dir "<code_ir_src>" --output-report "<algo_specs.json>" --emit-rust "<subsystem_specs.rs>"
 python ...\toolkit.py rust-parity-injector --target-workspace "<target_rust_repo>" --bridge-crate "<bridge_crate>" --output-plan "<inject_plan.json>" --verify-clippy
 python ...\toolkit.py parity-oracle-verifier --reports-dir "<reports_dir>" --workspace-manifest "<rust_manifest.json>" --output-scorecard "<scorecard.json>" --emit-rust "<parity_scorecard.rs>"
+python ...\toolkit.py parity-pipeline --unpacked-root "<unpacked_root>" --source-root "<app_root>" --target-workspace "<target_rust_repo>" --bridge-crate "<bridge_crate>" --reports-dir "<reports_dir>"
+python ...\toolkit.py portability-audit --root "<TOOLKIT_DIR>" --scripts-only --fail-on-hardcoded
+python ...\toolkit.py recognize widget-align --ref "<ref.png>" --actual "<actual.png>" --annotated "<diff.png>" --out "<align.json>"
+python ...\toolkit.py recognize layout-grid --image "<screen.png>" --out "<grid.json>"
+python ...\toolkit.py recognize batch-compare --ref-dir "<ref_dir>" --actual-dir "<actual_dir>" --out "<batch.json>"
 ```
 
 ### 多 AI 同桌面操作與獨立彩色游標
@@ -151,7 +156,7 @@ CodexSessionAgent 會在每回合取得前景視窗 UIA snapshot，將 PID/HWND�
 `scripts/uia_action.ps1`／`toolkit.py uia-action` 可對真實 UIA 控制項呼叫 `Invoke`、`Select`、`Toggle` 或 `SetValue`。每次操作必須提供精確 PID、HWND、來自即時 UIA RawView 快照的節點路徑，以及完全相符的預期名稱；腳本會驗證 HWND/PID 歸屬、路徑、名稱、可見與啟用狀態，再要求該控制項提供對應 Pattern。路徑或名稱過期、模式不支援、控制項停用/離屏時會拒絕操作。此能力只觸發目標應用本身公開的 UIA 動作，不繞過 UAC、安全桌面或應用權限；動作是否成功仍須重新擷取真實 UIA/畫面與狀態確認。先用 `uia_snapshot.ps1` 取得快照，不要重用過期路徑。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py uia-action `
+python <TOOLKIT_DIR>\scripts\toolkit.py uia-action `
   --ProcessId <PID> --Hwnd <HWND> --Path "0.5.4" `
   --ExpectedName "3D 物件鎖點" --Action Invoke
 ```
@@ -161,10 +166,10 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 `scripts/live_window_inventory.ps1`／`toolkit.py live-windows` 唯讀列出目前可見的頂層視窗，並附上 PID、HWND、標題、程序路徑、執行檔 SHA-256、前景狀態及螢幕矩形。可用程序名稱或完整執行檔路徑篩選；`--RequireSingle` 在符合視窗不是恰好一個時拒絕輸出，避免同名多開時任意選到舊版。此盤點不會啟動、關閉、聚焦或點擊視窗，也不提供對話模型的視覺辨識/操作能力。盤點後應將明確 PID/HWND 傳給 `uia_snapshot.ps1` 或 `toolkit.py duel`；畫面/互動仍須由操作者在真實應用中執行並記錄前後狀態。輸出路徑必須不存在，避免覆寫既有證據。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py live-windows `
+python <TOOLKIT_DIR>\scripts\toolkit.py live-windows `
   --ProcessName aiwcad --Out "work\aiwcad-windows.json" --RequireSingle
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py live-windows `
-  --ExePath "D:\aiwcad-private\target\release\aiwcad.exe" `
+python <TOOLKIT_DIR>\scripts\toolkit.py live-windows `
+  --ExePath "<TARGET_WORKSPACE>\target\release\aiwcad.exe" `
   --Out "work\aiwcad-release-window.json" --RequireSingle
 ```
 
@@ -178,7 +183,7 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 ### 通用工具腳本
 - **`scripts/generate_wix_bmps.py`**：將任意品牌 Logo / Splash 圖轉換為符合 Windows Installer 規格的 `dialog.bmp` (493×312, 24-bit BMP) 與 `banner.bmp` (493×58, 24-bit BMP)。
   ```powershell
-  python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\generate_wix_bmps.py `
+  python <TOOLKIT_DIR>\scripts\generate_wix_bmps.py `
     --logo "path\to\logo.png" --out-dir "packaging\windows"
   ```
 
@@ -216,38 +221,38 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 ### 通用工具腳本
 - **`scripts/capture_win.py`**：通用 Windows 視窗擷取工具（`--exe`／`--pid`／`--hwnd`／`--title-contains` 精準選窗，非侵入式 `PrintWindow` 背景擷取（空白時自動退回 flag 0）與自動裁切最大化隱形邊框；輸出 `capture.png` 與含 hwnd/title/class/selector/DPI/monitor/時間/SHA-256 的 `capture.json`）。`--list` 先列可見視窗；`--stable-check N` 要求重複擷取逐像素相同；預設偵測全空白／全黑畫面；`--self-test` 自開測試視窗驗證擷取、穩定、非空白與中繼資料。
   ```powershell
-  python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\capture_win.py --list --exe "<target.exe>"
-  python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\capture_win.py `
+  python <TOOLKIT_DIR>\scripts\capture_win.py --list --exe "<target.exe>"
+  python <TOOLKIT_DIR>\scripts\capture_win.py `
     --exe "<target.exe>" --area client --method printwindow --stable-check 2 --out "C:\Temp\parity\ref"
-  python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\capture_win.py --self-test
+  python <TOOLKIT_DIR>\scripts\capture_win.py --self-test
   ```
 - **`scripts/deep_pe_rsrc_extractor.py`**：純 Python PE `.rsrc`、匯入／匯出表解析器。JSON 會同時輸出完整 `strings` 與向下相容的 `strings_sample`；`--dump-resources DIR` 會逐個輸出所有有界資源葉節點，並在 JSON 記錄資源層級 ID 路徑、位元組數與 SHA-256；`resource_tree_audit` 回報目錄節點、entry、葉節點及越界錯誤數，明列已解析／未知資源型別。此功能證明單一 PE 容器的葉節點匯出完整度，不代表整個應用解包完整；仍須對每一個 PE、外部資源包與執行期載入資產逐一跑取並對帳。
   ```powershell
-  python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\deep_pe_rsrc_extractor.py `
+  python <TOOLKIT_DIR>\scripts\deep_pe_rsrc_extractor.py `
     --pe "path\to\app.exe" --dump-resources "out\raw-resources" --out "out\resources.json"
   ```
 - **`scripts/audit_native_export_coverage.py`**：純標準函式庫唯讀解析安裝樹中的 PE 匯出目錄，逐模組記錄 SHA-256、named/ordinal-only/forwarded 匯出、序號、RVA，並可與舊 `native_exports.json` 按相對路徑或唯一檔名核對。報告需逐一檢查 `parse_error_count` 與 `legacy_index_status`；匯出表只描述宣告符號，不代表函式已反編譯、已 lift 或具備等價行為。
   ```powershell
-  python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\audit_native_export_coverage.py `
+  python <TOOLKIT_DIR>\scripts\audit_native_export_coverage.py `
     --source "path\to\installed-app" --native-exports "path\to\native_exports.json" `
     --output "work\native-export-coverage.json"
   ```
 - **Native PE 批次提升的可追蹤執行**：`batch_rea_lifter.py` 遞迴發現 PE，`--progress-json` 原子更新逐檔與每 100 個 export 的進度、來源檔、符號名稱、錯誤階段及累計狀態。匯出提升僅解析必要 PE 目錄（export；需跨模組 IAT 時再解析 import），避免把無關資源目錄重複剖析。`files_failed`、`pdata_failed` 與 `errors` 必須檢查；Rust 編譯成功不表示全部函式已 lift，`queued_for_rea` 仍是未完成項目。
   ```powershell
-  python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py batch-lift `
+  python <TOOLKIT_DIR>\scripts\toolkit.py batch-lift `
     --dir "path\to\installed-app" --out "work\native-lift" --max 0 --max-exports 0 `
     --emit-workspace --progress-json "work\native-lift-progress.json"
   ```
 - **`scripts/vision_diff.py`**：零容差像素比對、掃描線幾何量化與 WCAG 對比度工具（整合 `compare` 逐像素 RGBA 差異 + 互動式 4x 近鄰 `index.html`、`scan` 水平/垂直像素邊界量化、`contrast` 色碼對比檢查）。
   ```powershell
-  python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\vision_diff.py `
+  python <TOOLKIT_DIR>\scripts\vision_diff.py `
     compare --ref "ref\capture.png" --actual "dut\capture.png" --out "C:\Temp\parity\diff"
-  python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\vision_diff.py `
+  python <TOOLKIT_DIR>\scripts\vision_diff.py `
     scan --image "ref\capture.png" --axis row --index 60 --out "C:\Temp\parity\scan"
   ```
 - **`scripts/uia_snapshot.ps1`**：通用 Windows UI Automation RawView 快照工具（可指定 `-ProcessName`、`-ProcessId` 或精確 `-Hwnd`，在 DPI Awareness `-4` 下輸出所有控制項的 HWND、Bounds、AutomationId、Patterns 與快捷鍵 JSON，並記錄執行檔路徑與 SHA-256）。
   ```powershell
-  powershell -ExecutionPolicy Bypass -File C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\uia_snapshot.ps1 `
+  powershell -ExecutionPolicy Bypass -File <TOOLKIT_DIR>\scripts\uia_snapshot.ps1 `
     -ProcessId <PID> -Out "C:\Temp\parity\ref-uia.json"
   # 已知精確頂層視窗時可同時傳入 -Hwnd，腳本會驗證 HWND 與 PID 屬於同一個程式。
   ```
@@ -255,7 +260,7 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 - **局部畫面 ROI 實機對照**：原版與候選版將對話框分別實作為頂層 HWND 與主視窗內自繪內容時，可用 `--roi X,Y,W,H` 指定兩張 frame 中相同像素範圍；若擷取目標是大小不同或不同視窗的 frame，改用成對的 `--ref-roi X,Y,W,H` 與 `--dut-roi X,Y,W,H`，寬高必須一致、座標各自相對於該端完整擷取影像。工具保留兩側原始完整畫面與雜湊，另存各自 `comparison.png`；各端 ROI 穩定性以 `--stable-check` 次獨立實拍逐像素判定，完整 frame 穩定性另列。ROI 座標超出任一端影像時拒絕比較；單次擷取不會標記穩定。`capture_comparable` 只代表焦點與指定影像範圍符合擷取條件；工具不會因此把不同或未核實的文件／選取／設定標成 `state_comparable`。此量測只涵蓋該畫素範圍，不代表整個應用或功能等價。
 - ROI 用法範例（先由實際視窗幾何確認雙端相同位置與大小）：
   ```powershell
-  python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py duel `
+  python <TOOLKIT_DIR>\scripts\toolkit.py duel `
     --ref-pid <reference-pid> --ref-hwnd <reference-hwnd> `
     --dut-pid <candidate-pid> --dut-hwnd <candidate-hwnd> `
     --activate-windows --capture-method screen --area frame --stable-check 2 `
@@ -263,7 +268,7 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
   ```
 - 參考端使用獨立對話框 HWND、候選端使用主視窗時，可用雙端座標各自裁切（兩個 ROI 尺寸相同），並明確指定 ref HWND 為實際對話框 HWND：
   ```powershell
-  python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py duel `
+  python <TOOLKIT_DIR>\scripts\toolkit.py duel `
     --ref-pid <reference-pid> --ref-hwnd <reference-dialog-hwnd> `
     --dut-pid <candidate-pid> --dut-hwnd <candidate-main-hwnd> `
     --activate-windows --capture-method screen --area frame --stable-check 3 `
@@ -274,10 +279,10 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 - **實機證據與工具自我檢查不可混為一談**：合成視窗、假資料、自我測試只可檢查工具邏輯，不得當作應用程式畫面、控件或功能相同的證據。宣稱應用程式對齊時，必須保存原版與候選版實際 PID/HWND、程序路徑與雜湊、實拍 PNG、RawView UIA 快照及其來源雜湊；證據需對應正在操作的真實應用與同一個狀態。
 - **`scripts/parity_gate.py`**：一鍵式零容差對標與證據閘門（`freeze` 強制雙重自拍 0 差異並鎖定完整正規化 UIA 節點樹；`verify` 逐像素 0 容差 + **逐節點結構化 UIA 比對** control/name/automationId/className/rect/focus/state/patterns；`uia-compare` 可單獨產生結構報告作為證據；`mutate-test` 同時證明 1px 像素與 UIA 名稱、位移、狀態、缺節點變異都會被抓到）。只比 nodeCount 的舊式比對預設拒絕，需明確加 `--allow-legacy-uia-count`，且不視為結構通過。
   ```powershell
-  python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\parity_gate.py mutate-test
-  python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\parity_gate.py freeze --ref "ref\capture.png" --ref2 "ref2\capture.png" --uia "ref-uia.json" --out "baseline.lock.json"
-  python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\parity_gate.py verify --lock "baseline.lock.json" --actual "dut\capture.png" --uia "dut-uia.json" --out "gate_out"
-  python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\parity_gate.py uia-compare --ref ref-uia.json --actual dut-uia.json --out uia_diff.json
+  python <TOOLKIT_DIR>\scripts\parity_gate.py mutate-test
+  python <TOOLKIT_DIR>\scripts\parity_gate.py freeze --ref "ref\capture.png" --ref2 "ref2\capture.png" --uia "ref-uia.json" --out "baseline.lock.json"
+  python <TOOLKIT_DIR>\scripts\parity_gate.py verify --lock "baseline.lock.json" --actual "dut\capture.png" --uia "dut-uia.json" --out "gate_out"
+  python <TOOLKIT_DIR>\scripts\parity_gate.py uia-compare --ref ref-uia.json --actual dut-uia.json --out uia_diff.json
   ```
 - **`scripts/strict_parity_audit.py`**：獨立分母的嚴格認證／評分器（通用，不綁定特定應用，schema `strict-parity-checklist-v2`）。內建 **12 個必測類別、223 個標準必測項目**，涵蓋：完整盤點、視窗狀態、動態表面、字串與設定盤點、UIA 角色；所有視窗／彈窗／選單／面板／狀態列／拖曳中表面；每顆按鈕六態、鍵盤啟動、雙擊右鍵中鍵、下拉／微調／單選三態／清單樹狀／頁籤／文字編輯／IME／捲軸／選單鍵盤；視覺樣式色彩字型圖示邊框間距與各變體、文字度量、焦點框、禁用唯讀、高 DPI 渲染；**偏移／幾何／對齊／非整數 DPI／多螢幕／互動不位移／區域與次像素偏移**；UIA 結構與 Pattern／狀態、鍵盤焦點、對比、繁中長字串／數字日期／助憶鍵；功能行為／提示／別名／Undo／多文件／指令取消重入／剪貼簿／持久化／啟動參數／無假成功／無副作用；每個對話框逐欄位逐按鈕、初始焦點、Tab 順序、關閉方式、訊息框、進度、巢狀模態；檔案 I/O PDF/DWG/DXF/列印、另存、原子寫入、編碼、大檔、鎖定；錯誤、設定損壞回退、資源壓力、多實例、快速操作；建置測試打包、乾淨 VM、安裝生命週期；證據綁定／唯一性／雜湊鏈／UIA 原始快照／反造假。
   - 分母固定：刪掉困難項目、標成 not_tested 或違規 not_applicable 都不會讓分數變高；缺少標準項目直接失敗並留在分母。標準項目的類別／規則不可被清單竄改。
@@ -290,9 +295,9 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
   - 可加 `--manifest` 審核舊評分卡，會抓出 NaN/百分比越界、負計數、通過數大於總數、有未實作卻全通過、命令全通過宣稱 UI 通過、加權 strict_ui 高於實際零誤差、未認證卻 FULL_LIFT_VERIFIED、已宣稱認證但 UI 未零誤差或 live baseline 有差異、對話框數字矛盾、主視窗非零差異等。
   - 內建 `self-test` 覆蓋 **58 種正反案例**，全部以合成 fixture 驗證（含環境／盤點／綁定／重用／測試 log／UIA／截圖 metrics／manifest 數值／N/A）。
   ```powershell
-  python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\strict_parity_audit.py self-test
-  python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\strict_parity_audit.py checklist --out "C:\Temp\parity\checklist.json" --app "MyApp"
-  python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\strict_parity_audit.py audit --checklist "C:\Temp\parity\checklist.json" --manifest "...\full_compile_manifest.json" --out "C:\Temp\parity\strict_report.json"
+  python <TOOLKIT_DIR>\scripts\strict_parity_audit.py self-test
+  python <TOOLKIT_DIR>\scripts\strict_parity_audit.py checklist --out "C:\Temp\parity\checklist.json" --app "MyApp"
+  python <TOOLKIT_DIR>\scripts\strict_parity_audit.py audit --checklist "C:\Temp\parity\checklist.json" --manifest "...\full_compile_manifest.json" --out "C:\Temp\parity\strict_report.json"
   ```
 - **`scripts/visual_recognize.py`**：通用視覺辨識與差異聚類工具，補足只看單一 pixel diff 的不足。
   - `compare`：精確逐像素 + MAE/RMSE/PSNR/SSIM/edge IoU；**尺寸不同不崩潰**並明確回報 `size_mismatch`；alpha-only 差異偵測；連通差異區聚類（bbox、面積、MAE、峰值、平均 RGB、kind、severity、edge_density、total/returned/truncated）；`--merge-gap` 合併碎差異；全域整數位移、**次像素位移**、**局部 tile 偏移圖**、**每區元素位移**、**色票差異**與標註 PNG。`--fail-on-diff` 包含尺寸／alpha／色票／局部偏移。
@@ -305,17 +310,17 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
   - `match`：**色彩感知**（RGB MAE ≤ `--color-tolerance`）＋**RGBA 遮罩**＋多尺度匹配＋跨尺度 IoU NMS；模板大於目標或倍率無效安全回傳 0 筆。
   - `self-test`：以合成 UI 驗證 **47 項**：1px、容忍度、區域聚類／分群／合併／截斷、線條分類、全域位移、次像素、局部偏移、區域位移、尺寸不同、色票、WCAG 對比、矩形／文字／分隔線／對齊辨識、模板色彩拒絕、遮罩匹配、縮放匹配與縮放偵測、alpha-only 差異、CLI 報告等。
   ```powershell
-  python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\visual_recognize.py self-test
-  python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\visual_recognize.py compare --ref "ref.png" --actual "dut.png" --out-dir "C:\Temp\parity\recog" --merge-gap 2
-  python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\visual_recognize.py offset --ref "ref.png" --actual "dut.png" --max-shift 32
-  python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\visual_recognize.py local-offset --ref "ref.png" --actual "dut.png" --tile-size 64 --max-shift 8
-  python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\visual_recognize.py subpixel --ref "ref.png" --actual "dut.png"
-  python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\visual_recognize.py palette --ref "ref.png" --actual "dut.png"
-  python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\visual_recognize.py contrast --image "ref.png" --box "0,0,800,600" --kind text
-  python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\visual_recognize.py scale --ref "ref.png" --actual "dut.png" --scales 1.0,1.25,1.5
-  python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\visual_recognize.py inspect --image "ref.png" --out inspect.json --annotated inspect.png
-  python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\visual_recognize.py inventory --image "ref.png" --out inv.json --annotated inv.png
-  python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\visual_recognize.py match --target "ref.png" --template "button.png" --scales 1.0,1.25,1.5 --threshold 0.85 --color-tolerance 24
+  python <TOOLKIT_DIR>\scripts\visual_recognize.py self-test
+  python <TOOLKIT_DIR>\scripts\visual_recognize.py compare --ref "ref.png" --actual "dut.png" --out-dir "C:\Temp\parity\recog" --merge-gap 2
+  python <TOOLKIT_DIR>\scripts\visual_recognize.py offset --ref "ref.png" --actual "dut.png" --max-shift 32
+  python <TOOLKIT_DIR>\scripts\visual_recognize.py local-offset --ref "ref.png" --actual "dut.png" --tile-size 64 --max-shift 8
+  python <TOOLKIT_DIR>\scripts\visual_recognize.py subpixel --ref "ref.png" --actual "dut.png"
+  python <TOOLKIT_DIR>\scripts\visual_recognize.py palette --ref "ref.png" --actual "dut.png"
+  python <TOOLKIT_DIR>\scripts\visual_recognize.py contrast --image "ref.png" --box "0,0,800,600" --kind text
+  python <TOOLKIT_DIR>\scripts\visual_recognize.py scale --ref "ref.png" --actual "dut.png" --scales 1.0,1.25,1.5
+  python <TOOLKIT_DIR>\scripts\visual_recognize.py inspect --image "ref.png" --out inspect.json --annotated inspect.png
+  python <TOOLKIT_DIR>\scripts\visual_recognize.py inventory --image "ref.png" --out inv.json --annotated inv.png
+  python <TOOLKIT_DIR>\scripts\visual_recognize.py match --target "ref.png" --template "button.png" --scales 1.0,1.25,1.5 --threshold 0.85 --color-tolerance 24
   ```
 - **`scripts/audit_ui_pixel_diff.py`**：區域背景色 L1 差與水平分隔線 Y 軸自動偵測腳本（支援 `--ref-crop`）。
 - **`scripts/audit_cuix_icons.py`**：掃描按鈕資源目錄與程式圖示對映表，從根源消除空按鈕。
@@ -356,7 +361,7 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 ### 通用工具腳本與指令
 - **`scripts/audit_repo_secrets.py`**：掃描專案原始碼與打包設定是否誤嵌 GitHub Admin PAT、私鑰或機敏字串。
   ```powershell
-  python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\audit_repo_secrets.py --root "D:\your-project"
+  python <TOOLKIT_DIR>\scripts\audit_repo_secrets.py --root "D:\your-project"
   ```
 - **`rea` CLI / MCP 快速檢查**：
   ```powershell
@@ -375,7 +380,7 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 ### 通用工具腳本與規範
 - **`scripts/audit_rust_architecture.py`**：掃描 Rust 工作區是否殘留 `todo!()` / `unimplemented!()`、未附帶 `// SAFETY:` 註解的 `unsafe` 區塊與鎖使用風險。
   ```powershell
-  python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\audit_rust_architecture.py --root "D:\your-rust-app"
+  python <TOOLKIT_DIR>\scripts\audit_rust_architecture.py --root "D:\your-rust-app"
   ```
 - **純 Rust 分層與無頭等價規範**：詳見 [layered-rust-desktop-architecture.md](references/layered-rust-desktop-architecture.md)。
 
@@ -389,7 +394,7 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 ### 通用工具腳本與規範
 - **`scripts/probe_toolchain.ps1`**：一鍵探測本機已安裝的逆向、建置與對標工具版本（`node`, `rea`, `python`, `cargo`, `wix`, `gh`, `java`, `jadx`, `frida`, `adb`, `git`）。
   ```powershell
-  powershell -ExecutionPolicy Bypass -File C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\probe_toolchain.ps1
+  powershell -ExecutionPolicy Bypass -File <TOOLKIT_DIR>\scripts\probe_toolchain.ps1
   ```
 - **全載體智慧路由與跨平台逆向矩陣**：詳見 [master-routing-and-mobile-re.md](references/master-routing-and-mobile-re.md)（包含 Thick-Client 7 項必查清單、`Static-First` APK/SO 升級策略與 `Evidence → Finding → Path` 紀律）。
 
@@ -411,7 +416,7 @@ AutoLISP `.lsp`/`.mnl` 路由採完整詞法與括號解析，只接受整份檔
 單檔 `--raw-bytes` 可將無法確定文字編碼的真實來源原樣輸出為 Rust `&[u8]` 常數，並附來源 SHA-256 與長度；它不做字元解碼、格式解析或功能轉譯，不能當作已解包語義。此模式不接受 `--encoding`，避免同時宣稱原始位元組與文字解碼。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py polyglot `
+python <TOOLKIT_DIR>\scripts\toolkit.py polyglot `
   --raw-bytes --input "path\to\real-source-file" --out "work\raw-source.rs"
 ```
 
@@ -427,15 +432,15 @@ Windows 批次輸出若超過 220 字元安全路徑長度，會改寫到 `__lon
 
 真實 AutoCAD DCL 範例轉譯（依來源編碼明確指定；輸出為資料描述，不是可執行對話框）：
 ```powershell
-py -3 C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\polyglot_to_rust.py --input "D:\AutoCAD2027_unpacked\support\acad.dcl" --encoding cp950 --out "C:\Temp\acad-dcl.rs"
-py -3 C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\polyglot_to_rust.py --input "D:\AutoCAD2027_unpacked\install_assets\Express\yes_no.dcl" --encoding cp1252 --out "C:\Temp\yes-no-dcl.rs"
+py -3 <TOOLKIT_DIR>\scripts\polyglot_to_rust.py --input "<UNPACKED_ROOT>\support\acad.dcl" --encoding cp950 --out "C:\Temp\acad-dcl.rs"
+py -3 <TOOLKIT_DIR>\scripts\polyglot_to_rust.py --input "<UNPACKED_ROOT>\install_assets\Express\yes_no.dcl" --encoding cp1252 --out "C:\Temp\yes-no-dcl.rs"
 ```
 
 目錄批次轉譯/編譯使用既有 `toolkit.py polyglot` 路由；會遞迴逐檔處理支援副檔名、保留來源相對路徑、來源/輸出 SHA-256 與每檔狀態。對未支援語法及 Rust 編譯失敗分別記錄並以非零結束碼回報。輸出目錄必須新建或為空，且不得與來源樹重疊；manifest 必須放在來源樹之外。`--extensions` 可限定本輪檔案類型；manifest 分別列出不支援的副檔名與本輪被篩選排除的支援副檔名。未指定時涵蓋腳本所列全部可辨識副檔名。這仍是逐檔受限語法轉換，不會把所有語言語義合併成可執行的原應用。
 
 ```powershell
-py -3 C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py polyglot `
-  --input-dir "D:\AutoCAD2027_unpacked" `
+py -3 <TOOLKIT_DIR>\scripts\toolkit.py polyglot `
+  --input-dir "<UNPACKED_ROOT>" `
   --out-dir "C:\Temp\autocad-rust-sources" `
   --manifest "C:\Temp\autocad-rust-sources.json" `
   --compile-rust
@@ -455,8 +460,8 @@ Python 分支遇到未處理的運算式、比較、敘述、函式簽名、非�
 `scripts/audit_managed_class_layout.ps1` 使用執行中的 .NET SDK `System.Reflection.Metadata` 讀取真實 PE/CLI metadata，輸出 `ClassLayout`/`FieldLayout` 數量、TypeDef token、class size、packing size、欄位 token/offset 與原始 signature bytes/hash。它不載入或執行目標 assembly，也不產生合成來源。可用 `-TypeName` 限定精確 metadata type name，省略時輸出該 assembly 所有有明確 ClassLayout row 的型別；`-OutFile` 只接受不存在的新路徑，拒絕覆寫。Size/Pack 與欄位 signature 是布局證據，不單獨證明 C/C++ ABI、執行期物件大小或方法語意。
 
 ```powershell
-& 'C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\audit_managed_class_layout.ps1' `
-  -AssemblyPath 'D:\AutoCAD2027\AutoCAD 2027\acdbmgd.dll' `
+& '<TOOLKIT_DIR>\scripts\audit_managed_class_layout.ps1' `
+  -AssemblyPath '<APP_ROOT>\acdbmgd.dll' `
   -TypeName '$_TypeDescriptor$_extraBytes_33' `
   -OutFile 'work\acdbmgd-managed-layout.json'
 ```
@@ -466,8 +471,8 @@ Python 分支遇到未處理的運算式、比較、敘述、函式簽名、非�
 `scripts/extract_managed_cil_bodies.ps1` 以 .NET `System.Reflection.Metadata` 從真實 PE/CLI assembly 擷取每筆 MethodDef 的原始 CIL bytes，按 metadata token 分檔，並在 manifest 記錄來源 SHA-256、型別/方法名稱、RVA、body 狀態、長度與 SHA-256。它不載入或執行目標 assembly，不反編譯 native 方法，也不解碼 opcode 或 token 語義。混合 C++/CLI 中有 RVA 但不能由 PEReader 解讀為 CIL 的方法會保留為 `unresolved` 與錯誤文字，不會偽裝成 IL；無 RVA 的方法標為 `no-rva`。輸出目錄必須不存在。
 
 ```powershell
-& 'C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\extract_managed_cil_bodies.ps1' `
-  -AssemblyPath 'D:\AutoCAD2027\AutoCAD 2027\MaterialLibraryParser.dll' `
+& '<TOOLKIT_DIR>\scripts\extract_managed_cil_bodies.ps1' `
+  -AssemblyPath '<APP_ROOT>\MaterialLibraryParser.dll' `
   -OutputDirectory 'work\material-library-parser-cil' `
   -ManifestPath 'work\material-library-parser-cil.json'
 ```
@@ -477,28 +482,28 @@ Python 分支遇到未處理的運算式、比較、敘述、函式簽名、非�
 `scripts/decompile_managed_assembly.py` 提供 `managed-decompile` 通用路由，透過既有 ILSpy `ilspycmd` 對單一真實 PE/CLI assembly 產生 C# project，並保留來源 SHA-256、工具版本、每個輸出檔的大小與 SHA-256，以及 `Not supported` 等輸出標記數。輸出資料夾和 manifest 都必須是新路徑，避免覆寫。需要先有 ILSpy `ilspycmd`；可用 `--ilspycmd` 指定現有命令路徑。這只證明對指定 assembly 產生可追溯的反編譯輸出，不是原始碼復原保證。混合 C++/CLI assembly 的 native methods、ABI 與初始化行為可能不在 C# 輸出內，必須另做 native/managed 邊界分析；不得將 ILSpy 輸出直接當成完整、可執行或語義等價來源。
 
 ```powershell
-python 'C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py' managed-decompile `
-  --assembly 'D:\AutoCAD2027\AutoCAD 2027\AcDxUi.dll' `
-  --output-dir 'D:\AutoCAD2027_unpacked\source_managed_decompile_20261220\AcDxUi' `
-  --manifest 'D:\AutoCAD2027_unpacked\source_managed_decompile_20261220\AcDxUi.manifest.json'
+python '<TOOLKIT_DIR>\scripts\toolkit.py' managed-decompile `
+  --assembly '<APP_ROOT>\AcDxUi.dll' `
+  --output-dir '<UNPACKED_ROOT>\source_managed_decompile_20261220\AcDxUi' `
+  --manifest '<UNPACKED_ROOT>\source_managed_decompile_20261220\AcDxUi.manifest.json'
 ```
 
 `managed-decompile-batch` 對明確 JSON 清單中的多個實際 assembly 逐一呼叫相同的單檔路由。清單可為路徑字串陣列，或 `{ "assemblies": [...] }`；相對路徑必須同時指定 `--assembly-root`。批次輸出根目錄和 batch manifest 都必須是新路徑。每完成一個 assembly 就原子更新 batch manifest，保留來源大小/SHA-256、單檔 manifest 路徑及雜湊、工具輸出與 exit code；中斷時已完成項目仍可追溯。此批次只對清單中的檔案執行 ILSpy，不能將路由候選數或批次成功數解讀成 assembly 語義、native ABI、功能或 UI 等價。
 
 ```powershell
-python 'C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py' managed-decompile-batch `
-  --assembly-list 'D:\AutoCAD2027_unpacked\managed-modules-to-decompile.json' `
-  --assembly-root 'D:\AutoCAD2027\AutoCAD 2027' `
-  --output-root 'D:\AutoCAD2027_unpacked\source_managed_decompile_batch_20261220' `
-  --manifest 'D:\AutoCAD2027_unpacked\source_managed_decompile_batch_20261220.manifest.json'
+python '<TOOLKIT_DIR>\scripts\toolkit.py' managed-decompile-batch `
+  --assembly-list '<UNPACKED_ROOT>\managed-modules-to-decompile.json' `
+  --assembly-root '<APP_ROOT>' `
+  --output-root '<UNPACKED_ROOT>\source_managed_decompile_batch_20261220' `
+  --manifest '<UNPACKED_ROOT>\source_managed_decompile_batch_20261220.manifest.json'
 ```
 
 `scripts/audit_managed_assembly_source_coverage.ps1` 用執行中的 .NET `System.Reflection.Metadata` 讀取指定安裝樹的 DLL PE/CLI metadata，並按 DLL 檔名 stem 對照反編譯來源根目錄下的模組資料夾，列出 managed assembly、TypeDef 數、來源 C# 檔數、未配對模組與掃描錯誤。此工具不載入或執行目標 assembly、不呼叫應用 UI、不產生合成來源；`-OutFile` 僅接受不存在的新路徑。可選 `-ProcessId` 只讀取作業系統回報的該程序模組路徑，再用安裝目錄內 DLL 完整路徑精確對照來源目錄；結果只代表該程序當下快照。名稱/資料夾相符只證明模組層級有來源目錄，不證明逐型別/方法完整反編譯、語義轉譯或執行期等價。若目錄配對缺失，需回到安裝檔、解包 manifest 與來源資產逐項追查，不能直接推論該功能可刪除。
 
 ```powershell
-& 'C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\audit_managed_assembly_source_coverage.ps1' `
-  -AssemblyRoot 'D:\AutoCAD2027\AutoCAD 2027' `
-  -DecompiledRoot 'D:\AutoCAD2027_unpacked\decompiled_dotnet' `
+& '<TOOLKIT_DIR>\scripts\audit_managed_assembly_source_coverage.ps1' `
+  -AssemblyRoot '<APP_ROOT>' `
+  -DecompiledRoot '<UNPACKED_ROOT>\decompiled_dotnet' `
   -ProcessId (Get-Process -Name acad | Select-Object -First 1 -ExpandProperty Id) `
   -OutFile 'work\autocad-managed-assembly-source-coverage.json'
 ```
@@ -508,9 +513,9 @@ python 'C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit
 `scripts/audit_managed_typedef_source_coverage.ps1` 使用 Roslyn 靜態解析真實反編譯 C# 宣告，並使用 `System.Reflection.Metadata` 讀取指定安裝樹 DLL 的 PE/CLI TypeDef 名稱；不載入或執行目標 assembly、不呼叫 UI、不產生合成來源，也不執行測試。以來源資料夾與 DLL stem 作嚴格邊界，只有同一邊界中的精確 metadata type name 才列為命中；跨模組同名宣告只記候選，不計入命中。JSON 保留逐檔 SHA-256、Roslyn 語法錯誤、TypeDef 與來源宣告明細。這是名稱層級盤點，不是反編譯完整度分數：C++/CLI 編譯器產生型別、ILSpy 名稱轉換、重複 DLL stem 與無效反編譯語法都可能造成未配對；不得把未配對直接解讀成來源/功能遺失。命中也不證明成員、簽章、方法本文、資源或執行行為等價。
 
 ```powershell
-& 'C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\audit_managed_typedef_source_coverage.ps1' `
-  -AssemblyRoot 'D:\AutoCAD2027\AutoCAD 2027' `
-  -DecompiledRoot 'D:\AutoCAD2027_unpacked\decompiled_dotnet' `
+& '<TOOLKIT_DIR>\scripts\audit_managed_typedef_source_coverage.ps1' `
+  -AssemblyRoot '<APP_ROOT>' `
+  -DecompiledRoot '<UNPACKED_ROOT>\decompiled_dotnet' `
   -OutFile 'work\autocad-managed-typedef-source-coverage.json'
 ```
 
@@ -602,9 +607,9 @@ python 'C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit
 ZIP 成員抽取器也可用於副檔名不是 `.zip`、但已由真實檔案內容確認為 ZIP 的封裝。AutoCAD 2027.1.1 實際更新包中的 `.adix` 是一個已驗證的例子：先用內容辨識／路由盤點確認 ZIP，再以 `--extensions .adix` 抽取；不可只憑副檔名推定格式。這仍只驗證封裝成員位元組，不推定安裝映射或執行期行為。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py zip-extract `
-  --source "D:\AutoCAD2027\AutoCAD 2027" --unpacked "D:\AutoCAD2027_unpacked" `
-  --extensions .dwf --destination "D:\AutoCAD2027_unpacked\source_container_members_dwf_20261219" `
+python <TOOLKIT_DIR>\scripts\toolkit.py zip-extract `
+  --source "<APP_ROOT>" --unpacked "<UNPACKED_ROOT>" `
+  --extensions .dwf --destination "<UNPACKED_ROOT>\source_container_members_dwf_20261219" `
   --manifest "work\dwf-member-extraction.json"
 ```
 
@@ -615,10 +620,10 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 對真實 TAR/TAR.XZ 安裝快取逐封裝記錄來源大小／SHA-256，逐成員保存路徑、宣告大小和實際 bytes SHA-256；每個檔案讀取至 EOF，實際位元組數必須等於 TAR 宣告大小。TAR 不具通用成員 CRC 欄位，故使用 outer TAR SHA-256 與 member SHA-256 保存來源證據。拒絕絕對或 traversal 路徑、反斜線／磁碟機路徑、重複大小寫不敏感路徑、連結及非 regular 成員。只將新成員寫到解包樹內全新補充目錄；若整批遇到錯誤，撤銷暫存輸出並記錄 withheld 狀態。既有解包樹內只有大小與 SHA-256 都相同的檔案才算 exact reuse。此工具抽取 TAR 成員位元組，不解讀 MSI／EXE／ADIX 等內層容器語義或 installer/runtime 行為。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py tar-extract `
-  --source "C:\Autodesk\WI" --unpacked "D:\AutoCAD2027_unpacked" `
+python <TOOLKIT_DIR>\scripts\toolkit.py tar-extract `
+  --source "C:\Autodesk\WI" --unpacked "<UNPACKED_ROOT>" `
   --extensions .tar .tar.xz `
-  --destination "D:\AutoCAD2027_unpacked\source_odis_tar_members" `
+  --destination "<UNPACKED_ROOT>\source_odis_tar_members" `
   --manifest "work\odis-tar-member-extraction.json"
 ```
 
@@ -627,11 +632,11 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 需要 Python `pefile` 與 `py7zr`。工具只讀取 PE overlay，要求在憑證表前恰好找到一個 7z signature；驗證 7z start-header 與 next-header CRC-32 和封裝邊界；預檢成員路徑、大小寫不敏感重複名稱與 symlink；抽取到新的暫存目錄，逐檔回讀大小／CRC-32／SHA-256 後再發佈至新目錄。它不啟動 SFX、Setup.exe、封裝內 7za.exe 或其他成員。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py pe-7z-sfx `
-  --source "D:\AutoCAD2027\Autodesk_AutoCAD_2027_1_1_Traditional_Chinese_zh-TW_setup_webinstall.exe" `
-  --unpacked "D:\AutoCAD2027_unpacked" `
-  --destination "D:\AutoCAD2027_unpacked\source_webinstall_sfx_members_20261220" `
-  --manifest "D:\aiwcad-private\docs\toolkit-evolution\autocad-webinstall-sfx-extraction-2026-12-20.json"
+python <TOOLKIT_DIR>\scripts\toolkit.py pe-7z-sfx `
+  --source "<APP_INSTALL_DIR>\Autodesk_AutoCAD_2027_1_1_Traditional_Chinese_zh-TW_setup_webinstall.exe" `
+  --unpacked "<UNPACKED_ROOT>" `
+  --destination "<UNPACKED_ROOT>\source_webinstall_sfx_members_20261220" `
+  --manifest "<TARGET_WORKSPACE>\docs\toolkit-evolution\autocad-webinstall-sfx-extraction-2026-12-20.json"
 ```
 
 ### MSI 內嵌 CAB 唯讀抽取（`scripts/extract_msi_cabinets.py`，`toolkit.py msi-cabinets`）
@@ -639,9 +644,9 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 只透過 Windows Installer Database API 以 `MSIDBOPEN_READONLY` 讀取 MSI 的 `Media` 與 `_Streams`，依 Media 表中 `#cabinet.cab` 名稱逐位元組匯出相符的內嵌 CAB stream，並記錄 MSI／CAB 大小與 SHA-256。會檢查 CAB `MSCF` 簽章；缺少 Media 所指 stream 或讀取位元組不完整即回報錯誤。Media 中不以 `#` 開頭的外部 CAB 只列為 unresolved，不會猜測路徑或讀取安裝來源。不執行 MSI、custom action、管理安裝或 EXE；CAB 內容尚需獨立解壓與核對，此工具不解析 MSI table 語義或安裝行為。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py msi-cabinets `
-  --input "D:\AutoCAD2027_unpacked\source_odis_all_tar_container_members_20261220" `
-  --output "D:\AutoCAD2027_unpacked\source_odis_msi_embedded_cabinets_20261220"
+python <TOOLKIT_DIR>\scripts\toolkit.py msi-cabinets `
+  --input "<UNPACKED_ROOT>\source_odis_all_tar_container_members_20261220" `
+  --output "<UNPACKED_ROOT>\source_odis_msi_embedded_cabinets_20261220"
 ```
 
 ### CAB 逐成員安全盤點與抽取（`scripts/extract_cab_containers.py`，`toolkit.py cab-extract`）
@@ -649,9 +654,9 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 Windows-only 路由，先用系統 `expand.exe -D` 讀真實 CAB 成員清單，再拒絕磁碟機／絕對／traversal／空元件／大小寫不敏感重複路徑，通過後才呼叫 `expand.exe` 抽取到新的隔離目錄。每個 CAB 與成員保留 SHA-256／大小；回讀輸出的相對路徑集合必須與盤點清單相符。只解 CAB 成員，不依 MSI File／Component／Directory 表推導最終安裝路徑，不執行內含 EXE 或 MSI。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py cab-extract `
-  --source "D:\AutoCAD2027_unpacked\source_odis_msi_embedded_cabinets_20261220" `
-  --output "D:\AutoCAD2027_unpacked\source_odis_msi_cab_members_20261220"
+python <TOOLKIT_DIR>\scripts\toolkit.py cab-extract `
+  --source "<UNPACKED_ROOT>\source_odis_msi_embedded_cabinets_20261220" `
+  --output "<UNPACKED_ROOT>\source_odis_msi_cab_members_20261220"
 ```
 
 ### MSI File table 到真實 payload 對帳（`scripts/audit_msi_payload_mapping.py`，`toolkit.py msi-payload-map`）
@@ -659,12 +664,12 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 以只讀 Windows Installer API 取得 `File`、`Component`、`Directory` 與可用的 `MsiFileHash` 表。內嵌 CAB 的資料列依 File primary key／FileSize 對應已抽出的 CAB member；無 CAB 的資料列依長檔名／FileSize 對應外層 ODIS TAR 成員。每個唯一候選都重讀大小、SHA-256，若 MSI `MsiFileHash` 有 MD5 則再重算比對；空檔案的全零 hash sentinel 會單獨標記，不視為 MD5 不符。Directory 鏈保留成 symbolic root property + raw/default target segments，不解析安裝屬性、不執行 MSI actions；資料列不唯一或雜湊不符會使命令失敗。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py msi-payload-map `
-  --input "D:\aiwcad-private\work\nested-msi-inputs-v2-2026-12-20" `
-  --cab-manifest "D:\AutoCAD2027_unpacked\source_odis_msi_cab_members_20261220\cab-extraction-manifest.json" `
-  --tar-manifest "D:\aiwcad-private\docs\toolkit-evolution\autocad-odis-all-tar-container-extraction-2026-12-20.json" `
-  --unpacked "D:\AutoCAD2027_unpacked" `
-  --output "D:\AutoCAD2027_unpacked\source_odis_msi_payload_mapping_20261220"
+python <TOOLKIT_DIR>\scripts\toolkit.py msi-payload-map `
+  --input "<TARGET_WORKSPACE>\work\nested-msi-inputs-v2-2026-12-20" `
+  --cab-manifest "<UNPACKED_ROOT>\source_odis_msi_cab_members_20261220\cab-extraction-manifest.json" `
+  --tar-manifest "<TARGET_WORKSPACE>\docs\toolkit-evolution\autocad-odis-all-tar-container-extraction-2026-12-20.json" `
+  --unpacked "<UNPACKED_ROOT>" `
+  --output "<UNPACKED_ROOT>\source_odis_msi_payload_mapping_20261220"
 ```
 
 ### MSI 自訂動作與執行序列唯讀盤點（`scripts/audit_msi_install_actions.py`，`toolkit.py msi-actions`）
@@ -672,10 +677,10 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 只讀開啟真實 MSI 資料庫，保留 `CustomAction` 的原始 Type／Source／Target、基本型別、可辨識的 in-script／rollback／commit／async／continue 位元，以及 Execute、UI、Admin、Advertise sequence 的 Action／Condition／Sequence。序列動作連結至同名 CustomAction 定義；其餘列為 Windows Installer 標準動作或未解析項目。可選 `--payload-map` 串接 MSI File key 到已核實的 CAB/TAR 真實 payload；Binary 表 Data stream 直接透過 MSI 唯讀 API 匯出，並逐筆重讀大小與 SHA-256。條件與動態屬性不求值，不執行 MSI、custom action、EXE 或 DLL；因此此盤點不證明實際安裝分支或動作結果。輸出目錄必須不存在，避免覆寫既有證據。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py msi-actions `
-  --input "D:\aiwcad-private\work\nested-msi-inputs-v2-2026-12-20" `
-  --payload-map "D:\AutoCAD2027_unpacked\source_odis_msi_payload_mapping_v5_20261220\msi-payload-mapping-manifest.json" `
-  --output "D:\AutoCAD2027_unpacked\source_odis_msi_install_actions_20261220"
+python <TOOLKIT_DIR>\scripts\toolkit.py msi-actions `
+  --input "<TARGET_WORKSPACE>\work\nested-msi-inputs-v2-2026-12-20" `
+  --payload-map "<UNPACKED_ROOT>\source_odis_msi_payload_mapping_v5_20261220\msi-payload-mapping-manifest.json" `
+  --output "<UNPACKED_ROOT>\source_odis_msi_install_actions_20261220"
 ```
 
 ### MSI 登錄元件安裝路徑與 payload 位元組核對（`scripts/audit_msi_installed_component_paths.py`，`toolkit.py msi-installed-paths`）
@@ -685,8 +690,8 @@ Windows-only 唯讀盤點。輸入先前的 `msi-payload-map` manifest、其中�
 這只盤點目前機器上的已登錄產品／元件狀態；`INSTALLSTATE_NOTUSED` 表示 Windows Installer 回報該元件在電腦上停用，不能推論來源 payload 不存在或已從封裝移除。只有檔案型 Component key path 可用於同目錄 sibling 推導，非檔案 key path 不猜檔案位置。工具不執行 MSI install／repair／remove、CustomAction、EXE 或 AutoCAD。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py msi-installed-paths `
-  --payload-map "D:\AutoCAD2027_unpacked\source_odis_msi_payload_mapping_v5_20261220\msi-payload-mapping-manifest.json" `
+python <TOOLKIT_DIR>\scripts\toolkit.py msi-installed-paths `
+  --payload-map "<UNPACKED_ROOT>\source_odis_msi_payload_mapping_v5_20261220\msi-payload-mapping-manifest.json" `
   --msi-relative-path "11676114835709963329/x64/zh-TW/acadps/acadps.msi" `
   --product-code "{28B89EEF-A101-0404-2102-CF3F3A09B77D}" `
   --out "D:\Temp\acadps-component-paths.json"
@@ -697,9 +702,9 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 需要 Python `onnx` 套件。工具依 ONNX protobuf schema 載入模型但不執行圖，遞迴索引 ModelProto 的欄位／子訊息，並將所有內嵌 `TensorProto.raw_data` 逐位元組輸出為獨立權重檔；manifest 保留來源模型雜湊、graph/node/opset 統計、tensor 路徑與每個輸出雜湊。外部 tensor data 只記錄宣告位置，不追讀模型樹以外的檔案；未以 `raw_data` 儲存的 tensor 數值維持在 protobuf 欄位索引中。這不執行模型、不產生 Rust 推論 runtime，也不證明呼叫端如何使用模型。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py onnx-audit `
-  --source "D:\AutoCAD2027\AutoCAD 2027" --unpacked "D:\AutoCAD2027_unpacked" `
-  --destination "D:\AutoCAD2027_unpacked\source_onnx_payloads_20261219" `
+python <TOOLKIT_DIR>\scripts\toolkit.py onnx-audit `
+  --source "<APP_ROOT>" --unpacked "<UNPACKED_ROOT>" `
+  --destination "<UNPACKED_ROOT>\source_onnx_payloads_20261219" `
   --manifest "work\onnx-extraction-20261219.json"
 ```
 
@@ -715,17 +720,17 @@ PE 來源會讀取 `e_lfanew`、COFF/Optional Header、CLR data-directory entry 
 對 `MSFT` 檔頭的 `.tlb` 使用 Windows `oleaut32!LoadTypeLibEx` 的 `REGKIND_NONE` 讀取 `ITypeLib`／`ITypeInfo`，不註冊型別庫、不啟動 COM server。可用 `-SourcePath` 處理單檔，或以 `-SourceListJson` 傳入真實檔案絕對路徑的 JSON 字串陣列批次處理。輸出 library/type/GUID/version、coclass/interface 關聯、member IDs、方法/欄位、參數名稱、方向旗標、巢狀 VARTYPE 描述，並 byte-exact 複製來源及 SHA-256 對帳。x64 的 32-bit `HREFTYPE` 依 union 低 32 位元解碼，避免 `IntPtr.ToInt32()` 溢位。常數 VARIANT 值、完整 COM ABI/marshaling、伺服器實作與應用行為不包含在此 metadata 擷取範圍。此路由可用於解析，不表示功能已轉 Rust 或已接入 AIWCAD。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py com-typelib-index `
+python <TOOLKIT_DIR>\scripts\toolkit.py com-typelib-index `
   -SourcePath "D:\path\to\real-library.tlb" -OutDir "work\com-typelib-index"
 
 # 以 UTF-8 JSON 字串陣列處理多個真實來源；來源檔名必須互異：
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py com-typelib-index `
+python <TOOLKIT_DIR>\scripts\toolkit.py com-typelib-index `
   -SourceListJson "work\real-typelib-paths.json" -OutDir "work\com-typelib-batch"
 ```
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\audit_extraction_route_coverage.py `
-  --source "D:\AutoCAD2027\AutoCAD 2027" `
+python <TOOLKIT_DIR>\scripts\audit_extraction_route_coverage.py `
+  --source "<APP_ROOT>" `
   --coverage-report "path\to\coverage-current-rechecked.json" `
   --json "work\extraction-route-coverage.json" --md "work\extraction-route-coverage.md"
 ```
@@ -733,7 +738,7 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\audit_ex
 也可透過統一入口 `toolkit.py extraction-route-coverage` 呼叫同一個唯讀盤點器；這個入口不執行各格式抽取器，也不把可用路由計為已完成抽取：
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py extraction-route-coverage `
+python <TOOLKIT_DIR>\scripts\toolkit.py extraction-route-coverage `
   --source "D:\path\to\installed-app" --coverage-report "work\coverage-current.json" `
   --json "work\extraction-route-coverage.json" --md "work\extraction-route-coverage.md"
 ```
@@ -741,7 +746,7 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 `extraction-run-evidence` 把實際路線執行的標準 JSON manifest 接回逐檔 route inventory，並重算來源、工具腳本及每個輸出檔的大小與 SHA-256。manifest schema 為 `toolkit-extraction-run-v1`，必須包含 `run_id`、`route_id`、相同的 `source_root`、一個或多個 `tools[]`（每項 `path`/`sha256`）、存在的 `output_root`，以及 `records[]`；每筆 record 提供 `source_relative_path`、`source_size_bytes`、`source_sha256`、runner 宣告的 `status` (`complete`/`partial`/`failed`)、具體 `scope` 和 `outputs[]`（相對於 output_root 的 `path`、`size_bytes`、`sha256`）。目前檔案與 manifest 宣告 SHA-256 不同時，若儲存庫歷史含有完全相符的工具位元組，會記錄驗證到的 Git commit；同 run_id 只有在來源、工具、處理記錄與輸出雜湊相同時才合併副本，內容不同仍列為衝突。例：
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py extraction-run-evidence `
+python <TOOLKIT_DIR>\scripts\toolkit.py extraction-run-evidence `
   --coverage-report "work\extraction-route-coverage.json" `
   --run-manifest "work\one-real-route-run.json" `
   --json "work\extraction-run-evidence.json" --md "work\extraction-run-evidence.md"
@@ -763,18 +768,18 @@ SHA-256 掃描前後會重新盤點來源樹與輸出樹，逐項比較相對路
 
 ```powershell
 # 唯讀盤點指定的真實來源類型：
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py exact-source-supplement `
-  --source "D:\AutoCAD2027\AutoCAD 2027" `
-  --unpacked "D:\AutoCAD2027_unpacked" `
+python <TOOLKIT_DIR>\scripts\toolkit.py exact-source-supplement `
+  --source "<APP_ROOT>" `
+  --unpacked "<UNPACKED_ROOT>" `
   --extensions .js .lsp .mnl .dcl .xml .xaml .html .css `
   --out "C:\Temp\autocad-source-exact-audit.json"
 
 # 只將上述來源類型中缺少完全相同位元組的檔案複製到全新目錄：
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py exact-source-supplement `
-  --source "D:\AutoCAD2027\AutoCAD 2027" `
-  --unpacked "D:\AutoCAD2027_unpacked" `
+python <TOOLKIT_DIR>\scripts\toolkit.py exact-source-supplement `
+  --source "<APP_ROOT>" `
+  --unpacked "<UNPACKED_ROOT>" `
   --extensions .js .lsp .mnl .dcl .xml .xaml .html .css `
-  --copy-missing-to "D:\AutoCAD2027_unpacked\installed_source_exact_20261219" `
+  --copy-missing-to "<UNPACKED_ROOT>\installed_source_exact_20261219" `
   --out "C:\Temp\autocad-source-exact-supplement.json"
 ```
 
@@ -783,7 +788,7 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 唯讀讀取兩份 JSON 檔案清單，以正規化完整路徑欄位連接資料列，逐一重新雜湊更新清單列出的實際安裝檔，輸出兩版來源大小／SHA-256、安裝檔大小／SHA-256、版本差異轉移、缺少路徑與來源清單雜湊。可用 `--left-filter`、`--right-filter` 篩選例如套件來源，並以 `--path-prefix` 限定 VFS 子樹；欄位名稱可用 CLI 參數指定。工具不修改來源清單、來源套件或安裝檔；雜湊差異只代表位元組不同，不能推斷安裝原因或功能影響。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py manifest-reconcile `
+python <TOOLKIT_DIR>\scripts\toolkit.py manifest-reconcile `
   --left "baseline-install-map.json" --right "update-install-map.json" `
   --path-prefix "VFS/" --right-filter "package_archive=x64/acadshared/acadshared.adix" `
   --out "work\baseline-update-installed-reconciliation.json"
@@ -794,7 +799,7 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 只讀解析 `AppxBlockMap.xml`，保存來源 XML 的大小與 SHA-256、成員路徑、未壓縮大小、local-file-header 大小、每個壓縮區塊的大小與 SHA-256，以及可選的整檔 `FileHash`。嚴格檢查 XML 根節點、路徑安全性、重複路徑、Base64 SHA-256 長度和數值欄位。區塊雜湊屬於壓縮封裝區塊，不可當成解壓後檔案雜湊；缺少 `FileHash` 時必須保留為未知，不可推測。此工具不讀取或抽取相應封裝 payload，也不證明安裝時間順序。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py appx-blockmap `
+python <TOOLKIT_DIR>\scripts\toolkit.py appx-blockmap `
   --blockmap "C:\ProgramData\Autodesk\ODIS\metadata\AdIX\{package-id}\AppxBlockMap.xml" `
   --out "work\appx-blockmap-index.json"
 ```
@@ -805,8 +810,8 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 
 ```powershell
 python scripts\audit_resource_manifest.py `
-  --source "D:\AutoCAD2027\AutoCAD 2027" `
-  --unpacked "D:\AutoCAD2027_unpacked" `
+  --source "<APP_ROOT>" `
+  --unpacked "<UNPACKED_ROOT>" `
   --out "work\resource-manifest-reconciliation.json"
 ```
 
@@ -815,17 +820,17 @@ python scripts\audit_resource_manifest.py `
 對來源樹內所有 PE 候選檔逐一解析資源樹，將每個有界資源葉的路徑、大小及 SHA-256 與解包樹內全部檔案逐一核對。報告保留來源模組 SHA-256、非 PE 候選、無 `.rsrc` 模組、解析錯誤、每個精確命中及未命中 payload。可選 `--dump-dir` 將完整原始 payload 匯出到一個全新目錄，按來源模組相對路徑和資源 ID 分層；每個匯出檔會再次驗證大小及 SHA-256，且不覆蓋現有檔案。之後可帶 `--verify-existing-dump` 重讀來源並驗證既有補充包，這個模式不寫入 payload。基線比對會排除補充包本身，避免把新增內容誤算成原解包已有內容。此工具只回答「原始 payload 位元組是否仍存在」，不能把未命中當成遺失：解碼、反編譯、重組、改名轉換的資料必須使用格式專屬解析器及來源 ID 對帳。它是靜態來源盤點，不操作應用程式，也不產生合成資料。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\audit_pe_resource_coverage.py `
-  --source "D:\AutoCAD2027\AutoCAD 2027" `
-  --unpacked "D:\AutoCAD2027_unpacked" `
+python <TOOLKIT_DIR>\scripts\audit_pe_resource_coverage.py `
+  --source "<APP_ROOT>" `
+  --unpacked "<UNPACKED_ROOT>" `
   --out "work\autocad-all-pe-resource-coverage.json" `
-  --dump-dir "D:\AutoCAD2027_unpacked\source_pe_resources_raw"
+  --dump-dir "<UNPACKED_ROOT>\source_pe_resources_raw"
 # 對既有資源補充包重新驗證，禁止寫入：
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py pe-resource-coverage `
-  --source "D:\AutoCAD2027\AutoCAD 2027" `
-  --unpacked "D:\AutoCAD2027_unpacked" `
+python <TOOLKIT_DIR>\scripts\toolkit.py pe-resource-coverage `
+  --source "<APP_ROOT>" `
+  --unpacked "<UNPACKED_ROOT>" `
   --out "work\autocad-all-pe-resource-coverage-verified.json" `
-  --dump-dir "D:\AutoCAD2027_unpacked\source_pe_resources_raw" --verify-existing-dump
+  --dump-dir "<UNPACKED_ROOT>\source_pe_resources_raw" --verify-existing-dump
 ```
 
 ### 全 PE 資源類型的結構解碼路由覆蓋（`scripts/audit_pe_resource_decode_coverage.py`）
@@ -835,11 +840,11 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 可選 `--icon-output` 會啟用既有 group-icon→`.ico` 匯出器，要求輸出目錄為新目錄或空目錄，並逐一記錄來源資源路徑、語系、image resource IDs、內含影像數、檔案大小及 SHA-256 readback；來源 `RT_ICON` 依資源語系精確連結，缺少來源圖像時整組不輸出並以非零結束。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py pe-resource-decode-coverage `
-  --source "D:\AutoCAD2027\AutoCAD 2027" `
-  --coverage "D:\aiwcad-private\work\all-pe-resource-leaf-audit-verified-2026-12-20.json" `
-  --icon-output "D:\aiwcad-private\work\pe-resource-icons-new-run" `
-  --out "D:\aiwcad-private\work\pe-resource-decode-coverage-icons-v4-2026-12-20.json"
+python <TOOLKIT_DIR>\scripts\toolkit.py pe-resource-decode-coverage `
+  --source "<APP_ROOT>" `
+  --coverage "<TARGET_WORKSPACE>\work\all-pe-resource-leaf-audit-verified-2026-12-20.json" `
+  --icon-output "<TARGET_WORKSPACE>\work\pe-resource-icons-new-run" `
+  --out "<TARGET_WORKSPACE>\work\pe-resource-decode-coverage-icons-v4-2026-12-20.json"
 ```
 
 ### 解碼 PE resource payload 內的點陣影像（`scripts/audit_pe_resource_images.py`）
@@ -847,11 +852,11 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 此路由直接讀取完整 PE resource coverage manifest 所指向的原始 payload，不依賴輸出檔副檔名；逐筆重核安裝模組 SHA-256 以及 payload size/SHA-256，再交給通用 raster parser 解碼。它會保存來源 PE 相對路徑、resource path 和影像 metadata。加上 `--export-dir` 時，會把每個已解碼影格轉成 RGBA PNG，逐筆核對輸出 PNG 雜湊及解碼後的 RGBA 像素雜湊；此轉換保留解碼器輸出的像素，不保留來源容器 metadata、ICC 資料或動畫封裝。解碼失敗的項目會列在錯誤清單並令指令非零結束。影像解碼只證明 payload 可讀及其像素資料，不證明 UI 用途或畫面等價。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py pe-resource-images `
-  --coverage "D:\aiwcad-private\work\all-pe-resource-leaf-audit-verified-2026-12-20.json" `
+python <TOOLKIT_DIR>\scripts\toolkit.py pe-resource-images `
+  --coverage "<TARGET_WORKSPACE>\work\all-pe-resource-leaf-audit-verified-2026-12-20.json" `
   --resource-types "#10" `
-  --export-dir "D:\aiwcad-private\work\pe-resource-rcdata-png-new-run" `
-  --out "D:\aiwcad-private\work\pe-resource-rcdata-image-decode-new-run.json"
+  --export-dir "<TARGET_WORKSPACE>\work\pe-resource-rcdata-png-new-run" `
+  --out "<TARGET_WORKSPACE>\work\pe-resource-rcdata-image-decode-new-run.json"
 ```
 
 ### 從 PE resource payload 解碼 DIB（`scripts/audit_pe_resource_dib.py`）
@@ -859,10 +864,10 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 PE `#2` RT_BITMAP 常見 payload 是沒有 `BM` file header 的 DIB。`pe-resource-dib` 僅接受有界 `BITMAPINFOHEADER` 40-byte 格式，按 header 宣告檢查平面、尺寸、色深、壓縮、調色盤／遮罩和像素資料範圍；只在記憶體加上 BMP file header 後交給 Pillow 解碼，再匯出逐影格 PNG。報告逐項記錄來源模組雜湊、資源路徑、payload 大小／雜湊及每個 PNG 的回讀雜湊。尚未支援的 DIB header 或壓縮格式會明確列為錯誤，解碼結果不證明圖像的 UI 用途或 Rust 呈現等價。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py pe-resource-dib `
-  --coverage "D:\aiwcad-private\work\all-pe-resource-leaf-audit-verified-2026-12-20.json" `
-  --out-dir "D:\aiwcad-private\work\pe-resource-bitmaps-new-run" `
-  --manifest "D:\aiwcad-private\work\pe-resource-bitmaps-new-run.json"
+python <TOOLKIT_DIR>\scripts\toolkit.py pe-resource-dib `
+  --coverage "<TARGET_WORKSPACE>\work\all-pe-resource-leaf-audit-verified-2026-12-20.json" `
+  --out-dir "<TARGET_WORKSPACE>\work\pe-resource-bitmaps-new-run" `
+  --manifest "<TARGET_WORKSPACE>\work\pe-resource-bitmaps-new-run.json"
 ```
 
 ### 解析 PE resource 內的 Adobe PDFL 字型 metrics（`scripts/audit_pe_resource_font_metrics.py`）
@@ -870,10 +875,10 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 `pe-resource-font-metrics` 掃描所選 PE 資源 payload；只有前 64 bytes 是與 resource name 相符的 ASCII 名稱、NUL 結尾且補零的項目才視為格式候選。解析 Adobe PDFL 的 0x68-byte metrics header、signed 16-bit 欄位、first-glyph/count/record-format 欄位、glyph-name base-3 hash、width，以及固定 4-byte 或變長 glyph-name records。每筆來源 PE 與 payload size/SHA-256 都逐項回核；不符合候選簽章的 payload 保留路徑、大小和 SHA-256 並列計數，不猜測格式。已觀察的格式來自 AutoCAD 2027 `DL210pdfl.dll` Ghidra 靜態讀取路徑，僅可推論此已證實格式，不代表所有 Adobe PDFL 版本或其他產品完全一致。報告不把未有明確語義的 header 欄位自行命名，也不表示 PDF 輸出或字型渲染行為已重建。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py pe-resource-font-metrics `
-  --coverage "D:\aiwcad-private\work\all-pe-resource-leaf-audit-verified-2026-12-20.json" `
+python <TOOLKIT_DIR>\scripts\toolkit.py pe-resource-font-metrics `
+  --coverage "<TARGET_WORKSPACE>\work\all-pe-resource-leaf-audit-verified-2026-12-20.json" `
   --resource-types "#10" `
-  --out "D:\aiwcad-private\work\pe-resource-pdfl-font-metrics-new-run.json"
+  --out "<TARGET_WORKSPACE>\work\pe-resource-pdfl-font-metrics-new-run.json"
 ```
 
 ### 解碼 Adobe PDFL WXE 字元分類表（`scripts/audit_pe_resource_wxe_encoding_info.py`）
@@ -881,10 +886,10 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 `pe-resource-wxe-encoding-info` 以已解包真實 `DL210pdfl.dll` 的 reader evidence 為版本鎖：來源 SHA-256 必須為 `1cc3d8820dd54961b419006bc2168c57428ed9f9f1563e7ae3a39384fe432a7d`。reader 對 resource index 25/26 載入 `WXEENCINFO` 與 `WXEPDFDOCENCINFO`，各為 512 bytes；路由依 256 個 little-endian u16 值逐 byte 輸出 bit table、來源大小／hash及資源路徑。`PDWordFilterString` 與 `PDWordSplitString` 的 reader 直接以輸入 byte 索引該表，並使用 `0x0008/0x0010/0x0020/0x0100/0x0200/0x0400/0x4000` 等 mask；報告保留原始 flags，不為尚未證明的 bit 指派名稱。版本或 reader SHA 不符時拒絕宣稱解碼。這是字元分類資料結構，不等於 PDFL 分詞、文字 shaping 或 PDF 輸出功能已移植。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py pe-resource-wxe-encoding-info `
-  --coverage "D:\aiwcad-private\work\all-pe-resource-leaf-audit-verified-2026-12-20.json" `
+python <TOOLKIT_DIR>\scripts\toolkit.py pe-resource-wxe-encoding-info `
+  --coverage "<TARGET_WORKSPACE>\work\all-pe-resource-leaf-audit-verified-2026-12-20.json" `
   --resource-types "#10" `
-  --out "D:\aiwcad-private\work\pe-resource-pdfl-wxe-encoding-info-new-run.json"
+  --out "<TARGET_WORKSPACE>\work\pe-resource-pdfl-wxe-encoding-info-new-run.json"
 ```
 
 ### 從 PE resource payload 解析 XML（`scripts/audit_pe_resource_xml.py`）
@@ -892,10 +897,10 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 此路由直接檢查資源 payload 的 XML prolog/root 標記，不依賴副檔名；辨識前會略過 BOM、空白及連續完整的前置 XML comment。對所選資源類型逐筆重核 PE 模組 SHA-256 及 payload size/hash，再使用通用 XML resource parser 建立節點／屬性／文字樹。非 XML payload 只計數略過，XML 候選解析錯誤會保留來源路徑並令指令非零結束。解析樹不代表資源載入端或 UI 行為已重建。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py pe-resource-xml `
-  --coverage "D:\aiwcad-private\work\all-pe-resource-leaf-audit-verified-2026-12-20.json" `
+python <TOOLKIT_DIR>\scripts\toolkit.py pe-resource-xml `
+  --coverage "<TARGET_WORKSPACE>\work\all-pe-resource-leaf-audit-verified-2026-12-20.json" `
   --resource-types "#10" `
-  --out "D:\aiwcad-private\work\pe-resource-rcdata-xml-new-run.json"
+  --out "<TARGET_WORKSPACE>\work\pe-resource-rcdata-xml-new-run.json"
 ```
 
 若同一模組名稱找到多個來源，必須逐筆檢視 `source_candidate_evidence`，確認正確語系來源，而不能只依任一候選命中判定。
@@ -905,10 +910,10 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 此路由先核對來源 PE module SHA-256 及每筆原始 payload 大小／SHA-256，再依 HTML 開頭標記辨識 HTML。它使用 Python `HTMLParser` 輸出含行列位置的 tag、attribute、text、entity、comment 與 declaration event stream；非 HTML payload（例如資源型別下的影像資料）只計數略過。編碼只接受 BOM 或 payload 內的 `charset` 聲明，無聲明時按 UTF-8 嚴格解碼；無法解碼會保留來源路徑並使命令非零結束。`--include-xmlish-markup` 可選擇把 XML prolog、root 或前置註解後的 XML-like payload 也輸出為 tolerant event stream；這不取代嚴格 XML parser 的語義樹，解析差異仍須分開記錄。`--lossless-byte-map-fallback` 可對無 BOM／charset 且 UTF-8 無效的 payload 以 Latin-1 U+00XX 逐 byte 可逆映射產生標記事件；此時文字編碼／語義仍標為 unresolved，raw bytes 才是權威內容。事件索引不宣稱瀏覽器呈現、CSS 排版、腳本行為或 Rust UI 等價。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py pe-resource-html `
-  --coverage "D:\aiwcad-private\work\all-pe-resource-leaf-audit-verified-2026-12-20.json" `
+python <TOOLKIT_DIR>\scripts\toolkit.py pe-resource-html `
+  --coverage "<TARGET_WORKSPACE>\work\all-pe-resource-leaf-audit-verified-2026-12-20.json" `
   --resource-types "#23" `
-  --out "D:\aiwcad-private\work\pe-resource-html-real.json"
+  --out "<TARGET_WORKSPACE>\work\pe-resource-html-real.json"
 ```
 
 ### PE cursor 群組與 cursor payload 對帳（`scripts/audit_pe_resource_cursors.py`）
@@ -916,10 +921,10 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 此路由對實際 PE coverage manifest 中的 `RT_GROUP_CURSOR`（`#12`）及 `RT_CURSOR`（`#1`）逐筆核對來源模組雜湊、payload 大小與 SHA-256。群組的 `RESDIR` 依 Microsoft 格式讀取 WORD width/height、planes、bit count、payload size 與 resource ID；cursor payload 開頭的 `LOCALHEADER` 提供 hotspot，後續影像 bytes 原樣放入 `.cur`。關聯鍵為同一來源 PE、cursor resource ID 與語系；輸出會重新讀取並核對每個 `.cur` image slice。無法完整配對或回讀不一致時回傳非零。此路由不判定 cursor 的 UI 用途或 runtime 顯示結果。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py pe-resource-cursors `
-  --coverage "D:\aiwcad-private\work\all-pe-resource-leaf-audit-verified-2026-12-20.json" `
-  --export-dir "D:\aiwcad-private\work\pe-cursors-real" `
-  --out "D:\aiwcad-private\work\pe-cursors-real.json"
+python <TOOLKIT_DIR>\scripts\toolkit.py pe-resource-cursors `
+  --coverage "<TARGET_WORKSPACE>\work\all-pe-resource-leaf-audit-verified-2026-12-20.json" `
+  --export-dir "<TARGET_WORKSPACE>\work\pe-cursors-real" `
+  --out "<TARGET_WORKSPACE>\work\pe-cursors-real.json"
 ```
 
 ### PE DXBC shader 資源結構解包（`scripts/audit_pe_resource_dxbc.py`）
@@ -927,18 +932,18 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 此路由預設只做第一階段解包：盤點名為 `SHADER` 的 PE resource payload，重核來源 PE SHA-256、payload size/hash、DXBC 宣告總長、chunk directory、各 chunk 邊界與相互重疊；完整容器、各 chunk payload/span 與未歸屬 gap 均以 SHA-256 命名輸出並逐檔回讀驗證，保留每筆 PE module/resource ID provenance。預設不得產生 Rust；只有完成解包審查後明確加入 `--emit-rust` 才產生 `dxbc_resources.rs`，該選項屬第二階段。此路由不反組譯 shader instructions、不翻譯 HLSL/DXBC 為 WGSL，也不證明 GPU execution/render parity。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py pe-resource-dxbc `
-  --coverage "D:\aiwcad-private\work\all-pe-resource-leaf-audit-verified-2026-12-20.json" `
-  --export-dir "D:\aiwcad-private\work\pe-dxbc-rust-data" `
-  --out "D:\aiwcad-private\work\pe-dxbc-rust-data.json"
+python <TOOLKIT_DIR>\scripts\toolkit.py pe-resource-dxbc `
+  --coverage "<TARGET_WORKSPACE>\work\all-pe-resource-leaf-audit-verified-2026-12-20.json" `
+  --export-dir "<TARGET_WORKSPACE>\work\pe-dxbc-rust-data" `
+  --out "<TARGET_WORKSPACE>\work\pe-dxbc-rust-data.json"
 ```
 
 產生的 module 可直接以 Rust compiler 建置（`include_bytes!` 會從 module 同目錄載入 `payloads`）：
 
 ```powershell
 rustc --crate-name autocad_dxbc_resources --crate-type lib --edition=2024 `
-  "D:\aiwcad-private\work\pe-dxbc-rust-data\dxbc_resources.rs" `
-  -o "D:\aiwcad-private\work\pe-dxbc-rust-data\libautocad_dxbc_resources.rlib"
+  "<TARGET_WORKSPACE>\work\pe-dxbc-rust-data\dxbc_resources.rs" `
+  -o "<TARGET_WORKSPACE>\work\pe-dxbc-rust-data\libautocad_dxbc_resources.rlib"
 ```
 
 ### DWG／DWT 版本標頭盤點（`scripts/deep_cad_formats.py`）
@@ -946,10 +951,10 @@ rustc --crate-name autocad_dxbc_resources --crate-type lib --edition=2024 `
 `cad-unpack` 的 `.dwg`／`.dwt` 路由讀取並回報六位元組版本簽章及已知 release 對照。此路徑不解析圖面實體、字典、object stream、圖層、文字或 DWG 加密／壓縮資料。`cad-header-batch` 對真實來源逐檔執行此標頭盤點，輸出每檔資料及 `toolkit-extraction-run-v1` 來源／工具／輸出雜湊；所有記錄明確標為 header-only partial route，不代表 DWG 內容完整解包。建置工具／轉譯器不可將此標頭摘要當成圖面內容完整抽取。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py cad-header-batch `
-  --source "D:\AutoCAD2027\AutoCAD 2027" `
-  --output-root "D:\AutoCAD2027_unpacked\cad-header-records" `
-  --manifest "D:\AutoCAD2027_unpacked\cad-header-records.route-run.json"
+python <TOOLKIT_DIR>\scripts\toolkit.py cad-header-batch `
+  --source "<APP_ROOT>" `
+  --output-root "<UNPACKED_ROOT>\cad-header-records" `
+  --manifest "<UNPACKED_ROOT>\cad-header-records.route-run.json"
 ```
 
 ### OpenType／WOFF 字型 metadata 與 cmap 盤點（`scripts/audit_font_metadata.py`）
@@ -957,8 +962,8 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 `font-audit` 使用 fontTools 讀取 WOFF2、WOFF、TrueType、OpenType 的 family/subfamily/full/PostScript/version 名稱、table tags、glyph 數、cmap Unicode codepoint 範圍、OS/2 度量、固定寬度標記、variation axes 與色彩／SVG glyph table tags；逐檔記錄來源 SHA-256、大小及解析錯誤。加 `--run-manifest` 會另輸出逐檔 metadata JSON 和來源／工具／輸出雜湊 route evidence，解析失敗逐檔標為 partial。此解析不導出每個 glyph outline，不驗證 shaping、hinting、fallback、rasterization 或應用中的實際文字呈現；輸出不等於 Rust 字型引擎或 UI 等價。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py font-audit `
-  --source "D:\AutoCAD2027\AutoCAD 2027" --extensions .woff2 .woff .ttf .otf `
+python <TOOLKIT_DIR>\scripts\toolkit.py font-audit `
+  --source "<APP_ROOT>" --extensions .woff2 .woff .ttf .otf `
   --out "work\font-metadata.json" `
   --run-manifest "work\font-metadata.route-run.json"
 ```
@@ -968,8 +973,8 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 `image-audit` 使用 Pillow 解碼 PNG、JPEG、GIF、BMP、TIFF，使用有界 RGBE 掃描線解析器解碼 Radiance HDR；DDS 目前只驗證標準 128-byte 標頭並保留未解碼狀態。記錄真實來源相對路徑、大小、SHA-256、寬高、模式、frame/page 數、動畫時長／disposal、透明資訊、ICC profile hash 與 EXIF 欄位 ID。加 `--run-manifest` 會產生逐檔 metadata JSON 和來源／工具／輸出雜湊證據；DDS 標頭-only 和解析錯誤保留為 partial。它不解析 SVG／向量內容、不推斷圖示應用位置或互動用途，也不證明 AutoCAD/AIWCAD 的畫面呈現等價。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py image-audit `
-  --source "D:\AutoCAD2027\AutoCAD 2027" `
+python <TOOLKIT_DIR>\scripts\toolkit.py image-audit `
+  --source "<APP_ROOT>" `
   --extensions .png .jpg .gif .bmp .tif .dds .hdr `
   --out "work\raster-image-metadata.json" `
   --run-manifest "work\raster-image-metadata.route-run.json"
@@ -980,9 +985,9 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 `cad-driver-audit` 解析真實來源 `.drc` JSON 的完整結構並以原始位元組保存 `.json`；解析 `.pc3`、`.ctb`、`.stb`、`.pmp` 及 `.pss` PIA v2 header、zlib stream 與宣告壓縮／解壓長度，解壓文字 payload 到逐來源路徑的 `.txt`，也解析 PC3 v3 JSON。PSS 使用 `PIAFILEVERSION_2.0,plotstampcompress` 標頭。每個輸出保留來源和產物 SHA-256。壓縮 PIA 內層設定 grammar 尚未建模，因此文字輸出是無損 payload extraction，不代表完整設定語義或繪圖驅動 runtime 等價。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py cad-driver-audit `
-  --source "D:\AutoCAD2027\AutoCAD 2027" `
-  --out-dir "D:\AutoCAD2027_unpacked\cad_driver_assets_20261219_v2" `
+python <TOOLKIT_DIR>\scripts\toolkit.py cad-driver-audit `
+  --source "<APP_ROOT>" `
+  --out-dir "<UNPACKED_ROOT>\cad_driver_assets_20261219_v2" `
   --manifest "work\cad-driver-assets.json"
 ```
 
@@ -998,10 +1003,10 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 `lm4-morphology-preserve` 接受符合實際 AutoCAD `.dct` 的 `Morphology:` 標籤、copyright 行、零填補、offset 64 的八個 little-endian u16 原值、兩字元 locale code，以及 offset 84 的 `LM4` 標記。另按真實 `libspel.dll` reader 的反編譯條件檢查 256-byte fixed header：offset 84 `LM`、offset 86 flags、offset 88 u32 值、offset 116/117 兩個 checksum 與對應限制式；並以 raw hex、SHA-256 和 64 個位置索引保留 reader 讀取的後續 128-byte metadata block，未知欄位不賦予語義。Schema v4 依 reader 的 count/offset 算式拆出七段串流與分頁 u32 table，分別輸出原始 bytes、offset、長度、count、SHA-256，要求區段連續重建到 EOF。Schema v5 再把 reader allocation/pointer 算式映射成 stream 1 位移參照及 stream 2–7 的型別子區間；slot 以 native reader offset 命名，保留未知語義，並記錄反編譯函式中可見的 accessor 關係。Schema v6 另將分頁 u32 table 依實際查詞程式的 bit operations 輸出逐筆 TSV：原始 u32、low-6 view、有號負值條件、bits 6–25 的 20-bit index view、bits 16–26 的重疊 11-bit view；這些是觀察到的位元操作，不表示完整 morphology 語義。它仍輸出原檔、84-byte 前綴、marker 起至 EOF 的原始 bytes。八個 u16 與七段串流/table entry 不命名未證實語義，LM4 morphology 行為不解碼；靜態 caller 路徑不證明 runtime 成功載入或功能已復刻，`acspl26_dll` resolver 對應仍未確認。未知/不匹配檔案保留為未解，不會強行分類。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py lm4-morphology-preserve `
-  --source-dir "D:\AutoCAD2027\AutoCAD 2027\Support" `
-  --out-dir "D:\AutoCAD2027_unpacked\source_morphology_lm4_reader_regions_NEW" `
-  --manifest "D:\AutoCAD2027_unpacked\morphology_lm4_reader_regions_NEW_manifest.json"
+python <TOOLKIT_DIR>\scripts\toolkit.py lm4-morphology-preserve `
+  --source-dir "<APP_ROOT>\Support" `
+  --out-dir "<UNPACKED_ROOT>\source_morphology_lm4_reader_regions_NEW" `
+  --manifest "<UNPACKED_ROOT>\morphology_lm4_reader_regions_NEW_manifest.json"
 ```
 
 ### libspel.dll spell_init locale/codepage map
@@ -1009,24 +1014,24 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 `libspel-codepage-maps` is a version-locked static extractor for the analyzed `libspel.dll` SHA-256 `BDDA3E8FFDCBDF1F123299EE5A7C8D33CC3A396907950801D48AFC93F4181D14`. It reads the DLL's locale profile strings and replays the 0x700-byte character-map initialization writes observed in `spell_init`, emitting one 1,792-byte map for each profile 1250/1251/1252. It does not load the DLL or decode dictionary records. The AutoCAD `accore.dll` caller table maps the three LM4 files to those profiles: `cat.dct`→1252, `csy.dct`→1250, `rus.dct`→1251. This establishes the byte/codepage layer used before morphology lookup; it does not establish word or morphology semantics.
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py libspel-codepage-maps `
-  --module "D:\AutoCAD2027\AutoCAD 2027\libspel.dll" `
-  --out-dir "D:\AutoCAD2027_unpacked\source_libspel_codepage_maps_NEW" `
-  --manifest "D:\AutoCAD2027_unpacked\libspel_codepage_maps_NEW_manifest.json"
+python <TOOLKIT_DIR>\scripts\toolkit.py libspel-codepage-maps `
+  --module "<APP_ROOT>\libspel.dll" `
+  --out-dir "<UNPACKED_ROOT>\source_libspel_codepage_maps_NEW" `
+  --manifest "<UNPACKED_ROOT>\libspel_codepage_maps_NEW_manifest.json"
 ```
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py ssce-dct-audit `
-  --source "D:\AutoCAD2027\AutoCAD 2027" `
-  --coverage-report "D:\aiwcad-private\docs\toolkit-evolution\autocad-extraction-route-coverage-2026-12-20-v30.json" `
-  --out-dir "D:\AutoCAD2027_unpacked\source_ssce_lexicon_20261221" `
-  --manifest "D:\AutoCAD2027_unpacked\source_ssce_lexicon_20261221.manifest.json" `
-  --run-manifest "D:\AutoCAD2027_unpacked\source_ssce_lexicon_20261221.route-run.json"
+python <TOOLKIT_DIR>\scripts\toolkit.py ssce-dct-audit `
+  --source "<APP_ROOT>" `
+  --coverage-report "<TARGET_WORKSPACE>\docs\toolkit-evolution\autocad-extraction-route-coverage-2026-12-20-v30.json" `
+  --out-dir "<UNPACKED_ROOT>\source_ssce_lexicon_20261221" `
+  --manifest "<UNPACKED_ROOT>\source_ssce_lexicon_20261221.manifest.json" `
+  --run-manifest "<UNPACKED_ROOT>\source_ssce_lexicon_20261221.route-run.json"
 ```
 
 `native-decompile` 透過已安裝 Ghidra headless 對指定的真實 native binary 做靜態分析，輸出逐函式反編譯 C、函式清單與 Ghidra 偵測到的字串。需要傳入 `--binary`、新的 `--output` 目錄、保留用的 `--project-dir`、`--project-name`；可傳 `--ghidra-install` 或設 `GHIDRA_INSTALL_DIR`。大型 binary 可加 `--max-memory 8G` 設定 Ghidra heap（透過 `GHIDRA_HEADLESS_MAXMEM` 傳入）；不加則沿用 Ghidra 預設。每個函式的反編譯逾時預設 60 秒，可用 `--decompile-timeout-seconds 300` 對耗時的真實函式提高到 1–3600 秒；`NATIVE_AUDIT_RESULT` 日誌會記錄採用的 timeout，未能完成的函式仍標為 unavailable 並保留錯誤原因。每次執行用 Ghidra headless `-log` 寫入輸出目錄同層的 `<output-name>.ghidra.log`，避免多個 Ghidra 程序共用 user `application.log` 時混淆進度；輸出目錄同名 sidecar 已存在時拒絕覆寫。輸入若含 PE CLR metadata，預設拒絕送入 native Ghidra 路由；受控的混合模式分析才加 `--allow-managed-pe`，並須把 managed IL 反編譯另交 managed decompiler。`functions.tsv` 另外輸出 `contains_managed_clr_marker` 與 `contains_bad_instruction_marker`，並在結尾計數；這些只是 C pseudocode 文字中的警示標記，命中時不得當作有效原生語義，未命中也不證明分析正確。輸出目錄不得已存在，避免覆寫既有證據。函式輸出檔以唯一 entry address 為前綴，函式名稱只作描述並截短到 96 字元，避免長名稱超過 Windows 路徑/檔名限制；索引仍保留完整函式名。此功能只收集反編譯結果，不是原始碼復原保證、不執行目標程式、不代表函式語義/ABI/runtime 已被理解；Ghidra 未辨識或反編譯失敗的函式仍須明列。AutoCAD 2027 實際 native 模組盤點及限制見 `docs/native-ghidra-autocad-2026-12-20.md`。
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py native-decompile `
-  --binary "D:\AutoCAD2027\AutoCAD 2027\AcSpellEng.dll" `
+python <TOOLKIT_DIR>\scripts\toolkit.py native-decompile `
+  --binary "<APP_ROOT>\AcSpellEng.dll" `
   --output "D:\Temp\AcSpellEng-decompile" `
   --project-dir "D:\Temp\ghidra-projects" --project-name AcSpellEng `
   --ghidra-install "D:\tools\ghidra-12.2\ghidra_12.2_PUBLIC" --max-memory 8G
@@ -1035,33 +1040,33 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 `pe-section-inventory` 先依 coverage 清單逐檔核對真實 PE 的大小與 SHA-256，再讀 PE/COFF 標頭及每個 section 的 code/executable flags，輸出 machine、section 大小/位址/旗標與是否存在 `IMAGE_SCN_MEM_EXECUTE` 區段。這是 Ghidra native route 的適用性證據；沒有 executable section 不代表檔案沒有資源、壓縮/嵌入程式碼或執行期用途，也不代表解包完成。它只做靜態盤點，不執行應用、不做測試。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py pe-section-inventory `
-  --coverage-report "D:\AutoCAD2027_unpacked\autocad-extraction-route-coverage-v31.json" `
-  --out "D:\AutoCAD2027_unpacked\autocad-pe-section-inventory.json"
+python <TOOLKIT_DIR>\scripts\toolkit.py pe-section-inventory `
+  --coverage-report "<UNPACKED_ROOT>\autocad-extraction-route-coverage-v31.json" `
+  --out "<UNPACKED_ROOT>\autocad-pe-section-inventory.json"
 ```
 
 `pe-resource-batch` 讀取 `pe-section-inventory` 的真實來源清單，`--selection no-executable`（預設）處理沒有 PE executable section 的 Ghidra 候選；`--selection executable` 處理有 executable section 的 PE；`--selection all` 處理清單內全部 PE。逐檔重新核對來源 size/SHA-256，再呼叫 `pe-rsrc` 匯出 PE resource tree 與 raw leaf payload。可重複傳入 `--completed-run-manifest`，僅當來源與先前完整路線所有輸出雜湊重新核對成功時才略過該來源。每個來源完成後把 report、資源 payload、stdout/stderr 的大小與 SHA-256 checkpoint 到 `toolkit-extraction-run-v1` manifest；可用相同 section inventory、selection、工具版本、既有完成 manifest、輸出路徑和本次 manifest 加 `--resume`。批次不把「沒有 executable section」解讀成無程式碼或無載荷；資源樹輸出也不等於應用語義還原。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py pe-resource-batch `
-  --section-inventory "D:\AutoCAD2027_unpacked\source_pe_code_section_inventory_20261221.json" `
+python <TOOLKIT_DIR>\scripts\toolkit.py pe-resource-batch `
+  --section-inventory "<UNPACKED_ROOT>\source_pe_code_section_inventory_20261221.json" `
   --selection all `
-  --completed-run-manifest "D:\AutoCAD2027_unpacked\source_pe_resource_batch_20261221.manifest.json" `
-  --output-root "D:\AutoCAD2027_unpacked\source_pe_resource_all_batch_20261221" `
-  --manifest "D:\AutoCAD2027_unpacked\source_pe_resource_all_batch_20261221.manifest.json"
+  --completed-run-manifest "<UNPACKED_ROOT>\source_pe_resource_batch_20261221.manifest.json" `
+  --output-root "<UNPACKED_ROOT>\source_pe_resource_all_batch_20261221" `
+  --manifest "<UNPACKED_ROOT>\source_pe_resource_all_batch_20261221.manifest.json"
 ```
 
 `native-decompile-batch` 讀取 `extraction-route-coverage-v1` 的實際來源清單，先逐檔核對來源 size/SHA-256，再依序呼叫上述 native Ghidra 路線。需要 `--coverage-report`、新建的 `--output-root`、新建且獨立的 `--project-root`、根目錄外 `--manifest` 和 `--ghidra-install`。可用 `--decompile-timeout-seconds` 設定 1–3600 秒的逐函式逾時（預設 60 秒），此值會納入 checkpoint configuration；用 `--resume` 時必須保持一致。每一檔完成後 checkpoint batch manifest；stdout/stderr 及每模組獨立的 Ghidra `-log` sidecar 另存並雜湊，failed run 也保留 Ghidra log。PE CLR gate 由單檔路線逐檔執行。可重複傳入 `--completed-run-manifest`；工具只在重新核對來源與所有既有輸出大小/SHA-256 後跳過 `status=complete` 的來源。若中斷，以相同路徑、coverage、工具與參數加 `--resume`，已 complete/partial 的來源保留；failed 或中斷中的來源以新 attempt 目錄重跑。每筆保留函式 status 與 CLR/bad-instruction marker 計數；任一函式不可用或 marker 欄位缺漏會標成 partial。批次狀態完成只表示候選清單都走到 terminal route result；partial/failed 不可算完整。不要把輸出 C pseudocode 當原始碼或語義完成證據。例：
 可選 `--oom-retry-memory 8G` 僅在 stdout/stderr/Ghidra log 明確出現 Java heap OOM 標記時重試一次，且要求明確指定更小的 `--max-memory`。首次 attempt 的目錄、日誌、退出碼及逐檔雜湊留在 `attempt_history`，最終 manifest 的 `outputs` 同時列出首次與重試產物；不會把其他錯誤類型當 OOM 重試。此設定納入 checkpoint configuration。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py native-decompile-batch `
-  --coverage-report "D:\AutoCAD2027_unpacked\route-coverage.json" `
-  --output-root "D:\AutoCAD2027_unpacked\native-ghidra-batch" `
+python <TOOLKIT_DIR>\scripts\toolkit.py native-decompile-batch `
+  --coverage-report "<UNPACKED_ROOT>\route-coverage.json" `
+  --output-root "<UNPACKED_ROOT>\native-ghidra-batch" `
   --project-root "D:\tools\ghidra-projects\autocad-native-batch" `
-  --manifest "D:\AutoCAD2027_unpacked\native-ghidra-batch.manifest.json" `
+  --manifest "<UNPACKED_ROOT>\native-ghidra-batch.manifest.json" `
   --ghidra-install "D:\tools\ghidra-12.2\ghidra_12.2_PUBLIC" `
-  --completed-run-manifest "D:\AutoCAD2027_unpacked\native-route-evidence.json" `
+  --completed-run-manifest "<UNPACKED_ROOT>\native-route-evidence.json" `
   --max-memory 8G
 ```
 
@@ -1069,11 +1074,11 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 可選 `--oom-retry-memory-per-worker 8G` 將此 heap 傳給 worker 的 `--oom-retry-memory`，只重試明確 Java heap OOM；parallel 會以 retry heap 上限計算 worker RAM reserve，避免同時配置超出可用記憶體。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py native-decompile-parallel `
-  --coverage-report "D:\AutoCAD2027_unpacked\route-coverage.json" `
-  --output-root "D:\AutoCAD2027_unpacked\native-parallel" `
+python <TOOLKIT_DIR>\scripts\toolkit.py native-decompile-parallel `
+  --coverage-report "<UNPACKED_ROOT>\route-coverage.json" `
+  --output-root "<UNPACKED_ROOT>\native-parallel" `
   --project-root "C:\ghidra-projects\native-parallel" `
-  --manifest "D:\AutoCAD2027_unpacked\native-parallel.manifest.json" `
+  --manifest "<UNPACKED_ROOT>\native-parallel.manifest.json" `
   --ghidra-install "D:\tools\ghidra-12.2\ghidra_12.2_PUBLIC" `
   --workers 2 --max-memory-per-worker 4G --max-cpu-per-worker 8
 ```
@@ -1081,18 +1086,18 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 `literal-references` 使用 `scripts/audit_literal_references.py` 對指定真實來源或解包目錄逐檔做唯讀 byte-literal 搜尋，預設掃描 ASCII 與 UTF-16LE，輸出每檔大小／SHA-256、命中 byte offset、完整命中數及讀取錯誤。可重複 `--root`、`--literal`；加 `--include-extension .cs`（可重複）可按不分大小寫的副檔名限制掃描檔案，避免把同目錄中的盤點 JSON 或其他旁證當成反編譯原始碼。未加篩選時會掃描所有一般檔案。輸出 JSON 必須位於所有掃描根目錄之外。這只證明所選檔案與編碼中的 byte-literal 命中範圍；沒有命中不能排除動態組字、轉換／壓縮／加密或間接讀取。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py literal-references `
-  --root "D:\AutoCAD2027_unpacked\source_managed_decompile_example" `
+python <TOOLKIT_DIR>\scripts\toolkit.py literal-references `
+  --root "<UNPACKED_ROOT>\source_managed_decompile_example" `
   --literal ".mlm" --literal "admigrator.mlm" --include-extension .cs `
   --output "D:\Temp\managed-source-literal-references.json"
 ```
 
 `ghidra-resource-refs` 把已核對的 PE 數值資源 ID 搜尋至既有 Ghidra `functions.tsv` 和逐函式 C 匯出，支援十進位與十六進位常量，輸出函式位址/名稱、行號、命中片段、函式檔 SHA-256、索引 SHA-256，以及被分析 PE 和資源所屬 PE 的各自 SHA-256。`--resource-type` 是操作者提供的標籤；工具不解析 resource tree、不確認該 ID 是否存在於 `--resource-pe`，也不判斷 DLL handle、呼叫是否執行或資源語義。`literal_near_resource_api_candidate` 只表示同一行及相鄰行出現已知資源 API 名稱，所有命中都只是定位候選，必須回到原生指令、handle 來源及資源樹逐項核對。需要 `--analyzed-pe`、`--ghidra-output`、至少一個 `--resource-id` 及新的 `--out`；`--resource-pe` 可附上實際資源模組的雜湊來源。此路由不執行目標應用，也不替代 Ghidra。
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py ghidra-resource-refs `
-  --analyzed-pe "D:\AutoCAD2027\AutoCAD 2027\accore.dll" `
-  --ghidra-output "D:\aiwcad-private\work\ghidra-output-cli\accore.full" `
-  --resource-pe "D:\AutoCAD2027\AutoCAD 2027\zh-TW\acadres.dll" `
+python <TOOLKIT_DIR>\scripts\toolkit.py ghidra-resource-refs `
+  --analyzed-pe "<APP_ROOT>\accore.dll" `
+  --ghidra-output "<TARGET_WORKSPACE>\work\ghidra-output-cli\accore.full" `
+  --resource-pe "<APP_ROOT>\zh-TW\acadres.dll" `
   --resource-type RT_RCDATA --resource-id 26585 --resource-id 26586 `
   --resource-id 26587 --resource-id 26588 --resource-id 26589 `
   --resource-id 26590 --resource-id 26591 --resource-id 26592 `
@@ -1102,8 +1107,8 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 
 `packed-vector-strokes` 的步進規則來自來源 reader 對 RT_RCDATA #26586 的靜態分析：一般座標 code 每次前進兩 bytes，遇 `0xF0` 筆畫分隔符後前進一 byte，`0xFE` code 由 reader 映射為零點，`0xFF` 結束資源；其他 code 拆成兩個 0–15 座標 nibble。其他資源 ID 只在符合相同結構時輸出，工具不聲稱它們已找到直接 reader。它逐筆核對資源來源 PE 與 raw payload 的雜湊，輸出保留 raw bytes 的 JSON provenance 報告及 Rust 靜態資料。此 decoder 不推定畫面方向、縮放、配色、資源用途或執行期等價；不符合觀察到的格式會拒絕，不可當成任意 RCDATA decoder。
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py packed-vector-strokes `
-  --coverage "D:\aiwcad-private\work\all-pe-resource-leaf-audit-verified-2026-12-20.json" `
+python <TOOLKIT_DIR>\scripts\toolkit.py packed-vector-strokes `
+  --coverage "<TARGET_WORKSPACE>\work\all-pe-resource-leaf-audit-verified-2026-12-20.json" `
   --source-file "zh-TW/acadres.dll" --resource-type "#10" `
   --resource-id 26585 --resource-id 26586 --resource-id 26587 `
   --resource-id 26588 --resource-id 26589 --resource-id 26590 `
@@ -1115,7 +1120,7 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 `opaque-assets` 是跨應用只讀二進位初勘：對真實來源檔記錄逐檔 SHA-256、大小、前綴位元組、可列印 ASCII 片段、位元組熵、共前綴群組及完全相同檔案群組。它只協助將未知資產分族、建立可追溯的逆向待辦；相似前綴、可讀字串與熵值均不是格式解析或應用語義證據。不要把它當成解碼器或測試工具。
 需要初步檢視單 byte XOR 假設時可加 `--probe-single-byte-xor`，取得最高可列印位元組比例的 key 候選與預覽；若多個 key 同分，工具列出候選數並截短 key 清單。此啟發式不能證明資料使用 XOR、選定正確 key、還原明文或辨認格式，仍須以真實 reader、呼叫鏈或可核對結構確認。
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py opaque-assets `
+python <TOOLKIT_DIR>\scripts\toolkit.py opaque-assets `
   --source "path\to\real\application\assets" --extensions .dct,.bin `
   --prefix-bytes 16 --min-string 5 --output "C:\Temp\opaque-assets.json"
 ```
@@ -1123,119 +1128,119 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 
 `cmap-audit` 依 Adobe CMap Resource magic 掃描（包括無副檔名來源），解析資源標頭、CIDSystemInfo、usecmap 依賴、codespace 與 bfchar/bfrange、cidchar/cidrange、notdefchar/notdefrange 記錄，保留壓縮 range 宣告及來源行號；同時輸出每個來源的逐位元組 `.cmap` 原文和 JSON 索引。加上 `--run-manifest` 會為每個來源與輸出記錄 `toolkit-extraction-run-v1` 雜湊證據，以便納入跨路線對帳。這不執行 PostScript，也不展開 usecmap，不能據此宣稱字型排版或渲染等價。
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py cmap-audit `
+python <TOOLKIT_DIR>\scripts\toolkit.py cmap-audit `
   --source "path\to\real\application" --out-dir "path\to\new\cmap-output" `
   --manifest "path\to\cmap-manifest.json"
 ```
 
 `dst-audit` 將 AutoCAD Sheet Set `.dst` 的已確認 byte-substitution 映射解碼成 UTF-8 XML，要求根節點為 `AcSmDatabase`，輸出逐檔 XML 原文與有 parent/child 索引的元素、屬性、文字、註解及 processing-instruction 結構。映射根據公開的 [dst-codec](https://github.com/Bedz01/dst-codec) 實作與實際來源交叉核對；未確認 cipher block、非 UTF-8 或非良構 XML 一律拒絕。它不解析 DWG/DWT 引用的目標、不實作 Sheet Set Manager 執行期或發布行為。
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py dst-audit `
-  --source "D:\AutoCAD2027\AutoCAD 2027" `
-  --out-dir "D:\AutoCAD2027_unpacked\sheetset_dst_decoded" `
+python <TOOLKIT_DIR>\scripts\toolkit.py dst-audit `
+  --source "<APP_ROOT>" `
+  --out-dir "<UNPACKED_ROOT>\sheetset_dst_decoded" `
   --manifest "path\outside\source\dst-manifest.json"
 ```
 
 `unicode-map-audit` 依 `##Adobe File Version:` 標頭與十六進位映射列辨識 Adobe encoding/Unicode mapping text，不依副檔名單獨判斷。保留 UTF-8 原文、行號、原始列、註解、來源碼與一對多目的碼序列；一欄來源列保留為 source-only/undefined mapping。加上 `--run-manifest` 會記錄每個來源、工具及實際索引輸出的 `toolkit-extraction-run-v1` 雜湊證據；解析錯誤另輸出來源對應的錯誤紀錄並標為 partial。它不套用轉碼、推定重複碼優先序或宣稱 AutoCAD/字型執行期等價。
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py unicode-map-audit `
-  --source "D:\AutoCAD2027\AutoCAD 2027" `
-  --out-dir "D:\AutoCAD2027_unpacked\adobe_unicode_mapping_indexes" `
-  --manifest "D:\AutoCAD2027_unpacked\adobe_unicode_mapping_indexes.manifest.json" `
-  --run-manifest "D:\AutoCAD2027_unpacked\adobe_unicode_mapping_indexes.route-run.json"
+python <TOOLKIT_DIR>\scripts\toolkit.py unicode-map-audit `
+  --source "<APP_ROOT>" `
+  --out-dir "<UNPACKED_ROOT>\adobe_unicode_mapping_indexes" `
+  --manifest "<UNPACKED_ROOT>\adobe_unicode_mapping_indexes.manifest.json" `
+  --run-manifest "<UNPACKED_ROOT>\adobe_unicode_mapping_indexes.route-run.json"
 ```
 
 `xml-resource-audit` 使用標準 XML parser 保存來源 bytes，並建立完整的 element/comment/processing-instruction 樹索引，包含 namespace-qualified tag、原始屬性順序、text/tail、parent/child indexes。預設解析 `.atc`；可用 `--extensions` 指定其它實際 XML 資源，`--coverage-report` 會限縮為清冊中明確列有此 route 的來源，`--run-manifest` 會記錄逐檔來源、工具、原文／索引輸出雜湊；解析錯誤留下 partial 證據。索引 XML declaration 編碼時支援 UTF-16LE/BE BOM。只允許 XML prolog 中單一不含 system/public ID 或內部子集的裸 DOCTYPE 根名稱，並核對其名稱與文件根元素；原始 bytes 原樣交給 XML parser 並完整保存。外部 DTD、內部子集及 ENTITY 宣告拒絕。AutoCAD 2027 的三個 `.xbel` 主題檔及 UTF-16LE `acad-etw.man` ETW manifest 使用此路由。格式樹不代表應用 bindings、事件、渲染或 UI 操作已重建。
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py xml-resource-audit `
-  --source "D:\AutoCAD2027\AutoCAD 2027" `
+python <TOOLKIT_DIR>\scripts\toolkit.py xml-resource-audit `
+  --source "<APP_ROOT>" `
   --extensions .xml .acb .atc .xaml .xbel .xsl .man .swidtag .config .update .fdc .aws `
-  --coverage-report "D:\aiwcad-private\docs\toolkit-evolution\autocad-extraction-route-coverage-2026-12-20-v30.json" `
-  --out-dir "D:\AutoCAD2027_unpacked\source_xml_resource_indexes" `
-  --manifest "D:\AutoCAD2027_unpacked\source_xml_resource_indexes.manifest.json" `
-  --run-manifest "D:\AutoCAD2027_unpacked\source_xml_resource_indexes.route-run.json"
+  --coverage-report "<TARGET_WORKSPACE>\docs\toolkit-evolution\autocad-extraction-route-coverage-2026-12-20-v30.json" `
+  --out-dir "<UNPACKED_ROOT>\source_xml_resource_indexes" `
+  --manifest "<UNPACKED_ROOT>\source_xml_resource_indexes.manifest.json" `
+  --run-manifest "<UNPACKED_ROOT>\source_xml_resource_indexes.route-run.json"
 ```
 
 AutoCAD 2027 ETW manifest 的真實來源命令：
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py xml-resource-audit `
-  --source "D:\AutoCAD2027\AutoCAD 2027" `
+python <TOOLKIT_DIR>\scripts\toolkit.py xml-resource-audit `
+  --source "<APP_ROOT>" `
   --extensions .man `
-  --out-dir "D:\AutoCAD2027_unpacked\source_xml_manifests" `
-  --manifest "D:\AutoCAD2027_unpacked\source_xml_manifests_manifest.json"
+  --out-dir "<UNPACKED_ROOT>\source_xml_manifests" `
+  --manifest "<UNPACKED_ROOT>\source_xml_manifests_manifest.json"
 ```
 
 `lisp-project-audit` 依 Visual LISP project V2.0 header 辨識 `.prj`，保存完整來源並輸出 S-expression AST 索引，節點記錄符號、字串、清單、quote、offset/行列位置/parent-child，以及行註解。加上 `--run-manifest` 會逐檔登錄來源、工具、byte-exact copy、AST 輸出與 hash；解析錯誤會保存獨立錯誤紀錄並標為 partial。它不建置 FAS/VLX、不載入依賴 LSP，也不代表 Visual LISP 執行期行為。
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py lisp-project-audit `
-  --source "D:\AutoCAD2027\AutoCAD 2027" `
-  --out-dir "D:\AutoCAD2027_unpacked\visual_lisp_project_indexes" `
+python <TOOLKIT_DIR>\scripts\toolkit.py lisp-project-audit `
+  --source "<APP_ROOT>" `
+  --out-dir "<UNPACKED_ROOT>\visual_lisp_project_indexes" `
   --manifest "path\outside\source\lisp-project-manifest.json"
 ```
 
 `layer-record-audit` 依實際 `.lay` 資料特徵辨識 legacy layer records，保存來源 bytes，並逐層索引帶引號的記錄名稱、group code、字串／整數值與來源行。加 `--run-manifest` 會逐檔記錄來源、工具、原始來源副本與索引輸出 SHA-256；尚未對未文件化欄位編碼作語義推測，也不實作 Layer Manager 還原／匯入操作。
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py layer-record-audit `
-  --source "D:\AutoCAD2027\AutoCAD 2027" `
-  --out-dir "D:\AutoCAD2027_unpacked\source_legacy_layer_record_indexes_20261221" `
-  --manifest "D:\AutoCAD2027_unpacked\source_legacy_layer_record_indexes_20261221.manifest.json" `
-  --run-manifest "D:\AutoCAD2027_unpacked\source_legacy_layer_record_indexes_20261221.route-run.json"
+python <TOOLKIT_DIR>\scripts\toolkit.py layer-record-audit `
+  --source "<APP_ROOT>" `
+  --out-dir "<UNPACKED_ROOT>\source_legacy_layer_record_indexes_20261221" `
+  --manifest "<UNPACKED_ROOT>\source_legacy_layer_record_indexes_20261221.manifest.json" `
+  --run-manifest "<UNPACKED_ROOT>\source_legacy_layer_record_indexes_20261221.route-run.json"
 ```
 
 `.lin` 線型與 `.pat` 填充圖樣使用 `pattern-definition-audit` 逐行索引定義名稱、說明 bytes、數值欄位與來源行號，並保留整份原始來源。來源編碼不猜測，格式不符或不完整資料行會產生明確錯誤；這不代表線型／填充渲染、設定載入或 AutoCAD 行為已移植。
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py pattern-definition-audit `
-  --source "D:\AutoCAD2027\AutoCAD 2027" `
-  --out-dir "D:\AutoCAD2027_unpacked\source_pattern_definitions" `
+python <TOOLKIT_DIR>\scripts\toolkit.py pattern-definition-audit `
+  --source "<APP_ROOT>" `
+  --out-dir "<UNPACKED_ROOT>\source_pattern_definitions" `
   --manifest "path\outside\source-pattern-definitions-manifest.json"
 ```
 
 `.pgp` 資產依 BOM 偵測 UTF-8 或 UTF-16LE，再逐行保存命令別名／同義詞兩欄、外部命令五欄及註解模板；不假定相同副檔名就代表相同編碼或資料類型。`pgp-record-audit` 保留完整來源並輸出行索引，未實作別名優先序、命令執行、同義詞或自動更正執行期。
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py pgp-record-audit `
-  --source "D:\AutoCAD2027\AutoCAD 2027" `
-  --out-dir "D:\AutoCAD2027_unpacked\source_pgp_records" `
+python <TOOLKIT_DIR>\scripts\toolkit.py pgp-record-audit `
+  --source "<APP_ROOT>" `
+  --out-dir "<UNPACKED_ROOT>\source_pgp_records" `
   --manifest "path\outside\source-pgp-records-manifest.json"
 ```
 
 `.config` 設定依內容辨識 XML 或 JSON：XML 使用嚴格節點樹索引，JSON 保留物件鍵順序/重複鍵和數字原文；兩者都保存逐位元組原始檔。`config-record-audit` 不推論 .NET/SDK 設定執行語義，也不代表應用已載入設定。
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py config-record-audit `
-  --source "D:\AutoCAD2027\AutoCAD 2027" `
-  --out-dir "D:\AutoCAD2027_unpacked\source_config_records" `
+python <TOOLKIT_DIR>\scripts\toolkit.py config-record-audit `
+  --source "<APP_ROOT>" `
+  --out-dir "<UNPACKED_ROOT>\source_config_records" `
   --manifest "path\outside\source-config-records-manifest.json"
 ```
 
 `.ini` 使用 byte-level 行索引，辨識 section、`key=value`、`#`／`;` 註解與空行；保留每行原始 bytes、section 上下文和逗號子欄位，不猜測 CP950 等舊式文字編碼。AutoCAD `bigfont.ini` 註解樣板也會完整保留並標記為無設定資料列。此路由不實作字型映射行為。
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py ini-record-audit `
-  --source "D:\AutoCAD2027\AutoCAD 2027" `
-  --out-dir "D:\AutoCAD2027_unpacked\source_ini_records" `
+python <TOOLKIT_DIR>\scripts\toolkit.py ini-record-audit `
+  --source "<APP_ROOT>" `
+  --out-dir "<UNPACKED_ROOT>\source_ini_records" `
   --manifest "path\outside\source-ini-records-manifest.json"
 ```
 
 `support-record-audit` 依內容簽章處理 AutoCAD `.mln` 多線樣式 group-code 記錄、`.fmp` 字型名稱對照、`.unt` 單位定義運算式、`.cus` 自訂拼字詞表。來源行、原始位元組和未文件化欄位均保留；不渲染多線、不載入字型、不計算單位、不執行拼字查找。
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py support-record-audit `
-  --source "D:\AutoCAD2027\AutoCAD 2027" `
-  --out-dir "D:\AutoCAD2027_unpacked\source_support_records" `
+python <TOOLKIT_DIR>\scripts\toolkit.py support-record-audit `
+  --source "<APP_ROOT>" `
+  --out-dir "<UNPACKED_ROOT>\source_support_records" `
   --manifest "path\outside\source-support-records-manifest.json"
 ```
 
 `type1-font-audit` 處理 Type 1 字型 `.pfb` 分段、`.pfm` 文件化標頭／度量表和 `.afm` 行／字元度量記錄；完整來源位元組另存並以 SHA-256 核對。此抽取不解密或繪製字形，不執行 shaping、fallback 或字型安裝。
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py type1-font-audit `
-  --source "D:\AutoCAD2027\AutoCAD 2027" `
-  --out-dir "D:\AutoCAD2027_unpacked\source_type1_font_assets" `
+python <TOOLKIT_DIR>\scripts\toolkit.py type1-font-audit `
+  --source "<APP_ROOT>" `
+  --out-dir "<UNPACKED_ROOT>\source_type1_font_assets" `
   --manifest "path\outside\source-type1-font-assets-manifest.json"
 ```
 
 `adobe-font-catalog-audit` 索引 Adobe `.lst` 字型目錄和 Type 1 `.inf` 鍵值記錄；`.mmm` 保存原始位元組，並將 DL210CoolType 靜態讀取路徑的初始 gate、gate 後引用的 offset 200／348 欄位及 32-byte 候選記錄分開輸出。若來源位元組未通過 gate，後段欄位只代表候選結構，不能宣稱原程式已讀取該檔。只把 NUL 前可讀 ASCII 當描述文字；軸名稱、單位、masters、metrics、kerning 與數值尺度仍未解，不可把此結構索引當成完整 MMM 格式解析。
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py adobe-font-catalog-audit `
-  --source "D:\AutoCAD2027\AutoCAD 2027" `
-  --out-dir "D:\AutoCAD2027_unpacked\source_adobe_font_catalogs" `
+python <TOOLKIT_DIR>\scripts\toolkit.py adobe-font-catalog-audit `
+  --source "<APP_ROOT>" `
+  --out-dir "<UNPACKED_ROOT>\source_adobe_font_catalogs" `
   --manifest "path\outside\source-adobe-font-catalogs-manifest.json"
 ```
 
@@ -1244,16 +1249,16 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 `slb-extract` reads AutoCAD Slide Library 1.0 files using the 32-byte library header and 36-byte directory entries. It validates bounded little-endian slide addresses, preserves each original library, each SLD byte range, and any bytes after an SLD end record as a separate inter-member byte range without assigning those bytes a meaning. For Release 9+ SLDs it indexes the 31-byte header and all documented vector, offset-vector, fill, color, and end records, retaining record bytes and offsets. Unsupported or legacy SLD forms remain byte-preserved with an explicit parse status. This does not render graphics or implement AutoCAD slide-library behavior.
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py slb-extract `
-  --source "D:\AutoCAD2027\AutoCAD 2027\Support\zh-TW" `
-  --out-dir "D:\AutoCAD2027_unpacked\source_slb_members" `
-  --manifest "D:\AutoCAD2027_unpacked\source_slb_members_manifest.json"
+python <TOOLKIT_DIR>\scripts\toolkit.py slb-extract `
+  --source "<APP_ROOT>\Support\zh-TW" `
+  --out-dir "<UNPACKED_ROOT>\source_slb_members" `
+  --manifest "<UNPACKED_ROOT>\source_slb_members_manifest.json"
 ```
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py chm-extract `
-  --source "D:\AutoCAD2027\AutoCAD 2027\Help" `
+python <TOOLKIT_DIR>\scripts\toolkit.py chm-extract `
+  --source "<APP_ROOT>\Help" `
   --seven-zip "path\to\7z.exe" `
-  --out-dir "D:\AutoCAD2027_unpacked\source_chm_members" `
+  --out-dir "<UNPACKED_ROOT>\source_chm_members" `
   --manifest "path\outside\chm-extraction-manifest.json"
 ```
 
@@ -1262,36 +1267,36 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 `icu-object-audit` inventories standalone `.cnv` ICU DataHeader objects, validates the endian-aware common header and optional four-byte data-format tag, preserves exact source bytes, and records per-object SHA-256 values. It does not decode converter tables or establish ICU conversion behavior.
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py icu-object-audit `
-  --source "D:\AutoCAD2027\AutoCAD 2027\APDFL_RESOURCE\Unicode\icu" `
-  --out-dir "D:\AutoCAD2027_unpacked\source_icu_data_objects" `
-  --manifest "D:\AutoCAD2027_unpacked\source_icu_data_objects_manifest.json" `
+python <TOOLKIT_DIR>\scripts\toolkit.py icu-object-audit `
+  --source "<APP_ROOT>\APDFL_RESOURCE\Unicode\icu" `
+  --out-dir "<UNPACKED_ROOT>\source_icu_data_objects" `
+  --manifest "<UNPACKED_ROOT>\source_icu_data_objects_manifest.json" `
   --expected-format cnvt
 ```
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py icu-dat-extract `
-  --source "D:\AutoCAD2027\AutoCAD 2027" `
-  --out-dir "D:\AutoCAD2027_unpacked\source_icu_common_data" `
+python <TOOLKIT_DIR>\scripts\toolkit.py icu-dat-extract `
+  --source "<APP_ROOT>" `
+  --out-dir "<UNPACKED_ROOT>\source_icu_common_data" `
   --manifest "path\outside\icu-common-data-manifest.json"
 ```
 
 `binary64-stream-audit` 僅在來源呈現 8-byte 對齊且 finite little-endian IEEE-754 數值時逐字保留 64-bit word、offset 和可讀數值；可選 big-endian。此 primitive decoder 不推定 header、欄位邊界、座標軸或應用語義。
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py binary64-stream-audit `
-  --source "D:\AutoCAD2027\AutoCAD 2027" `
+python <TOOLKIT_DIR>\scripts\toolkit.py binary64-stream-audit `
+  --source "<APP_ROOT>" `
   --extensions .map `
   --byte-order little `
-  --out-dir "D:\AutoCAD2027_unpacked\binary64_stream_indexes" `
+  --out-dir "<UNPACKED_ROOT>\binary64_stream_indexes" `
   --manifest "path\outside\binary64-stream-manifest.json"
 ```
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py dct-audit `
-  --source "D:\AutoCAD2027\AutoCAD 2027" `
-  --coverage-report "D:\aiwcad-private\docs\toolkit-evolution\autocad-extraction-route-coverage-2026-12-20-v30.json" `
-  --out-dir "D:\AutoCAD2027_unpacked\dct_text_dictionaries_20261221" `
-  --manifest "D:\AutoCAD2027_unpacked\dct_text_dictionaries.manifest.json" `
-  --run-manifest "D:\AutoCAD2027_unpacked\dct_text_dictionaries.route-run.json"
+python <TOOLKIT_DIR>\scripts\toolkit.py dct-audit `
+  --source "<APP_ROOT>" `
+  --coverage-report "<TARGET_WORKSPACE>\docs\toolkit-evolution\autocad-extraction-route-coverage-2026-12-20-v30.json" `
+  --out-dir "<UNPACKED_ROOT>\dct_text_dictionaries_20261221" `
+  --manifest "<UNPACKED_ROOT>\dct_text_dictionaries.manifest.json" `
+  --run-manifest "<UNPACKED_ROOT>\dct_text_dictionaries.route-run.json"
 ```
 
 ### Qt QM 完整訊息目錄解析（`scripts/deep_cad_formats.py`）
@@ -1299,10 +1304,10 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 `cad-unpack` 的 `.qm` 路由以 Qt section 長度、訊息 opcode、UTF-8／UTF-16BE 與 Hashes offset 邊界解析整個訊息區，保留全部翻譯（含複數形式）、語系及非 Messages section payload；遇到截斷、未知 opcode、錯誤編碼或越界 offset 時拒絕該檔。`cad-qm-tree` 對真實來源樹的全部 `.qm` 執行此 parser，逐檔輸出完整 JSON 訊息／section 索引及 `toolkit-extraction-run-v1`，記錄來源、批次器／parser／CLI dispatcher 三個工具檔、解析輸出與 aggregate report 的 SHA-256。只輸出解包索引，不執行 QTranslator、不生成 Rust，也不證明 UI 行為等價。真實 AutoCAD 安裝的 83 個 `.qm` 先前已解析，合計 51,286 筆訊息與 51,286 筆 Hashes 記錄；此批次命令提供可重跑的全量來源與輸出證據。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py cad-qm-tree `
-  --source "D:\AutoCAD2027\AutoCAD 2027" `
-  --out-dir "D:\AutoCAD2027_unpacked\source_qm_indexes_20261221_v2" `
-  --run-manifest "D:\AutoCAD2027_unpacked\source_qm_indexes_20261221_v2.route-run.json"
+python <TOOLKIT_DIR>\scripts\toolkit.py cad-qm-tree `
+  --source "<APP_ROOT>" `
+  --out-dir "<UNPACKED_ROOT>\source_qm_indexes_20261221_v2" `
+  --run-manifest "<UNPACKED_ROOT>\source_qm_indexes_20261221_v2.route-run.json"
 ```
 
 ### Chromium／QtWebEngine PAK 資源索引（scripts/deep_cad_formats.py）
@@ -1314,8 +1319,8 @@ PAK v4/v5 解析會檢查 header、encoding、資源表／alias 表邊界、排�
 `scripts/extract_cfbf_streams.py` 讀取 FAT／DIFAT、目錄樹、MiniFAT 與大小型 stream，對邊界、配置鏈及目錄循環採 fail-closed。輸出保留來源相對路徑、原始巢狀 stream 路徑、entry ID、配置類型、大小及 stream SHA-256；來源相對路徑會分別保留在 `streams/` 與 `indexes/` 樹，避免不同來源檔同名時互相覆蓋，並在寫入前檢查安全路徑正規化後的大小寫不敏感碰撞。Windows 不允許的 stream 名稱字元會在實體輸出路徑百分比編碼，manifest 保留原始路徑。輸出目錄必須是新目錄，拒絕覆寫。這只抽取容器 stream bytes，不解碼 stream schema 或應用語義。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py cfbf-extract `
-  --input "D:\AutoCAD2027\AutoCAD 2027\UserDataCache\Template" `
+python <TOOLKIT_DIR>\scripts\toolkit.py cfbf-extract `
+  --input "<APP_ROOT>\UserDataCache\Template" `
   --output "C:\Temp\cfbf-streams"
 ```
 
@@ -1326,17 +1331,17 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 需要 Python `oletools`；靜態 P-code 反組譯另需要 `pcodedmp`，manifest 會記錄其版本及每個專案的輸出狀態。掃描 CFBF 檔頭的 `.dvb` 和 `.xls` 候選；沒有 VBA 的 `.xls` 會記錄為略過。從 VBA 模組 stream 解壓並輸出 `oletools` 解碼的程式文字，並在安裝 `pcodedmp` 時靜態反組譯 VBA P-code，輸出 `VBA_P-code.txt`；manifest 分別記錄原始專案 SHA-256、OLE stream path、來源模組 UTF-8 輸出大小與 SHA-256，以及每個專案 P-code 輸出狀態、大小與 SHA-256。P-code 未產生時明確記錄 dependency missing、empty/unavailable 或 error，不把來源文字抽取成功等同 P-code 完整。原始壓縮模組 bytes 仍由通用 `cfbf-extract` stream manifest／輸出保存。此路由不執行 macro、不保證能恢復未儲存來源、不保證 P-code 反組譯完整或語義等價，也不實作 VBA/AutoCAD runtime 語義。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py vba-projects `
-  --source "D:\AutoCAD2027\AutoCAD 2027" --unpacked "D:\AutoCAD2027_unpacked" `
-  --destination "D:\AutoCAD2027_unpacked\source_vba_modules_20261219" `
+python <TOOLKIT_DIR>\scripts\toolkit.py vba-projects `
+  --source "<APP_ROOT>" --unpacked "<UNPACKED_ROOT>" `
+  --destination "<UNPACKED_ROOT>\source_vba_modules_20261219" `
   --manifest "work\vba-project-sources-20261219.json"
 ```
 
 `scripts/extract_dgn_v8_streams.py`／`toolkit.py dgn-v8-extract` 往下一層解壓已辨識的 V8 streams；對 `Dgn^C`、`Dgn^G`、`Dgn^Nm` 標準頁核對頁面版本、記錄數、前綴、元素宣告長度及完整消耗，逐筆輸出原始元素 bytes 與 SHA-256。共同前綴只按已識別欄位解碼；type 95/96 不套用通用 display-header 欄位。長度受界限檢查，完整原始元素與 linkage bytes 均保留。屬性區以宣告 offset 和 linkage 長度走訪；只進一步解碼已識別的 `0x56D2` 字串 linkage，以及 type-95 level table（table 1）、font table（table 2）與 type-96 table header 欄位。非 ASCII 字串維持原始 bytes，不猜測編碼。未知 type/flag/日期/linkage 語義不推論；`Dgn^NmA` 等輔助頁只膨脹保存，未知 streams 保持 opaque。真實四個 AutoCAD V8 種子共 9 個標準頁（1 空、8 非空）、151 筆標準元素記錄；重新讀取來源並核對元素、linkage、type-specific 欄位均零差異，8 個非空頁重組逐位元組一致，四個來源 SHA-256 一致。樣本解出 50 個字串 linkage、4 筆 `Default` level entries 及 4 筆 font 1025／`Arial` entries。此結構解析不代表 DGN 元素語義、圖面渲染或操作功能已實作。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py dgn-v8-extract `
-  --input "D:\AutoCAD2027\AutoCAD 2027\UserDataCache\Template" `
+python <TOOLKIT_DIR>\scripts\toolkit.py dgn-v8-extract `
+  --input "<APP_ROOT>\UserDataCache\Template" `
   --output "C:\Temp\dgn-v8-records"
 ```
 
@@ -1345,9 +1350,9 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 `scripts/index_microstation_rsc_static.py` 及 `toolkit.py microstation-rsc-index` 僅為已辨識的 MicroStation RSC 標頭建立靜態索引：記錄來源 SHA-256／大小、signature、前 128 bytes 原始值，以及長度至少 4 的可列印 ASCII 字串和 byte offset。會索引所有 `.rsc` 候選及任何副檔名但具已知 RSC 標頭的檔案；AutoCAD 樣本中的 `DgnPlatform5.dll.mui` 就以 `MicroStation Resource File - Version 5.0` 開頭。signature 不匹配的 `.rsc` 不會因此被認定為非 RSC。這不是資源解碼器：尚未解析目錄表、資源邊界、字型 glyph、線型圖形或其語義；索引不得當成完整解包或 Rust 轉譯證據。此命令是針對真實檔案的靜態盤點，不是測試。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py microstation-rsc-index `
-  --source "D:\AutoCAD2027\AutoCAD 2027" `
-  --output "D:\AutoCAD2027_unpacked\microstation_rsc_static_index_20261219.json"
+python <TOOLKIT_DIR>\scripts\toolkit.py microstation-rsc-index `
+  --source "<APP_ROOT>" `
+  --output "<UNPACKED_ROOT>\microstation_rsc_static_index_20261219.json"
 ```
 
 `scripts/extract_autocad_shp_definitions.py`／`toolkit.py autocad-shp-index` 對 `.shp` 候選逐一記錄來源 hash，僅在前 256 行找到 AutoCAD `*number,defbytes,...` 或 `*UNIFONT,...` 標頭後，才以嚴格 ASCII 索引定義區塊、原始標頭、註解 byte offset、原始行、括號 tuple/scalar 規格碼及其十進位／0 前綴十六進位值。逐一定義同時回報原始規格值數與依 opcode 參數長度計算的 `source_encoded_byte_count`；Unicode SHP 的 opcode 7 子圖形編號計為 2 bytes，零前綴 Unicode 圖形 ID 以十六進位正規化。兩種計數分欄呈現，不把原始值數量差異直接稱作錯誤。檔案層報告解析錯誤與超過 128 byte 的行。此工具建立 SHP 語法/位元組帳目，尚未執行所有 opcode 或重建繪圖幾何。格式參考：[AutoCAD 2027 SHP 編譯說明](https://help.autodesk.com/view/ACD/2027/ENU/?guid=GUID-BC8EFEAC-D640-410A-8EC8-2EBB38DE6563)、[Shape Descriptions](https://help.autodesk.com/cloudhelp/2025/ENU/AutoCAD-Customization/files/GUID-DE941DB5-7044-433C-AA68-2A9AE98A5713.htm)、[Unicode Font Descriptions](https://help.autodesk.com/view/ACD/2027/ENU/?caas=caas%2Fdocumentation%2FACD%2F2014%2FENU%2Ffiles%2FGUID-D38A5A7B-1877-46B3-8120-32DA5F7430D1-htm.html)、[Special Codes Reference](https://help.autodesk.com/view/ACD/2027/ENU/?caas=caas%2Fdocumentation%2FACD%2F2014%2FENU%2Ffiles%2FGUID-06832147-16BE-4A66-A6D0-3ADF98DC8228-htm.html)。
@@ -1359,39 +1364,39 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 `scripts/extract_autocad_sysvdlg.py`／`toolkit.py autocad-sysvar-catalog` 讀取真實 `Express/sysvdlg.dat`，逐筆保存 `!`/`#` 標記、四欄標頭、來源行與完整說明，同時輸出 JSON 索引與對應的 Rust 靜態紀錄。解析器要求嚴格 UTF-8、交替標頭/說明行、四欄標頭及唯一名稱；Rust emitter 對非 ASCII 內容 fail closed。此路由是系統變數目錄資料保存，不實作 AutoCAD 系統變數行為或 UI。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py autocad-sysvar-catalog `
-  --source "D:\AutoCAD2027\AutoCAD 2027\Express\sysvdlg.dat" `
-  --json-out "D:\AutoCAD2027_unpacked\autocad_sysvdlg_index.json" `
-  --rust-out "D:\AutoCAD2027_unpacked\autocad_sysvdlg_catalog.rs"
+python <TOOLKIT_DIR>\scripts\toolkit.py autocad-sysvar-catalog `
+  --source "<APP_ROOT>\Express\sysvdlg.dat" `
+  --json-out "<UNPACKED_ROOT>\autocad_sysvdlg_index.json" `
+  --rust-out "<UNPACKED_ROOT>\autocad_sysvdlg_catalog.rs"
 ```
 
 `scripts/extract_autocad_sysvar_svf.py`／`toolkit.py autocad-svf-catalog` 將 AutoCAD 的 SVF 系統變數設定檔逐行保存為 JSON 與 Rust 靜態資料；來源 token、原始值（包含空值與尾端空格）、行尾和 byte offset 均保留。工具只解析 ASCII 的 `_VARIABLE<separator><raw value>` 行，不推斷型別或套用設定。AutoCAD 文件說明 `defaults.svf` 可供 SYSVDLG 還原系統變數；索引/編譯結果本身不等於 AIWCAD 行為支援。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py autocad-svf-catalog `
-  --source "D:\AutoCAD2027\AutoCAD 2027\Express\defaults.svf" `
-  --json-out "D:\AutoCAD2027_unpacked\autocad_defaults_svf_index.json" `
-  --rust-out "D:\AutoCAD2027_unpacked\autocad_defaults_svf.rs"
+python <TOOLKIT_DIR>\scripts\toolkit.py autocad-svf-catalog `
+  --source "<APP_ROOT>\Express\defaults.svf" `
+  --json-out "<UNPACKED_ROOT>\autocad_defaults_svf_index.json" `
+  --rust-out "<UNPACKED_ROOT>\autocad_defaults_svf.rs"
 ```
 
 `scripts/extract_autocad_pgc_catalog.py`／`toolkit.py autocad-pgc-catalog` 對真實 AutoCAD Express `.pgc` 來源逐行分類註解、include、引號項目與裸項目，保存原行文字、行尾與來源 byte offset，輸出 JSON 索引及含完整來源字串的 Rust 靜態資料。只接受觀察到的 ASCII 行法；不解釋清單項目代表的命令行為。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py autocad-pgc-catalog `
-  --source "D:\AutoCAD2027\AutoCAD 2027\Express\alias.pgc" `
-  --json-out "D:\AutoCAD2027_unpacked\autocad_alias_pgc_index.json" `
-  --rust-out "D:\AutoCAD2027_unpacked\autocad_alias_pgc.rs"
+python <TOOLKIT_DIR>\scripts\toolkit.py autocad-pgc-catalog `
+  --source "<APP_ROOT>\Express\alias.pgc" `
+  --json-out "<UNPACKED_ROOT>\autocad_alias_pgc_index.json" `
+  --rust-out "<UNPACKED_ROOT>\autocad_alias_pgc.rs"
 ```
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py autocad-shp-index `
-  --source "D:\AutoCAD2027\AutoCAD 2027" `
-  --output "D:\AutoCAD2027_unpacked\autocad_shp_source_index_20261219.json"
+python <TOOLKIT_DIR>\scripts\toolkit.py autocad-shp-index `
+  --source "<APP_ROOT>" `
+  --output "<UNPACKED_ROOT>\autocad_shp_source_index_20261219.json"
 ```
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py dgn-v7-extract `
-  --input "D:\AutoCAD2027\AutoCAD 2027\UserDataCache\Template" `
+python <TOOLKIT_DIR>\scripts\toolkit.py dgn-v7-extract `
+  --input "<APP_ROOT>\UserDataCache\Template" `
   --output "C:\Temp\dgn-v7-records"
 ```
 
@@ -1400,9 +1405,9 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 `scripts/extract_atlast_forth_source.py` 僅對具 ATLAST DXF 規則簽章的真實 ASCII 檔，逐位元組保留來源並索引冒號定義的行界與 byte offsets；遇到未閉合或巢狀定義即停止。配合 `audit_extraction_route_coverage.py` 的候選路由使用。這不是 Forth parser、Rust 轉譯器或執行期重建；索引成功不能證明 stack semantics 或 DXF 行為等價。透過 `toolkit.py atlast-index` 呼叫。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\extract_atlast_forth_source.py `
-  "D:\AutoCAD2027\AutoCAD 2027\atlast.dxt" `
-  "D:\AutoCAD2027_unpacked\source_atlast_forth_20261220"
+python <TOOLKIT_DIR>\scripts\extract_atlast_forth_source.py `
+  "<APP_ROOT>\atlast.dxt" `
+  "<UNPACKED_ROOT>\source_atlast_forth_20261220"
 ```
 
 ### ISO BMFF / MP4 容器結構索引
@@ -1410,9 +1415,9 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\extract_
 `scripts/extract_iso_bmff_structure.py` 依實際 `ftyp` 簽章核對 box 長度、extended size、UUID header 與已知容器的子 box 邊界；輸出各 box offset/size/SHA-256 並逐位元組保留來源。無法界定或越界的 box 會拒絕，不會跳過損壞區段。codec bitstream、影格解碼與播放行為不在索引器範圍。透過 `toolkit.py iso-bmff-index` 呼叫。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts/extract_iso_bmff_structure.py `
-  "D:\AutoCAD2027\AutoCAD 2027\Help\markup_import_toolclip.mp4" `
-  "D:\AutoCAD2027_unpacked\source_iso_bmff_20261220"
+python <TOOLKIT_DIR>\scripts/extract_iso_bmff_structure.py `
+  "<APP_ROOT>\Help\markup_import_toolclip.mp4" `
+  "<UNPACKED_ROOT>\source_iso_bmff_20261220"
 ```
 
 ### AutoCAD PostScript font map (`.psf`)
@@ -1420,9 +1425,9 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts/extract_
 `scripts/extract_autocad_psf.py` 保留完整 ASCII 來源，解析 `*fonts` 區段中啟用的兩欄/三欄字型映射列，並記錄全檔 `*section` 名稱與 byte spans。之後的 PostScript prolog、sample、ISO font 與 fill 程式保留原文，但不解析其執行語義。透過 `toolkit.py autocad-psf-index` 呼叫。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py autocad-psf-index `
-  "D:\AutoCAD2027\AutoCAD 2027\UserDataCache\Support\acad.psf" `
-  "D:\AutoCAD2027_unpacked\source_autocad_psf_20261220"
+python <TOOLKIT_DIR>\scripts\toolkit.py autocad-psf-index `
+  "<APP_ROOT>\UserDataCache\Support\acad.psf" `
+  "<UNPACKED_ROOT>\source_autocad_psf_20261220"
 ```
 
 ### Flat UI geometry/label records
@@ -1430,9 +1435,9 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 `scripts/extract_ui_geometry_label_list.py` recognizes UTF-8 BOM, tab-delimited control names, integer rectangles (`[x,y widthxheight]`), and optional labels. It requires every non-empty source line to match, preserves exact source bytes, and records order, byte offset and source-line hash. It does not infer a UI tree, scaling, live state, or interaction semantics. Call it through `toolkit.py ui-geometry-index`.
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py ui-geometry-index `
-  "D:\AutoCAD2027\AutoCAD 2027\管理\apmenu.txt" `
-  "D:\AutoCAD2027_unpacked\source_apmenu_geometry_20261220"
+python <TOOLKIT_DIR>\scripts\toolkit.py ui-geometry-index `
+  "<APP_ROOT>\管理\apmenu.txt" `
+  "<UNPACKED_ROOT>\source_apmenu_geometry_20261220"
 ```
 
 ### Visual LISP FSL opaque envelope index
@@ -1442,9 +1447,9 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 The two AutoCAD 2027 files `videinit.fsl` and `vlinit.fsl` have this marker. Third-party FAS/FSL disassembler documentation describes FSL as encrypted; that reference is not validation of a complete FSL format specification. A high byte-entropy result also cannot distinguish encryption from compression.
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py visual-lisp-fsl-index `
-  "D:\AutoCAD2027\AutoCAD 2027\vlinit.fsl" `
-  "D:\AutoCAD2027_unpacked\source_visual_lisp_fsl_v1"
+python <TOOLKIT_DIR>\scripts\toolkit.py visual-lisp-fsl-index `
+  "<APP_ROOT>\vlinit.fsl" `
+  "<UNPACKED_ROOT>\source_visual_lisp_fsl_v1"
 ```
 
 ### Microsoft Jet 4.0 MDB table and saved-query extraction
@@ -1454,9 +1459,9 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 This is logical table/query-definition extraction only. It does not reconstruct Access UI, macros, saved-query execution behavior, all relationships, system-table internals, engine behavior, or an MDB-equivalent Rust runtime. Real-source evidence for the AutoCAD sample is in `docs/toolkit-evolution/autocad-jet-mdb-real-extraction-rust-2026-12-20.md`.
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py jet-mdb-extract `
-  -InputPath "D:\AutoCAD2027\AutoCAD 2027\Sample\Database Connectivity\db_samples.mdb" `
-  -OutputDirectory "D:\AutoCAD2027_unpacked\jet_mdb_db_samples"
+python <TOOLKIT_DIR>\scripts\toolkit.py jet-mdb-extract `
+  -InputPath "<APP_ROOT>\Sample\Database Connectivity\db_samples.mdb" `
+  -OutputDirectory "<UNPACKED_ROOT>\jet_mdb_db_samples"
 ```
 
 ### V8 context snapshot segmentation and Rust static data
@@ -1466,8 +1471,8 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 This route preserves and indexes binary segments; it does not deserialize the V8 object graph, interpret JavaScript, implement V8, or establish AutoCAD behavior. Rust compilation proves that the static byte module is accepted by `rustc`, not that the snapshot runs in an equivalent runtime. Real AutoCAD source evidence and exact limitations are recorded in `docs/toolkit-evolution/autocad-v8-context-snapshot-real-extraction-2026-12-20.md`.
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py v8-snapshot-extract `
-  "D:\AutoCAD2027\AutoCAD 2027\resources\v8_context_snapshot.bin" `
+python <TOOLKIT_DIR>\scripts\toolkit.py v8-snapshot-extract `
+  "<APP_ROOT>\resources\v8_context_snapshot.bin" `
   "work\v8-context-snapshot-14.0.365.10"
 ```
 
@@ -1476,7 +1481,7 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 `scripts/extract_nrbf_records.py` 與 `decode_nrbf_records.ps1` 使用已安裝的 `System.Formats.Nrbf.NrbfDecoder` 安全記錄 API，將真實 NRBF 序列化內容轉成 JSON record tree；不載入序列化型別、不建構應用程式物件，也不呼叫 `BinaryFormatter`。輸出保留來源 SHA-256、大小、尾端位元組數、記錄型別/ID、欄位和陣列值；限制來源 128 MiB、巢狀 128 層、20 萬記錄/陣列元素與 1 MiB 字串。需要 PowerShell 7 及含該程式庫的 Windows Desktop runtime。這是容器結構抽取，不等同還原型別語義、遷移邏輯或應用功能；未知/未解析欄位不得推定為空或無效。透過 `toolkit.py nrbf-records` 執行，僅對實際來源做靜態解碼。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py nrbf-records `
+python <TOOLKIT_DIR>\scripts\toolkit.py nrbf-records `
   --input "path\to\real-payload.dxe" --output "work\payload-records.json"
 ```
 
@@ -1485,11 +1490,11 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 `pe-resource-postscript` 只接受通過 PE module SHA-256 及 raw payload size/SHA-256 對帳的資源。它嚴格要求 ASCII，逐 byte 記錄 PostScript 註解、字面字串、hex string、名稱／atom 與括號結構 token 的 offset、結尾 offset、行號及原文；未配對括號、錯誤 hex string 或非 ASCII 位元組會列為解析錯誤。每個唯一 payload 以原始 `.ps` bytes 輸出並回讀核對，另產生有來源檔、資源路徑、模組／payload SHA-256 的 Rust `include_bytes!` 靜態綁定。這只是 lexical index 和 byte binding，不會執行 PostScript、解析 PDF 行為或重建 AutoCAD 功能。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py pe-resource-postscript `
-  --coverage "D:\aiwcad-private\work\all-pe-resource-leaf-audit-post-managed-2026-12-20.json" `
+python <TOOLKIT_DIR>\scripts\toolkit.py pe-resource-postscript `
+  --coverage "<TARGET_WORKSPACE>\work\all-pe-resource-leaf-audit-post-managed-2026-12-20.json" `
   --resource-types PSPROCSET `
-  --export-dir "D:\aiwcad-private\work\pe-resource-postscript-real-2026-12-20" `
-  --out "D:\aiwcad-private\work\pe-resource-postscript-real-2026-12-20.json"
+  --export-dir "<TARGET_WORKSPACE>\work\pe-resource-postscript-real-2026-12-20" `
+  --out "<TARGET_WORKSPACE>\work\pe-resource-postscript-real-2026-12-20.json"
 ```
 
 ### 索引 PE 中的 `#1Y#` opaque envelope（`scripts/audit_pe_resource_fsl_envelopes.py`）
@@ -1497,11 +1502,11 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 `pe-resource-fsl-envelope` 以已觀察到的 `#1Y#` 行界定 envelope header/body，並逐筆重新核對來源 PE module SHA-256、raw payload 大小及 SHA-256。它輸出 header bytes、行尾型態、body offset/length/hash，以及精確原始 payload；產生的 Rust 綁定保留來源模組／資源路徑與 payload/body provenance。header 剩餘欄位不命名，body 保持 opaque；此路線不解密、不反組譯、不執行，也不把 bytes 包裝宣稱為 Rust 功能實作。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py pe-resource-fsl-envelope `
-  --coverage "D:\aiwcad-private\work\all-pe-resource-leaf-audit-post-managed-2026-12-20.json" `
+python <TOOLKIT_DIR>\scripts\toolkit.py pe-resource-fsl-envelope `
+  --coverage "<TARGET_WORKSPACE>\work\all-pe-resource-leaf-audit-post-managed-2026-12-20.json" `
   --resource-types "#1212" `
-  --export-dir "D:\aiwcad-private\work\pe-resource-fsl-envelope-real-2026-12-20" `
-  --out "D:\aiwcad-private\work\pe-resource-fsl-envelope-real-2026-12-20.json"
+  --export-dir "<TARGET_WORKSPACE>\work\pe-resource-fsl-envelope-real-2026-12-20" `
+  --out "<TARGET_WORKSPACE>\work\pe-resource-fsl-envelope-real-2026-12-20.json"
 ```
 
 ### 解析 PE 中的 COM type library（`scripts/audit_pe_resource_typelibs.py`）
@@ -1509,11 +1514,11 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 `pe-resource-typelib` 先核對來源 PE module hash 與所選 resource payload 大小／SHA-256。直接 `MSFT` payload 交給既有 `extract_com_typelib_metadata.ps1`，以 `LoadTypeLibEx(REGKIND_NONE)` 只讀型別描述，不註冊 COM server。若 `TYPELIB` resource payload 本身是 MZ/PE，路線會再用 `deep_pe_rsrc_extractor.py` 匯出和回核巢狀 resource leaves，並只對其中明確 `MSFT` 的 `TYPELIB` leaf 讀 metadata。其它簽章保留為 unresolved。輸出含外層與巢狀資源路徑、所有 bytes/hash、COM type/function/variable metadata，及 Rust `include_bytes!` 靜態資料綁定。這不實作 COM ABI、marshaling、server/runtime 或 AutoCAD 功能。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py pe-resource-typelib `
-  --coverage "D:\aiwcad-private\work\all-pe-resource-leaf-audit-post-managed-2026-12-20.json" `
+python <TOOLKIT_DIR>\scripts\toolkit.py pe-resource-typelib `
+  --coverage "<TARGET_WORKSPACE>\work\all-pe-resource-leaf-audit-post-managed-2026-12-20.json" `
   --resource-types TYPELIB `
-  --export-dir "D:\aiwcad-private\work\pe-resource-typelib-real-2026-12-20" `
-  --out "D:\aiwcad-private\work\pe-resource-typelib-real-2026-12-20.json"
+  --export-dir "<TARGET_WORKSPACE>\work\pe-resource-typelib-real-2026-12-20" `
+  --out "<TARGET_WORKSPACE>\work\pe-resource-typelib-real-2026-12-20.json"
 ```
 
 
@@ -1522,8 +1527,8 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 `pe-resource-hlsl` 接受已核對的 `pe-resource-payload-coverage-v1` 報告，逐筆複核來源 PE 模組與原始 payload 的大小及 SHA-256，嚴格解碼 UTF-8，忽略註解／字串後辨識名稱以 `_VS`、`_GS`、`_PS` 結尾的函式入口。它呼叫本機 DXC 編譯所有辨識入口；路徑含 `DX11` 且提供 FXC 時再以 shader model 5.0 編譯。成功的原始 HLSL 與編譯輸出保留原 bytes，並由 Rust `include_bytes!` 靜態綁定。編譯失敗會逐入口記錄 compiler/profile/exit code/診斷；來源、hash 或編譯錯誤皆使命令回傳非零，並保留可用輸出與完整診斷。入口辨識是命名慣例，不代表已證明 runtime 使用集合；編譯或 byte binding 不實作 GPU runtime 或 AutoCAD 行為。
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py pe-resource-hlsl `
-  --coverage "D:\AutoCAD2027_unpacked\<verified-coverage-report>.json" `
+python <TOOLKIT_DIR>\scripts\toolkit.py pe-resource-hlsl `
+  --coverage "<UNPACKED_ROOT>\<verified-coverage-report>.json" `
   --dxc "C:\Program Files (x86)\Windows Kits\10\bin\<version>\x64\dxc.exe" `
   --fxc "C:\Program Files (x86)\Windows Kits\10\bin\<version>\x64\fxc.exe" `
   --export-dir "D:\output\pc-shader" --out "D:\output\pc-shader.json"
@@ -1535,10 +1540,10 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 `asset-bytes-rust` takes an explicit source root and exact relative paths, rejects path escapes and source/output overlap, copies only selected real source files into a new package directory, rereads each copy byte-for-byte, and emits a Rust `include_bytes!` table with source path, size and SHA-256 provenance. It does not infer a file format or decode payload semantics; use a format-specific route when one is known.
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py asset-bytes-rust `
-  --source-root "D:\AutoCAD2027\AutoCAD 2027" `
+python <TOOLKIT_DIR>\scripts\toolkit.py asset-bytes-rust `
+  --source-root "<APP_ROOT>" `
   --files "Migrator/admigrator.mlm" `
-  --output-root "D:\AutoCAD2027_unpacked\source_exact_supplement_mlm_20261220" `
+  --output-root "<UNPACKED_ROOT>\source_exact_supplement_mlm_20261220" `
   --out "D:\audit\admigrator-mlm-rust-binding.json"
 ```
 
@@ -1549,10 +1554,10 @@ The extraction route catalog declares `native-normalized-pcode` for native PE, E
 `native-normalized-pcode` exports one selected native function using Ghidra's `normalize` simplification style and writes the normalized high-p-code operations to `pcode.tsv`. This is a supplemental dataflow representation, not valid C source and not a semantic-equivalence claim. It is intended for preserving evidence when standard C decompilation fails, such as a function-level forced-merge error. For an already analyzed Ghidra project, pass `--reuse-project`; the route opens the existing binary with `-process` and `-noanalysis`, avoiding a second full auto-analysis. The route rejects PE files with CLR metadata.
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py native-normalized-pcode `
-  --binary "D:\AutoCAD2027\AutoCAD 2027\accore.dll" `
+python <TOOLKIT_DIR>\scripts\toolkit.py native-normalized-pcode `
+  --binary "<APP_ROOT>\accore.dll" `
   --entry "1807d3abc" `
-  --output "D:\AutoCAD2027_unpacked\source_native_normalized_accore_1807d3abc" `
+  --output "<UNPACKED_ROOT>\source_native_normalized_accore_1807d3abc" `
   --project-dir "D:\tools\ghidra-projects\autocad-native-batch-20261221\0040_accore" `
   --project-name "0040_accore" `
   --reuse-project `
@@ -1564,10 +1569,10 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 The `native-raw-pcode` route is cataloged for native PE, ELF, and Mach-O candidates. It exports each instruction's bytes, disassembly text, and raw p-code operations for one explicitly selected function entry. It uses Ghidra's instruction decoder and does not invoke the function decompiler, so it can preserve instruction-level evidence when a function-level C-like decompilation times out. This is still an analysis representation, not recovered source or proof of function semantics. Instructions with no p-code are explicitly recorded as `NO_PCODE` and counted; `complete=true` means the function's instruction walk finished with zero instruction errors, not that every instruction emitted an operation or that the function's semantics are complete.
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py native-raw-pcode `
-  --binary "D:\AutoCAD2027\AutoCAD 2027\AcLMVExport.crx" `
+python <TOOLKIT_DIR>\scripts\toolkit.py native-raw-pcode `
+  --binary "<APP_ROOT>\AcLMVExport.crx" `
   --entry "1800e4ff0" `
-  --output "D:\AutoCAD2027_unpacked\source_native_raw_pcode_AcLMVExport_1800e4ff0_20261221_v2" `
+  --output "<UNPACKED_ROOT>\source_native_raw_pcode_AcLMVExport_1800e4ff0_20261221_v2" `
   --project-dir "D:\tools\ghidra-projects\autocad-native-batch-20261221\0125_AcLMVExport" `
   --project-name "0125_AcLMVExport" `
   --reuse-project `
@@ -1580,14 +1585,14 @@ python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.
 `native-raw-pcode-batch` reads an explicit JSON array/object (`entries`) or newline-separated list of hexadecimal function entries, runs them sequentially against an existing Ghidra project, and atomically checkpoints a `toolkit-extraction-run-v1` manifest after each entry. The entry list and any repeated `--supporting-file` inputs must be existing files under `--output-root`; the manifest binds their sizes and hashes. It refuses existing per-entry outputs, records a log and hashes for each result, and reports complete/partial/failed counts. The batch only covers the listed entries; `complete` remains an instruction-walk result, not semantic or whole-module completeness.
 
 ```powershell
-python C:\Users\ad565\.gemini\config\skills\desktop-app-toolkit\scripts\toolkit.py native-raw-pcode-batch `
-  --source-root "D:\AutoCAD2027\AutoCAD 2027" `
-  --binary "D:\AutoCAD2027\AutoCAD 2027\OGSDevices.dll" `
-  --entries "D:\AutoCAD2027_unpacked\source_native_raw_pcode_batch_OGSDevices_20261221\entries.json" `
-  --output-root "D:\AutoCAD2027_unpacked" `
+python <TOOLKIT_DIR>\scripts\toolkit.py native-raw-pcode-batch `
+  --source-root "<APP_ROOT>" `
+  --binary "<APP_ROOT>\OGSDevices.dll" `
+  --entries "<UNPACKED_ROOT>\source_native_raw_pcode_batch_OGSDevices_20261221\entries.json" `
+  --output-root "<UNPACKED_ROOT>" `
   --manifest "work\ogsdevices-raw-pcode-batch-route-run.json" `
-  --supporting-file "D:\AutoCAD2027_unpacked\source_native_ghidra_parallel_v45_20261221_ssdproj_output\worker_01\exports\0004_OGSDevices\functions.tsv" `
-  --project-dir "C:\AutoCAD2027_native_ghidra_parallel_v45_20261221\worker_01\0004_OGSDevices" `
+  --supporting-file "<UNPACKED_ROOT>\source_native_ghidra_parallel_v45_20261221_ssdproj_output\worker_01\exports\0004_OGSDevices\functions.tsv" `
+  --project-dir "<APP_INSTALL_DIR>_native_ghidra_parallel_v45_20261221\worker_01\0004_OGSDevices" `
   --project-name "0004_OGSDevices" `
   --ghidra-install "D:\tools\ghidra-12.2\ghidra_12.2_PUBLIC" `
   --max-memory "2G"

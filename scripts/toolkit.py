@@ -66,6 +66,8 @@ Routes a single command (`python toolkit.py <subcommand> ...`) across all evolve
   algo-behavior-lifter -> Generic Subsystem Behavior & Algorithm Slice Lifter over unpacked Native + Managed IR.
   rust-parity-injector -> Generic Safe Rust Parity Facade Generator & Target Workspace Integration Planner.
   parity-oracle-verifier -> Generic Closed-Loop Parity Scorecard Aggregator & Rust Scorecard Emitter.
+  parity-pipeline -> Portable Zero-Hardcoded-Path One-Shot Parity Pipeline Orchestrator.
+  portability-audit -> Generic Toolkit Portability Auditor & Hardcoded-Path Normalizer.
   external-unpack -> Multi-root SHA-256 deduplicated external desktop component unpacker (PE rsrc, pkg Node overlay, Managed .NET, DWG/DWT, CUIX, COM TLB, CHM, ZIP/ADSKLIB, SQLite, text).
   native-forwarder-markers -> Cross-audit Ghidra marker comments against declared PE forwarded exports; supplemental, not semantic recovery.
   ghidra-resource-refs -> Literal resource-ID candidate index over exported Ghidra function text.
@@ -134,6 +136,8 @@ ROUTES = {
     "algo-behavior-lifter": ("python_module", "rust_generators.algo_behavior_lifter"),
     "rust-parity-injector": ("python_module", "rust_generators.rust_parity_injector"),
     "parity-oracle-verifier": ("python_module", "rust_generators.parity_oracle_verifier"),
+    "parity-pipeline": ("python", "parity_pipeline.py"),
+    "portability-audit": ("python", "portability_audit.py"),
     "external-unpack": ("python", "unpack_external_components.py"),
     "mnr-extract": ("python", "extract_autocad_mnr_icons.py"),
     "pkg-node-extract": ("python", "extract_pkg_node_overlay.py"),

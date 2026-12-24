@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -90,7 +91,12 @@ def main() -> int:
     parser.add_argument("--manifest", required=True, type=Path, help="New toolkit-extraction-run-v1 JSON route manifest")
     parser.add_argument("--project-dir", required=True, type=Path, help="Existing Ghidra project directory")
     parser.add_argument("--project-name", required=True)
-    parser.add_argument("--ghidra-install", type=Path, default=Path(r"D:\tools\ghidra-12.2\ghidra_12.2_PUBLIC"))
+    parser.add_argument(
+        "--ghidra-install",
+        type=Path,
+        default=Path(os.environ.get("GHIDRA_INSTALL_DIR") or os.environ.get("GHIDRA_HOME") or "ghidra"),
+        help="Ghidra installation directory (or set GHIDRA_INSTALL_DIR / GHIDRA_HOME)",
+    )
     parser.add_argument("--max-memory", default="2G")
     parser.add_argument("--run-id", help="Optional stable route run id")
     args = parser.parse_args()

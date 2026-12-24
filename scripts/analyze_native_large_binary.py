@@ -91,7 +91,12 @@ def main() -> int:
     parser.add_argument("--project-dir", required=True, type=Path, help="Retained Ghidra project directory")
     parser.add_argument("--project-name", required=True, help="Ghidra project name")
     parser.add_argument("--manifest", required=True, type=Path, help="Output toolkit-extraction-run-v1 manifest")
-    parser.add_argument("--ghidra-install", type=Path, default=Path(os.environ.get("GHIDRA_INSTALL_DIR", r"D:\tools\ghidra-12.2\ghidra_12.2_PUBLIC")))
+    parser.add_argument(
+        "--ghidra-install",
+        type=Path,
+        default=Path(os.environ.get("GHIDRA_INSTALL_DIR") or os.environ.get("GHIDRA_HOME") or "ghidra"),
+        help="Ghidra installation directory (or set GHIDRA_INSTALL_DIR / GHIDRA_HOME)",
+    )
     parser.add_argument("--max-memory", default="14G", help="JVM max heap (default 14G)")
     parser.add_argument("--max-cpu", type=int, default=8, help="Max CPU cores for analysis")
     parser.add_argument("--threads", type=int, default=6, help="Parallel DecompInterface threads (default 6)")
