@@ -86,7 +86,7 @@ def _extract_corpus(data: Dict[str, Any]) -> Dict[str, Any]:
     rt_drifted = _require_int(data, "roundtrip_drifted_files", label)
     drift_breakdown = _require_dict(data, "drift_key_breakdown", label)
     lossless_pct = round((rt_lossless / rt_attempted) * 100.0, 2) if rt_attempted else 0.0
-    return {
+    out: Dict[str, Any] = {
         "total_files": total,
         "inspect_passed": inspect_passed,
         "inspect_pass_pct": inspect_pass_pct,
@@ -97,11 +97,16 @@ def _extract_corpus(data: Dict[str, Any]) -> Dict[str, Any]:
         "roundtrip_lossless_pct": lossless_pct,
         "drift_key_breakdown": drift_breakdown,
     }
+    if "baseline_delta" in data and data["baseline_delta"] is not None:
+        bd = _require_dict(data, "baseline_delta", label)
+        out["delta_roundtrip_lossless"] = _require_int(bd, "delta_roundtrip_lossless", f"{label}.baseline_delta")
+        out["delta_roundtrip_drifted_files"] = _require_int(bd, "delta_roundtrip_drifted_files", f"{label}.baseline_delta")
+    return out
 
 
 def _extract_aliases(data: Dict[str, Any]) -> Dict[str, Any]:
     label = "alias"
-    return {
+    out: Dict[str, Any] = {
         "total_aliases": _require_int(data, "total_aliases", label),
         "resolved_count": _require_int(data, "resolved_count", label),
         "resolved_engine_count": _require_int(data, "resolved_engine_count", label),
@@ -111,6 +116,10 @@ def _extract_aliases(data: Dict[str, Any]) -> Dict[str, Any]:
         "resolution_pct": _require_float(data, "resolution_pct", label),
         "near_miss_count": _require_int(data, "near_miss_count", label),
     }
+    if "baseline_delta" in data and data["baseline_delta"] is not None:
+        bd = _require_dict(data, "baseline_delta", label)
+        out["delta_resolved"] = _require_int(bd, "delta_resolved", f"{label}.baseline_delta")
+    return out
 
 
 def _extract_sysvars(data: Dict[str, Any]) -> Dict[str, Any]:
@@ -189,15 +198,17 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
     sec = dashboard["sections"]
     if "real_corpus" in sec:
         c = sec["real_corpus"]
+        delta_s = f", delta={c['delta_roundtrip_lossless']:+d}" if "delta_roundtrip_lossless" in c else ""
         lines.append(
             f"| Real File Corpus | {c['roundtrip_lossless']}/{c['roundtrip_attempted']} lossless ({c['roundtrip_lossless_pct']}%) | "
-            f"Inspect {c['inspect_passed']}/{c['total_files']} ({c['inspect_pass_pct']}%), drifted={c['roundtrip_drifted_files']} |"
+            f"Inspect {c['inspect_passed']}/{c['total_files']} ({c['inspect_pass_pct']}%), drifted={c['roundtrip_drifted_files']}{delta_s} |"
         )
     if "command_aliases" in sec:
         a = sec["command_aliases"]
+        delta_s = f", delta={a['delta_resolved']:+d}" if "delta_resolved" in a else ""
         lines.append(
             f"| Command Aliases | {a['resolved_count']}/{a['total_aliases']} ({a['resolution_pct']}%) | "
-            f"engine={a['resolved_engine_count']}, ui={a['resolved_ui_count']}, sysvar={a['resolved_sysvar_count']}, near_miss={a['near_miss_count']} |"
+            f"engine={a['resolved_engine_count']}, ui={a['resolved_ui_count']}, sysvar={a['resolved_sysvar_count']}, near_miss={a['near_miss_count']}{delta_s} |"
         )
     if "system_variables" in sec:
         s = sec["system_variables"]
