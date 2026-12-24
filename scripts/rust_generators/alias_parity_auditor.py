@@ -12,11 +12,31 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shlex
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
+
+UI_CMD_TUPLE_RE = re.compile(r'^\s*\(\s*"([a-zA-Z0-9_.-]+)"\s*,', re.MULTILINE)
+UI_COMMANDS_BLOCK_RE = re.compile(r"const\s+UI_COMMANDS\s*:[^=]+=\s*&\[(?P<body>.*?)\]\s*;", re.DOTALL)
+SYSVAR_TABLE_BLOCK_RE = re.compile(
+    r"const\s+(?:SESSION_VARS|HEADER|SETTINGS|DOLLAR_VARS|READ_ONLY)\s*:[^=]+=\s*&\[(?P<body>.*?)\]\s*;",
+    re.DOTALL,
+)
+SYSVAR_TABLE_ENTRY_RE = re.compile(
+    r'(?:\(\s*"(?P<tuple>[A-Z0-9*_][A-Z0-9_]{1,})"\s*,|^\s*"(?P<array>[A-Z0-9*_][A-Z0-9_]{1,})"\s*,?\s*$)',
+    re.MULTILINE,
+)
+
+
+def _import_strip_helpers():
+    try:
+        from rust_generators.sysvar_parity_auditor import strip_cfg_test_blocks, strip_rust_comments
+    except ImportError:
+        from sysvar_parity_auditor import strip_cfg_test_blocks, strip_rust_comments
+    return strip_rust_comments, strip_cfg_test_blocks
 
 
 def parse_pgp_aliases(path: Path) -> Tuple[List[Dict[str, str]], int]:
@@ -104,39 +124,103 @@ def load_commands_catalog(commands_json: Optional[Path], cli_cmd: str) -> Tuple[
     return known, to_id
 
 
+def load_ui_commands(ui_src_paths: List[Path]) -> Set[str]:
+    """Extract UI-only command ids from Rust `UI_COMMANDS` tables (excluding `ui.noop`)."""
+    strip_rust_comments, strip_cfg_test_blocks = _import_strip_helpers()
+
+    found: Set[str] = set()
+    for path in ui_src_paths:
+        if not path.is_file():
+            raise ValueError(f"UI commands source file not found: {path}")
+        raw = path.read_text(encoding="utf-8", errors="replace")
+        clean = strip_cfg_test_blocks(strip_rust_comments(raw))
+        blocks = [m.group("body") for m in UI_COMMANDS_BLOCK_RE.finditer(clean)]
+        if not blocks:
+            raise ValueError(f"No UI_COMMANDS table found in UI commands source: {path}")
+        for body in blocks:
+            for m in UI_CMD_TUPLE_RE.finditer(body):
+                cid = m.group(1).strip().lower()
+                if cid and cid != "ui.noop":
+                    found.add(cid)
+    return found
+
+
+def load_sysvar_commands(sysvar_paths: List[Path]) -> Set[str]:
+    """Extract implemented system variables from dedicated sysvar tables (excluding arbitrary match arms)."""
+    strip_rust_comments, strip_cfg_test_blocks = _import_strip_helpers()
+
+    found: Set[str] = set()
+    for path in sysvar_paths:
+        if not path.exists():
+            raise ValueError(f"Sysvars source path not found: {path}")
+        files = [path] if path.is_file() else sorted(p for p in path.rglob("*.rs") if p.is_file())
+        for f in files:
+            raw = f.read_text(encoding="utf-8", errors="replace")
+            clean = strip_cfg_test_blocks(strip_rust_comments(raw))
+            blocks = [m.group("body") for m in SYSVAR_TABLE_BLOCK_RE.finditer(clean)]
+            for body in blocks:
+                for m in SYSVAR_TABLE_ENTRY_RE.finditer(body):
+                    val = m.group("tuple") or m.group("array")
+                    if val:
+                        found.add(val.lower())
+    if not found:
+        raise ValueError("No sysvar definition tables found in --sysvars-src")
+    return found
+
+
 def audit_aliases(
     alias_file: Path,
     commands_json: Optional[Path] = None,
     cli_cmd: str = "",
+    ui_commands_src: Optional[List[Path]] = None,
+    sysvars_src: Optional[List[Path]] = None,
 ) -> Dict[str, Any]:
     aliases, external_cmds = load_aliases(alias_file)
     known, to_id = load_commands_catalog(commands_json, cli_cmd)
+    ui_known = load_ui_commands(ui_commands_src) if ui_commands_src else set()
+    sysvar_known = load_sysvar_commands(sysvars_src) if sysvars_src else set()
 
-    resolved: List[Dict[str, str]] = []
+    resolved_engine: List[Dict[str, str]] = []
+    resolved_ui: List[Dict[str, str]] = []
+    resolved_sysvar: List[Dict[str, str]] = []
     unresolved: List[Dict[str, str]] = []
     near_misses: List[Dict[str, str]] = []
 
     for row in aliases:
         target_low = row["target"].lower()
         if target_low in known:
-            resolved.append({**row, "canonical_id": to_id[target_low]})
+            resolved_engine.append({**row, "canonical_id": to_id[target_low]})
+            continue
+        if target_low in ui_known:
+            resolved_ui.append({**row, "ui_command": target_low})
+            continue
+        if target_low in sysvar_known:
+            resolved_sysvar.append({**row, "sysvar": target_low.upper()})
             continue
         # Detect dash-prefixed near-misses (e.g. `-ATTDEF` when `attdef` exists) or stripped-dash variants
         alt = target_low[1:] if target_low.startswith("-") else f"-{target_low}"
         if alt in known:
             near_misses.append({**row, "suggested_id": to_id[alt], "reason": "dash_prefix_variant"})
+        elif alt in ui_known:
+            near_misses.append({**row, "suggested_id": alt, "reason": "ui_dash_prefix_variant"})
         unresolved.append(row)
 
     total = len(aliases)
+    resolved_total = len(resolved_engine) + len(resolved_ui) + len(resolved_sysvar)
     return {
         "alias_file": str(alias_file),
         "external_commands_skipped": external_cmds,
         "total_aliases": total,
-        "resolved_count": len(resolved),
+        "resolved_count": resolved_total,
+        "resolved_engine_count": len(resolved_engine),
+        "resolved_ui_count": len(resolved_ui),
+        "resolved_sysvar_count": len(resolved_sysvar),
         "unresolved_count": len(unresolved),
-        "resolution_pct": round((len(resolved) / total) * 100.0, 2) if total else 0.0,
+        "resolution_pct": round((resolved_total / total) * 100.0, 2) if total else 0.0,
         "near_miss_count": len(near_misses),
         "near_misses": near_misses,
+        "resolved_ui": resolved_ui,
+        "resolved_sysvar": resolved_sysvar,
         "unresolved_sample": unresolved[:40],
     }
 
@@ -147,6 +231,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--commands-json", help="Path to target app commands catalog JSON.")
     group.add_argument("--cli-cmd", help='CLI command that prints commands JSON, e.g. "app-cli commands".')
+    parser.add_argument("--ui-commands-src", nargs="*", default=[], help="Optional Rust UI commands source file(s) (e.g. menus.rs).")
+    parser.add_argument("--sysvars-src", nargs="*", default=[], help="Optional Rust sysvars source file(s) resolved as bare commands.")
     parser.add_argument("--fail-on-near-miss", action="store_true", help="Exit 1 if any dash-prefix near-miss aliases remain.")
     parser.add_argument("--min-resolution-pct", type=float, default=-1.0, help="Exit 1 if resolution_pct is below this threshold.")
     parser.add_argument("--output-report", default="", help="Optional JSON report output path.")
@@ -162,9 +248,18 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"error: commands JSON not found: {cmds_path}", file=sys.stderr)
         return 2
 
+    ui_paths = [Path(p) for p in args.ui_commands_src]
+    sysvar_paths = [Path(p) for p in args.sysvars_src]
+
     try:
-        report = audit_aliases(alias_path, commands_json=cmds_path, cli_cmd=args.cli_cmd or "")
-    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
+        report = audit_aliases(
+            alias_path,
+            commands_json=cmds_path,
+            cli_cmd=args.cli_cmd or "",
+            ui_commands_src=ui_paths,
+            sysvars_src=sysvar_paths,
+        )
+    except (OSError, ValueError, RuntimeError, ImportError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
