@@ -154,6 +154,24 @@ def scan_directory(source_dir: Path, include_tests: bool, exclude_dirs: List[str
     return findings
 
 
+def build_action_plan(findings: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Group stub findings by file/module for targeted closure."""
+    buckets: Dict[str, List[Dict[str, Any]]] = {}
+    for item in findings:
+        f = str(item.get("file", "unknown"))
+        buckets.setdefault(f, []).append(item)
+    plan: Dict[str, Any] = {}
+    for mod in sorted(buckets, key=lambda k: (-len(buckets[k]), k)):
+        items = buckets[mod]
+        funcs = sorted({str(it.get("function", "<module>")) for it in items})
+        plan[mod] = {
+            "stub_count": len(items),
+            "functions": funcs,
+            "lines": [it.get("line") for it in items],
+        }
+    return plan
+
+
 def main(argv: List[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Audit unimplemented stubs and placeholders across a codebase."
@@ -162,8 +180,14 @@ def main(argv: List[str] | None = None) -> int:
     parser.add_argument("--include-tests", action="store_true", help="Include test modules/files in scan.")
     parser.add_argument("--exclude-dirs", nargs="*", default=[], help="Directory names to skip (e.g. parity_generated vendor).")
     parser.add_argument("--baseline", default="", help="Optional previous JSON report to compute closure delta.")
+    parser.add_argument("--emit-action-plan", action="store_true", help="Include per-file module action plan in the JSON report.")
+    parser.add_argument("--fail-on-regression", action="store_true", help="Exit 1 if total_stubs increases compared to --baseline.")
     parser.add_argument("--output-report", default="", help="Optional JSON report output path.")
     args = parser.parse_args(argv)
+
+    if args.fail_on_regression and not args.baseline:
+        print("error: --fail-on-regression requires --baseline", file=sys.stderr)
+        return 2
 
     source_dir = Path(args.source_dir)
     findings = scan_directory(source_dir, include_tests=args.include_tests, exclude_dirs=args.exclude_dirs)
@@ -176,24 +200,30 @@ def main(argv: List[str] | None = None) -> int:
         "top_files": [{"file": k, "count": v} for k, v in by_file.most_common(30)],
         "findings": findings,
     }
+    if args.emit_action_plan:
+        report["stubs_by_module"] = build_action_plan(findings)
 
+    regressed = False
     if args.baseline:
         base_path = Path(args.baseline)
         if not base_path.is_file():
             print(f"error: baseline file not found: {base_path}", file=sys.stderr)
             return 2
         try:
-            base_data = json.loads(base_path.read_text(encoding="utf-8"))
+            base_data = json.loads(base_path.read_text(encoding="utf-8-sig"))
         except (OSError, json.JSONDecodeError) as exc:
             print(f"error: invalid baseline JSON ({base_path}): {exc}", file=sys.stderr)
             return 2
         total_val = base_data.get("total_stubs") if isinstance(base_data, dict) else None
-        if not isinstance(total_val, int) or isinstance(total_val, bool):
-            print(f"error: baseline JSON must be an object with integer 'total_stubs': {base_path}", file=sys.stderr)
+        if not isinstance(total_val, int) or isinstance(total_val, bool) or total_val < 0:
+            print(f"error: baseline JSON must be an object with non-negative integer 'total_stubs': {base_path}", file=sys.stderr)
             return 2
         base_total = int(total_val)
         report["baseline_total_stubs"] = base_total
         report["closed_since_baseline"] = base_total - len(findings)
+        if len(findings) > base_total:
+            regressed = True
+            report["regressions"] = [f"total_stubs increased from {base_total} to {len(findings)}"]
 
     text = json.dumps(report, ensure_ascii=False, indent=2)
     if args.output_report:
@@ -201,6 +231,8 @@ def main(argv: List[str] | None = None) -> int:
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(text + "\n", encoding="utf-8")
     print(text)
+    if args.fail_on_regression and regressed:
+        return 1
     return 0
 
 
