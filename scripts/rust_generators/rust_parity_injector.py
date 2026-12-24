@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -129,6 +130,7 @@ def emit_parity_facade_rs(bridge_crate: Path) -> dict[str, Any]:
     for mod_name in (
         "command_parity",
         "format_registry",
+        "generated_commands",
         "generated_dialogs",
         "i18n_glossary",
         "parity_facade",
@@ -228,19 +230,105 @@ def emit_sysvar_runtime_store_rs(bridge_crate: Path) -> dict[str, Any]:
     return {"output": str(out_rs), "sha256": sha256_bytes(content)}
 
 
+def apply_to_target_crate(
+    bridge_crate: Path,
+    target_crate_dir: Path,
+    target_workspace: Path,
+    *,
+    verify_check: bool = True,
+) -> dict[str, Any]:
+    """Transactionally mount generated parity modules into `<target_crate_dir>/src/parity_generated/`.
+
+    Snapshots any existing files before writing and automatically rolls back
+    every change if `cargo check` fails on the target crate.
+    """
+    src_dir = bridge_crate / "src"
+    dest_dir = target_crate_dir / "src" / "parity_generated"
+
+    # Snapshot prior state for guaranteed rollback on failure
+    existed_before = dest_dir.exists()
+    backup_files: dict[Path, bytes] = {}
+    if existed_before:
+        for p in dest_dir.rglob("*"):
+            if p.is_file():
+                backup_files[p] = p.read_bytes()
+
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    copied: list[str] = []
+    mod_exports: list[str] = [
+        "//! Auto-mounted by `desktop-app-toolkit` (`rust-parity-injector --apply-to-crate`).",
+        "#![forbid(unsafe_code)]",
+    ]
+    for rs in sorted(src_dir.glob("*.rs")):
+        if rs.name == "lib.rs":
+            continue
+        text = rs.read_text(encoding="utf-8")
+        # Rewrite `use crate::` to `use super::` so the submodule is 100% self-contained
+        text = text.replace("use crate::", "use super::")
+        (dest_dir / rs.name).write_text(text, encoding="utf-8", newline="\n")
+        copied.append(rs.name)
+        mod_exports.append(f"pub mod {rs.stem};")
+    (dest_dir / "mod.rs").write_text("\n".join(mod_exports) + "\n", encoding="utf-8", newline="\n")
+
+    check_passed = True
+    check_err = ""
+    rolled_back = False
+    if verify_check:
+        cargo_toml = target_crate_dir / "Cargo.toml"
+        pkg_name = target_crate_dir.name
+        if cargo_toml.is_file():
+            for line in cargo_toml.read_text(encoding="utf-8", errors="replace").splitlines():
+                s = line.strip()
+                if s.startswith("name") and "=" in s:
+                    pkg_name = s.split("=", 1)[1].strip().strip('"').strip("'")
+                    break
+        res = subprocess.run(
+            ["cargo", "check", "-p", pkg_name],
+            cwd=str(target_workspace),
+            capture_output=True,
+            text=True,
+        )
+        check_passed = res.returncode == 0
+        if not check_passed:
+            check_err = (res.stderr or res.stdout)[-2000:]
+            # Automatic rollback
+            if dest_dir.exists():
+                shutil.rmtree(dest_dir)
+            if existed_before:
+                for p, data in backup_files.items():
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.write_bytes(data)
+            rolled_back = True
+
+    return {
+        "dest_dir": str(dest_dir),
+        "copied_modules": copied,
+        "check_passed": check_passed,
+        "rolled_back": rolled_back,
+        "check_error": check_err,
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target-workspace", type=Path, required=True)
     parser.add_argument("--bridge-crate", type=Path, required=True)
     parser.add_argument("--output-plan", type=Path, required=True)
     parser.add_argument("--emit-runtime-store", action="store_true", help="Also emit sysvar_runtime_store.rs")
+    parser.add_argument("--apply-to-crate", type=Path, default=None, help="Transactionally mount self-contained parity_generated submodule into target crate")
     parser.add_argument("--verify-clippy", action="store_true")
     args = parser.parse_args()
 
-    target_info = inspect_target_workspace(args.target_workspace.resolve(strict=True))
+    target_ws = args.target_workspace.resolve(strict=True)
+    target_info = inspect_target_workspace(target_ws)
     bridge_dir = args.bridge_crate.resolve(strict=True)
     store_info = emit_sysvar_runtime_store_rs(bridge_dir) if args.emit_runtime_store else None
     facade_info = emit_parity_facade_rs(bridge_dir)
+    apply_info = (
+        apply_to_target_crate(bridge_dir, args.apply_to_crate.resolve(strict=True), target_ws)
+        if args.apply_to_crate is not None
+        else None
+    )
 
     clippy_ok = None
     clippy_err = ""
@@ -260,6 +348,8 @@ def main() -> int:
         "schema": "toolkit-rust-parity-injector-v1",
         "target": target_info,
         "bridge_facade": facade_info,
+        "runtime_store": store_info,
+        "apply_result": apply_info,
         "clippy_verified": clippy_ok,
         "clippy_error": clippy_err,
     }

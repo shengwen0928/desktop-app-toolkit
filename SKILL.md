@@ -91,6 +91,7 @@ python ...\toolkit.py native-decompile-queue --queue-json "<external_native_queu
 python ...\toolkit.py external-unpack --baseline-json "<audit.json>" --root "Label=C:\Path" --output-root "<out>" --manifest "<ext_manifest.json>"
 python ...\toolkit.py unpack-to-rust --unpacked-root "<unpacked_root>" --source-root "<app_root>" --output-workspace "<rust_workspace>" --manifest "<rust_manifest.json>" --cargo-check
 python ...\toolkit.py command-spec-extract --unpacked-root "<unpacked_root>" --source-root "<app_root>" --target-rust-root "<target_rust_repo>" --output-report "<cmd_gap.json>" --emit-rust "<out.rs>"
+python ...\toolkit.py command-codegen --parity-json "<cmd_gap.json>" --output-rs "<generated_commands.rs>"
 python ...\toolkit.py ui-spec-to-egui --unpacked-root "<unpacked_root>" --source-root "<app_root>" --output-ir "<ui_ir.json>" --emit-egui-rs "<ui_specs.rs>"
 python ...\toolkit.py egui-dialog-codegen --ui-ir "<ui_ir.json>" --output-rs "<generated_dialogs.rs>" [--with-egui-adapter]
 python ...\toolkit.py asset-i18n-sync --unpacked-root "<unpacked_root>" --target-tsv-dir "<target_i18n_dir>" --locale "zh_tw" --output-report "<i18n_audit.json>" --emit-rust "<i18n_glossary.rs>"

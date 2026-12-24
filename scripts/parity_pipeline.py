@@ -58,6 +58,11 @@ def main() -> int:
         "--emit-rust", str(bridge / "src" / "command_parity.rs"),
     ])
 
+    _run_step(toolkit_py, "command-codegen", [
+        "--parity-json", str(rep / "command_spec_parity.json"),
+        "--output-rs", str(bridge / "src" / "generated_commands.rs"),
+    ])
+
     _run_step(toolkit_py, "ui-spec-to-egui", [
         "--unpacked-root", str(unpacked),
         "--source-root", str(source),
