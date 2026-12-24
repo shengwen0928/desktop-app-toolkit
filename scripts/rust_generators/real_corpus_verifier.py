@@ -1,0 +1,385 @@
+#!/usr/bin/env python3
+"""Generic Real-Corpus Compatibility & Round-Trip Verifier.
+
+100% portable (zero hardcoded paths). Runs any target application CLI against a
+directory of REAL files from the original desktop application (e.g., real DWG,
+DWT, DXF, PSD, DOCX, or project files) to uncover genuine parse failures,
+panics, timeouts, and round-trip data loss directly on real-world inputs.
+
+Features:
+- Discovers real files under ``--corpus-dir`` filtered by ``--extensions``.
+- Executes a configurable ``--inspect-cmd`` template (with ``{file}``) per file.
+- Optional ``--roundtrip-cmd`` template (with ``{file}`` and ``{out}``) followed
+  by re-inspecting ``{out}`` to detect save/reopen failures or count drops.
+- Classifies failures (timeout, panic/crash, unsupported_version, parse_error,
+  nonzero_exit) and emits a structured JSON report.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shlex
+import subprocess
+import sys
+import tempfile
+import time
+from collections import Counter
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+
+def classify_failure(returncode: int, stdout: str, stderr: str, timed_out: bool) -> str:
+    if timed_out:
+        return "timeout"
+    combined = f"{stdout}\n{stderr}".lower()
+    if (
+        returncode < 0
+        or returncode >= 0xC0000000
+        or (returncode == 101 and "panicked at" in combined)
+        or "panicked at" in combined
+    ):
+        return "panic_or_crash"
+    if "unsupported" in combined and "version" in combined:
+        return "unsupported_version"
+    if "not supported" in combined or "not available" in combined:
+        return "unsupported_feature"
+    if "error" in combined or "failed" in combined or "invalid" in combined:
+        return "parse_or_io_error"
+    return "nonzero_exit"
+
+
+def _substitute_placeholders(token: str, mapping: Dict[str, str]) -> str:
+    """Replace only known placeholders ({file}, {out}) so literal braces (e.g. JSON args) stay intact."""
+    out = token
+    for key, val in mapping.items():
+        out = out.replace("{" + key + "}", val)
+    return out
+
+
+def _unquote_token(token: str) -> str:
+    """Strip surrounding quotes or `--flag="val"` style quotes left by shlex.split(..., posix=False)."""
+    if len(token) >= 2 and token[0] == token[-1] and token[0] in ('"', "'"):
+        return token[1:-1]
+    if "=" in token:
+        head, tail = token.split("=", 1)
+        if len(tail) >= 2 and tail[0] == tail[-1] and tail[0] in ('"', "'"):
+            return f"{head}={tail[1:-1]}"
+    return token
+
+
+def run_template(template: str, mapping: Dict[str, str], timeout_s: float) -> Dict[str, Any]:
+    tokens = shlex.split(template, posix=False)
+    cmd = [_substitute_placeholders(_unquote_token(tok), mapping) for tok in tokens]
+    t0 = time.perf_counter()
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout_s,
+            check=False,
+        )
+        elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        return {
+            "ok": proc.returncode == 0,
+            "returncode": proc.returncode,
+            "timed_out": False,
+            "elapsed_ms": elapsed_ms,
+            "stdout": proc.stdout.strip(),
+            "stderr": proc.stderr.strip(),
+            "failure_kind": None if proc.returncode == 0 else classify_failure(proc.returncode, proc.stdout, proc.stderr, False),
+        }
+    except subprocess.TimeoutExpired as exc:
+        elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        out = exc.stdout.decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+        err = exc.stderr.decode("utf-8", errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+        return {
+            "ok": False,
+            "returncode": -1,
+            "timed_out": True,
+            "elapsed_ms": elapsed_ms,
+            "stdout": out.strip(),
+            "stderr": err.strip(),
+            "failure_kind": "timeout",
+        }
+    except OSError as exc:
+        elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        return {
+            "ok": False,
+            "returncode": -1,
+            "timed_out": False,
+            "elapsed_ms": elapsed_ms,
+            "stdout": "",
+            "stderr": str(exc),
+            "failure_kind": "spawn_error",
+        }
+
+
+def parse_json_if_possible(text: str) -> Optional[Dict[str, Any]]:
+    if not text:
+        return None
+    try:
+        val = json.loads(text)
+        return val if isinstance(val, dict) else None
+    except json.JSONDecodeError:
+        return None
+
+
+def discover_files(corpus_dir: Path, extensions: List[str], max_files: int) -> List[Path]:
+    exts = {e.lower() if e.startswith(".") else f".{e.lower()}" for e in extensions}
+    found: List[Path] = []
+    if corpus_dir.is_file():
+        return [corpus_dir]
+    for p in sorted(corpus_dir.rglob("*")):
+        if not p.is_file():
+            continue
+        if exts and p.suffix.lower() not in exts:
+            continue
+        found.append(p)
+        if max_files > 0 and len(found) >= max_files:
+            break
+    return found
+
+
+DEFAULT_IGNORE_JSON_KEYS = {"path", "file", "filename", "size", "bytes", "source", "format"}
+
+
+def _summarize_list_drift(before: List[Any], after: List[Any]) -> Dict[str, Any]:
+    """Produce a concise structural diff for list-valued JSON fields (preserving duplicates via Counter)."""
+    if all(isinstance(x, dict) and "name" in x for x in before) and all(isinstance(x, dict) and "name" in x for x in after):
+        b_counts = Counter(str(x["name"]) for x in before)
+        a_counts = Counter(str(x["name"]) for x in after)
+        removed_all = sorted((b_counts - a_counts).elements())
+        added_all = sorted((a_counts - b_counts).elements())
+        b_by_name: Dict[str, List[Dict[str, Any]]] = {}
+        a_by_name: Dict[str, List[Dict[str, Any]]] = {}
+        for x in before:
+            b_by_name.setdefault(str(x["name"]), []).append(x)
+        for x in after:
+            a_by_name.setdefault(str(x["name"]), []).append(x)
+        changed: List[Dict[str, Any]] = []
+        for k in sorted(set(b_by_name) & set(a_by_name)):
+            blist, alist = b_by_name[k], a_by_name[k]
+            if len(blist) == 1 and len(alist) == 1:
+                if blist[0] != alist[0]:
+                    fdiffs = {
+                        fk: {"before": blist[0].get(fk), "after": alist[0].get(fk)}
+                        for fk in sorted(set(blist[0]) | set(alist[0]))
+                        if blist[0].get(fk) != alist[0].get(fk)
+                    }
+                    changed.append({"name": k, "fields": fdiffs})
+            elif blist != alist:
+                changed.append({"name": k, "before_occurrences": len(blist), "after_occurrences": len(alist)})
+        return {
+            "before_count": len(before),
+            "after_count": len(after),
+            "removed_count": len(removed_all),
+            "added_count": len(added_all),
+            "removed": removed_all[:10],
+            "added": added_all[:10],
+            "changed_count": len(changed),
+            "sample_changes": changed[:5],
+        }
+    if all(isinstance(x, str) for x in before) and all(isinstance(x, str) for x in after):
+        b_counts = Counter(before)
+        a_counts = Counter(after)
+        removed_all = sorted((b_counts - a_counts).elements())
+        added_all = sorted((a_counts - b_counts).elements())
+        return {
+            "before_count": len(before),
+            "after_count": len(after),
+            "removed_count": len(removed_all),
+            "added_count": len(added_all),
+            "removed": removed_all[:10],
+            "added": added_all[:10],
+        }
+    return {"before_count": len(before), "after_count": len(after), "before_sample": before[:3], "after_sample": after[:3]}
+
+
+def compute_json_drift(before: Dict[str, Any], after: Dict[str, Any], ignore_keys: set[str]) -> Dict[str, Any]:
+    """Compare inspect_json (before) vs reopen_json (after) and return changed keys."""
+    drift: Dict[str, Any] = {}
+    for k in sorted((set(before) | set(after)) - ignore_keys):
+        bv = before.get(k)
+        av = after.get(k)
+        if bv != av:
+            if isinstance(bv, dict) and isinstance(av, dict):
+                sub_drift = {}
+                for sk in sorted(set(bv) | set(av)):
+                    if bv.get(sk) != av.get(sk):
+                        sub_drift[sk] = {"before": bv.get(sk), "after": av.get(sk)}
+                if sub_drift:
+                    drift[k] = sub_drift
+            elif isinstance(bv, list) and isinstance(av, list):
+                drift[k] = _summarize_list_drift(bv, av)
+            else:
+                drift[k] = {"before": bv, "after": av}
+    return drift
+
+
+def verify_corpus(
+    corpus_dir: Path,
+    extensions: List[str],
+    inspect_cmd: str,
+    roundtrip_cmd: str = "",
+    roundtrip_ext: str = "",
+    max_files: int = 0,
+    timeout_s: float = 30.0,
+    ignore_json_keys: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    files = discover_files(corpus_dir, extensions, max_files)
+    results: List[Dict[str, Any]] = []
+    failure_counts: Counter[str] = Counter()
+    drift_key_counts: Counter[str] = Counter()
+    ignore_keys = set(DEFAULT_IGNORE_JSON_KEYS)
+    if ignore_json_keys:
+        ignore_keys.update(ignore_json_keys)
+    inspect_passed = 0
+    roundtrip_passed = 0
+    roundtrip_attempted = 0
+    roundtrip_lossless = 0
+    roundtrip_drifted_files = 0
+    roundtrip_unverified = 0
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        tmp_root = Path(tmp_dir)
+        for idx, fpath in enumerate(files):
+            rel = fpath.name if corpus_dir.is_file() else fpath.relative_to(corpus_dir).as_posix()
+            insp = run_template(inspect_cmd, {"file": str(fpath)}, timeout_s)
+            entry: Dict[str, Any] = {
+                "file": rel,
+                "size_bytes": fpath.stat().st_size,
+                "inspect_ok": insp["ok"],
+                "inspect_ms": insp["elapsed_ms"],
+                "inspect_returncode": insp["returncode"],
+                "inspect_failure_kind": insp["failure_kind"],
+            }
+            if insp["ok"]:
+                inspect_passed += 1
+                parsed = parse_json_if_possible(insp["stdout"])
+                if parsed is not None:
+                    entry["inspect_json"] = parsed
+                else:
+                    entry["inspect_stdout_tail"] = insp["stdout"][-300:]
+            else:
+                failure_counts[insp["failure_kind"] or "unknown"] += 1
+                entry["inspect_stderr_tail"] = (insp["stderr"] or insp["stdout"])[-400:]
+
+            if roundtrip_cmd and insp["ok"]:
+                roundtrip_attempted += 1
+                out_ext = roundtrip_ext if roundtrip_ext else fpath.suffix
+                if out_ext and not out_ext.startswith("."):
+                    out_ext = f".{out_ext}"
+                out_dir = tmp_root / f"rt_{idx}"
+                out_dir.mkdir(parents=True, exist_ok=True)
+                out_file = out_dir / f"{fpath.stem}{out_ext}"
+                rt = run_template(roundtrip_cmd, {"file": str(fpath), "out": str(out_file)}, timeout_s)
+                entry["roundtrip_ok"] = rt["ok"] and out_file.is_file() and out_file.stat().st_size > 0
+                entry["roundtrip_ms"] = rt["elapsed_ms"]
+                if not entry["roundtrip_ok"]:
+                    fk = rt["failure_kind"] or "empty_output"
+                    entry["roundtrip_failure_kind"] = fk
+                    entry["roundtrip_stderr_tail"] = (rt["stderr"] or rt["stdout"])[-400:]
+                    failure_counts[f"roundtrip:{fk}"] += 1
+                else:
+                    reinsp = run_template(inspect_cmd, {"file": str(out_file)}, timeout_s)
+                    entry["reopen_ok"] = reinsp["ok"]
+                    entry["reopen_ms"] = reinsp["elapsed_ms"]
+                    if reinsp["ok"]:
+                        roundtrip_passed += 1
+                        re_json = parse_json_if_possible(reinsp["stdout"])
+                        if re_json is not None and isinstance(entry.get("inspect_json"), dict):
+                            entry["reopen_json"] = re_json
+                            drift = compute_json_drift(entry["inspect_json"], re_json, ignore_keys)
+                            if drift:
+                                roundtrip_drifted_files += 1
+                                entry["roundtrip_drift"] = drift
+                                for dk in drift:
+                                    drift_key_counts[dk] += 1
+                            else:
+                                roundtrip_lossless += 1
+                        else:
+                            roundtrip_unverified += 1
+                            entry["roundtrip_unverified"] = True
+                    else:
+                        fk = reinsp["failure_kind"] or "reopen_failed"
+                        entry["reopen_failure_kind"] = fk
+                        entry["reopen_stderr_tail"] = (reinsp["stderr"] or reinsp["stdout"])[-400:]
+                        failure_counts[f"reopen:{fk}"] += 1
+
+            results.append(entry)
+
+    total = len(files)
+    drifted_samples = [
+        {"file": r["file"], "roundtrip_drift": r["roundtrip_drift"]}
+        for r in results
+        if r.get("roundtrip_drift")
+    ]
+    return {
+        "corpus_dir": str(corpus_dir),
+        "total_files": total,
+        "inspect_passed": inspect_passed,
+        "inspect_failed": total - inspect_passed,
+        "inspect_pass_pct": round((inspect_passed / total) * 100.0, 2) if total else 0.0,
+        "roundtrip_attempted": roundtrip_attempted,
+        "roundtrip_passed": roundtrip_passed,
+        "roundtrip_lossless": roundtrip_lossless,
+        "roundtrip_drifted_files": roundtrip_drifted_files,
+        "roundtrip_unverified": roundtrip_unverified,
+        "drift_key_breakdown": dict(sorted(drift_key_counts.items(), key=lambda kv: (-kv[1], kv[0]))),
+        "failure_breakdown": dict(sorted(failure_counts.items())),
+        "failures": [r for r in results if not r["inspect_ok"] or (roundtrip_cmd and r.get("inspect_ok") and not (r.get("roundtrip_ok") and r.get("reopen_ok")))],
+        "drifted_samples": drifted_samples[:10],
+        "results": results,
+    }
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="Generic Real-Corpus Compatibility & Round-Trip Verifier.")
+    parser.add_argument("--corpus-dir", required=True, help="Directory (or single file) of real original-app files.")
+    parser.add_argument("--extensions", nargs="*", default=[".dwg", ".dwt", ".dxf"], help="File extensions to include.")
+    parser.add_argument("--inspect-cmd", required=True, help='CLI command template with {file}, e.g. "app-cli info {file}".')
+    parser.add_argument("--roundtrip-cmd", default="", help='Optional round-trip save command template with {file} and {out}.')
+    parser.add_argument("--roundtrip-ext", default="", help="Optional output extension override for round-trip (e.g. .dxf or .dwg).")
+    parser.add_argument("--max-files", type=int, default=0, help="Maximum number of files to process (0 = all).")
+    parser.add_argument("--timeout", type=float, default=30.0, help="Per-command timeout in seconds.")
+    parser.add_argument("--ignore-json-keys", nargs="*", default=[], help="Extra top-level JSON keys to ignore during round-trip drift comparison.")
+    parser.add_argument("--fail-on-failures", action="store_true", help="Exit 1 if any inspect or round-trip command fails.")
+    parser.add_argument("--max-drift", type=int, default=-1, help="Optional maximum allowed drifted files before exiting 1 (-1 disables).")
+    parser.add_argument("--output-report", default="", help="Optional JSON report output path.")
+    args = parser.parse_args(argv)
+
+    corpus_dir = Path(args.corpus_dir)
+    if not corpus_dir.exists():
+        print(f"error: corpus path not found: {corpus_dir}", file=sys.stderr)
+        return 2
+
+    report = verify_corpus(
+        corpus_dir=corpus_dir,
+        extensions=args.extensions,
+        inspect_cmd=args.inspect_cmd,
+        roundtrip_cmd=args.roundtrip_cmd,
+        roundtrip_ext=args.roundtrip_ext,
+        max_files=args.max_files,
+        timeout_s=args.timeout,
+        ignore_json_keys=args.ignore_json_keys,
+    )
+    text = json.dumps(report, ensure_ascii=False, indent=2)
+    if args.output_report:
+        out = Path(args.output_report)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text + "\n", encoding="utf-8")
+    summary = {k: v for k, v in report.items() if k != "results"}
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    if args.fail_on_failures and report["failures"]:
+        return 1
+    if args.max_drift >= 0 and report["roundtrip_drifted_files"] > args.max_drift:
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
