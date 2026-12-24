@@ -384,12 +384,12 @@ def load_baseline(path: Path) -> Dict[str, Any]:
     if not path.is_file():
         raise ValueError(f"Baseline file does not exist: {path}")
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
     except json.JSONDecodeError as exc:
         raise ValueError(f"Malformed baseline JSON: {exc}") from exc
     if not isinstance(data, dict):
         raise ValueError("Baseline JSON must be an object")
-    for field in ("implemented_count", "implemented_in_catalog_count", "options_wired_count"):
+    for field in ("implemented_count", "implemented_in_catalog_count", "options_wired_count", "behavior_candidate_count"):
         if field in data:
             v = data[field]
             if isinstance(v, bool) or not isinstance(v, int) or v < 0:
@@ -564,15 +564,30 @@ def audit(
     if baseline_path is not None:
         base = load_baseline(baseline_path)
         delta: Dict[str, Any] = {}
+        regressions: List[str] = []
         if "implemented_count" in base:
-            delta["delta_implemented"] = report["implemented_count"] - base["implemented_count"]
-        if "implemented_in_catalog_count" in base:
-            delta["delta_implemented_in_catalog"] = (
-                report["implemented_in_catalog_count"] - base["implemented_in_catalog_count"]
-            )
-        if "options_wired_count" in base:
-            delta["delta_options_wired"] = report["options_wired_count"] - base["options_wired_count"]
+            d_impl = report["implemented_count"] - base["implemented_count"]
+            delta["delta_implemented"] = d_impl
+            if d_impl < 0:
+                regressions.append(f"implemented_count dropped from {base['implemented_count']} to {report['implemented_count']}")
+        if "implemented_in_catalog_count" in base and "implemented_in_catalog_count" in report:
+            d_cat = report["implemented_in_catalog_count"] - base["implemented_in_catalog_count"]
+            delta["delta_implemented_in_catalog"] = d_cat
+            if d_cat < 0:
+                regressions.append(f"implemented_in_catalog_count dropped from {base['implemented_in_catalog_count']} to {report['implemented_in_catalog_count']}")
+        if "options_wired_count" in base and "options_wired_count" in report:
+            d_opt = report["options_wired_count"] - base["options_wired_count"]
+            delta["delta_options_wired"] = d_opt
+            if d_opt < 0:
+                regressions.append(f"options_wired_count dropped from {base['options_wired_count']} to {report['options_wired_count']}")
+        if "behavior_candidate_count" in base and "behavior_candidate_count" in report:
+            d_beh = report["behavior_candidate_count"] - base["behavior_candidate_count"]
+            delta["delta_behavior_candidates"] = d_beh
+            if d_beh < 0:
+                regressions.append(f"behavior_candidate_count dropped from {base['behavior_candidate_count']} to {report['behavior_candidate_count']}")
         report["baseline_delta"] = delta
+        if regressions:
+            report["regressions"] = regressions
 
     return report
 
@@ -591,6 +606,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--no-default-behavior-excludes", action="store_true", help="Do not apply the default definition-file exclusions during behavior scan.")
     parser.add_argument("--min-coverage-pct", type=float, default=-1.0, help="Exit 1 if coverage_pct is below this threshold.")
     parser.add_argument("--baseline", default="", help="Optional baseline JSON report for delta tracking.")
+    parser.add_argument("--fail-on-regression", action="store_true", help="Exit 1 if implemented, options-wired, or behavior-candidate counts drop vs --baseline.")
     parser.add_argument("--output-report", default="", help="Optional path to write JSON report.")
     args = parser.parse_args(argv)
 
@@ -599,6 +615,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 2
     if args.min_coverage_pct >= 0.0 and not args.catalog:
         print("error: --min-coverage-pct requires --catalog", file=sys.stderr)
+        return 2
+    if args.fail_on_regression and not args.baseline:
+        print("error: --fail-on-regression requires --baseline", file=sys.stderr)
         return 2
 
     source_paths = [Path(p) for p in args.source_dir]
@@ -649,6 +668,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         out.write_text(text + "\n", encoding="utf-8")
     print(text)
     if args.min_coverage_pct >= 0.0 and report["coverage_pct"] < args.min_coverage_pct:
+        return 1
+    if args.fail_on_regression and report.get("regressions"):
         return 1
     return 0
 
