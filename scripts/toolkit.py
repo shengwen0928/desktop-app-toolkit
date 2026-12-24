@@ -71,6 +71,7 @@ Routes a single command (`python toolkit.py <subcommand> ...`) across all evolve
   sysvar-parity-auditor -> Generic System-Variable / Config-Setting Parity Auditor (engine coverage + UI options wiring).
   real-corpus-verifier -> Generic Real-Corpus Compatibility & Round-Trip Verifier (runs target CLI on real original-app files).
   alias-parity-auditor -> Generic Command-Alias Parity Auditor (.pgp/.json vs live CLI command catalog).
+  parity-dashboard -> Generic Real-Target Parity Dashboard Aggregator (combines corpus/alias/sysvar/dialog/stub reports).
   pe-rsrc-dialog-batch -> Generic Parallel PE Dialog/DIALOGEX Batch Re-Extractor (full font, style, ex_style, help_id, DLU).
   binary-asset-rust -> Generic Auxiliary Binary & Script Asset (.qm/.woff2/.ttf/.js/.onnx/.mnr/.xls/.xmx) Rust Registry Generator.
   egui-dialog-codegen -> Generic Interactive Dialog Renderer & State Code Generator (UI-backend-agnostic + optional egui adapter).
@@ -156,6 +157,7 @@ ROUTES = {
     "sysvar-parity-auditor": ("python_module", "rust_generators.sysvar_parity_auditor"),
     "real-corpus-verifier": ("python_module", "rust_generators.real_corpus_verifier"),
     "alias-parity-auditor": ("python_module", "rust_generators.alias_parity_auditor"),
+    "parity-dashboard": ("python_module", "rust_generators.parity_dashboard"),
     "pe-rsrc-dialog-batch": ("python_module", "rust_generators.pe_rsrc_dialog_batch"),
     "binary-asset-rust": ("python_module", "rust_generators.binary_asset_indexer"),
     "egui-dialog-codegen": ("python_module", "rust_generators.egui_dialog_codegen"),
