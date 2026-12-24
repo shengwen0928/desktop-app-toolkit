@@ -68,6 +68,7 @@ Routes a single command (`python toolkit.py <subcommand> ...`) across all evolve
   icon-parity-sync -> Generic Theme-Aware Dark/Light Icon Parity Auditor & Synchronizer.
   stub-closure-auditor -> Generic Unimplemented-Stub & Placeholder Closure Auditor (tracks stub reduction delta).
   dialog-binding-auditor -> Generic Unwired UI Control & Dead-Button Auditor (tracks live UI wiring closure).
+  selftest-all -> Unified Syntax, Portability, and Built-in Self-Test Gate for all toolkit scripts.
   pe-rsrc-dialog-batch -> Generic Parallel PE Dialog/DIALOGEX Batch Re-Extractor (full font, style, ex_style, help_id, DLU).
   binary-asset-rust -> Generic Auxiliary Binary & Script Asset (.qm/.woff2/.ttf/.js/.onnx/.mnr/.xls/.xmx) Rust Registry Generator.
   egui-dialog-codegen -> Generic Interactive Dialog Renderer & State Code Generator (UI-backend-agnostic + optional egui adapter).
@@ -150,6 +151,7 @@ ROUTES = {
     "icon-parity-sync": ("python_module", "rust_generators.icon_parity_sync"),
     "stub-closure-auditor": ("python_module", "rust_generators.stub_closure_auditor"),
     "dialog-binding-auditor": ("python_module", "rust_generators.dialog_binding_auditor"),
+    "selftest-all": ("python_module", "rust_generators.toolkit_selftest_runner"),
     "pe-rsrc-dialog-batch": ("python_module", "rust_generators.pe_rsrc_dialog_batch"),
     "binary-asset-rust": ("python_module", "rust_generators.binary_asset_indexer"),
     "egui-dialog-codegen": ("python_module", "rust_generators.egui_dialog_codegen"),
