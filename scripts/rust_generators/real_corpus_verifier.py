@@ -428,6 +428,131 @@ def verify_corpus(
     }
 
 
+def _require_int(data: Dict[str, Any], key: str, label: str) -> int:
+    if key not in data:
+        raise ValueError(f"{label} missing required integer field '{key}'")
+    val = data[key]
+    if isinstance(val, bool) or not isinstance(val, int):
+        raise ValueError(f"{label} field '{key}' must be an integer, got {type(val).__name__}")
+    return val
+
+
+def _entry_is_lossless(r: Dict[str, Any]) -> bool:
+    return bool(r.get("reopen_ok")) and not r.get("roundtrip_drift") and not r.get("roundtrip_unverified")
+
+
+def _entry_is_drifted(r: Dict[str, Any]) -> bool:
+    return bool(r.get("roundtrip_drift"))
+
+
+def load_baseline_report(path: Path) -> Dict[str, Any]:
+    if not path.is_file():
+        raise ValueError(f"baseline report file not found: {path}")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"malformed JSON in baseline report ({path}): {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError(f"baseline report must be a JSON object: {path}")
+    insp_passed = _require_int(data, "inspect_passed", "baseline report")
+    rt_lossless = _require_int(data, "roundtrip_lossless", "baseline report")
+    rt_drifted = _require_int(data, "roundtrip_drifted_files", "baseline report")
+    if "drift_key_breakdown" not in data or not isinstance(data["drift_key_breakdown"], dict):
+        raise ValueError(f"baseline report missing required object field 'drift_key_breakdown': {path}")
+    for k, v in data["drift_key_breakdown"].items():
+        if isinstance(v, bool) or not isinstance(v, int):
+            raise ValueError(f"baseline drift_key_breakdown['{k}'] must be an integer: {path}")
+    if "results" not in data or not isinstance(data["results"], list):
+        raise ValueError(f"baseline report missing required list field 'results': {path}")
+    seen_files: set[str] = set()
+    calc_insp = 0
+    calc_lossless = 0
+    calc_drifted = 0
+    for idx, entry in enumerate(data["results"]):
+        if not isinstance(entry, dict) or not isinstance(entry.get("file"), str) or not entry["file"]:
+            raise ValueError(f"baseline report results[{idx}] must be an object with non-empty string 'file': {path}")
+        fname = entry["file"]
+        if fname in seen_files:
+            raise ValueError(f"baseline report contains duplicate file '{fname}': {path}")
+        seen_files.add(fname)
+        if entry.get("inspect_ok"):
+            calc_insp += 1
+        if _entry_is_drifted(entry):
+            if not isinstance(entry.get("roundtrip_drift"), dict):
+                raise ValueError(f"baseline report results[{idx}]['roundtrip_drift'] must be an object: {path}")
+            calc_drifted += 1
+        elif _entry_is_lossless(entry):
+            calc_lossless += 1
+    if calc_insp != insp_passed or calc_lossless != rt_lossless or calc_drifted != rt_drifted:
+        raise ValueError(
+            f"baseline report summary does not match results (summary: inspect={insp_passed}, lossless={rt_lossless}, "
+            f"drifted={rt_drifted}; results: inspect={calc_insp}, lossless={calc_lossless}, drifted={calc_drifted}): {path}"
+        )
+    return data
+
+
+def compute_baseline_delta(current: Dict[str, Any], baseline: Dict[str, Any]) -> Dict[str, Any]:
+    base_by_file = {r["file"]: r for r in baseline["results"]}
+    curr_by_file = {r["file"]: r for r in current["results"]}
+    common = sorted(set(base_by_file) & set(curr_by_file))
+    if base_by_file and curr_by_file and not common:
+        raise ValueError("baseline and current corpus have zero overlapping file paths (check --corpus-dir or file mode)")
+
+    missing_files = sorted(set(base_by_file) - set(curr_by_file))
+    newly_lossless: List[str] = []
+    newly_drifted: List[str] = []
+    newly_failed: List[str] = []
+    newly_worse: List[str] = []
+    for fname in common:
+        b = base_by_file[fname]
+        c = curr_by_file[fname]
+        b_lossless = _entry_is_lossless(b)
+        b_drifted = _entry_is_drifted(b)
+        c_lossless = _entry_is_lossless(c)
+        c_drifted = _entry_is_drifted(c)
+        if b_drifted and c_lossless:
+            newly_lossless.append(fname)
+        elif b_lossless and c_drifted:
+            newly_drifted.append(fname)
+        elif (b.get("inspect_ok") and not c.get("inspect_ok")) or (b_lossless and not c_lossless and not c_drifted) or (b_drifted and not c_drifted and not c_lossless):
+            newly_failed.append(fname)
+        elif b_drifted and c_drifted:
+            added_keys = sorted(set(c["roundtrip_drift"]) - set(b["roundtrip_drift"]))
+            if added_keys:
+                newly_worse.append(fname)
+
+    base_dk = baseline["drift_key_breakdown"]
+    curr_dk = current["drift_key_breakdown"]
+    drift_key_deltas: Dict[str, int] = {}
+    for k in sorted(set(base_dk) | set(curr_dk)):
+        bv = base_dk.get(k, 0)
+        cv = curr_dk.get(k, 0)
+        if isinstance(bv, bool) or not isinstance(bv, int):
+            raise ValueError(f"baseline drift_key_breakdown['{k}'] must be an integer")
+        if isinstance(cv, bool) or not isinstance(cv, int):
+            raise ValueError(f"current drift_key_breakdown['{k}'] must be an integer")
+        delta = cv - bv
+        if delta != 0:
+            drift_key_deltas[k] = delta
+
+    return {
+        "delta_inspect_passed": current["inspect_passed"] - baseline["inspect_passed"],
+        "delta_roundtrip_lossless": current["roundtrip_lossless"] - baseline["roundtrip_lossless"],
+        "delta_roundtrip_drifted_files": current["roundtrip_drifted_files"] - baseline["roundtrip_drifted_files"],
+        "newly_lossless_count": len(newly_lossless),
+        "newly_drifted_count": len(newly_drifted),
+        "newly_failed_count": len(newly_failed),
+        "newly_worse_count": len(newly_worse),
+        "missing_count": len(missing_files),
+        "newly_lossless_files": newly_lossless,
+        "newly_drifted_files": newly_drifted,
+        "newly_failed_files": newly_failed,
+        "newly_worse_files": newly_worse,
+        "missing_files": missing_files,
+        "drift_key_deltas": drift_key_deltas,
+    }
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Generic Real-Corpus Compatibility & Round-Trip Verifier.")
     parser.add_argument("--corpus-dir", required=True, help="Directory (or single file) of real original-app files.")
@@ -440,10 +565,24 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--ignore-json-keys", nargs="*", default=[], help="Extra top-level JSON keys to ignore during round-trip drift comparison.")
     parser.add_argument("--preserve-tree", action="store_true", help="Mirror corpus directory tree so relative XREF/linked sibling files resolve during round-trip reopen.")
     parser.add_argument("--float-rtol", type=float, default=1e-15, help="Relative float tolerance for drift comparison (0 for exact match).")
+    parser.add_argument("--baseline", default="", help="Optional previous real-corpus-verifier JSON report to compute progress/regression deltas.")
+    parser.add_argument("--fail-on-regression", action="store_true", help="Exit 1 if any baseline regression occurs (requires --baseline).")
     parser.add_argument("--fail-on-failures", action="store_true", help="Exit 1 if any inspect or round-trip command fails.")
     parser.add_argument("--max-drift", type=int, default=-1, help="Optional maximum allowed drifted files before exiting 1 (-1 disables).")
     parser.add_argument("--output-report", default="", help="Optional JSON report output path.")
     args = parser.parse_args(argv)
+
+    if args.fail_on_regression and not args.baseline:
+        print("error: --fail-on-regression requires --baseline", file=sys.stderr)
+        return 2
+
+    baseline_data: Optional[Dict[str, Any]] = None
+    if args.baseline:
+        try:
+            baseline_data = load_baseline_report(Path(args.baseline))
+        except (OSError, ValueError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
 
     corpus_dir = Path(args.corpus_dir)
     if not corpus_dir.exists():
@@ -462,6 +601,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         preserve_tree=args.preserve_tree,
         float_rtol=args.float_rtol,
     )
+    if baseline_data is not None:
+        try:
+            report["baseline_delta"] = compute_baseline_delta(report, baseline_data)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+
     text = json.dumps(report, ensure_ascii=False, indent=2)
     if args.output_report:
         out = Path(args.output_report)
@@ -473,6 +619,18 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 1
     if args.max_drift >= 0 and report["roundtrip_drifted_files"] > args.max_drift:
         return 1
+    if args.fail_on_regression and "baseline_delta" in report:
+        bd = report["baseline_delta"]
+        if (
+            bd["newly_drifted_count"] > 0
+            or bd["newly_failed_count"] > 0
+            or bd["newly_worse_count"] > 0
+            or bd["missing_count"] > 0
+            or any(v > 0 for v in bd["drift_key_deltas"].values())
+            or bd["delta_roundtrip_lossless"] < 0
+            or bd["delta_inspect_passed"] < 0
+        ):
+            return 1
     return 0
 
 
