@@ -134,7 +134,7 @@ def scan_ui_dir(source_dir: Path) -> Dict[str, Any]:
             snippet = " ".join(cleaned[line_start:paren_close + 2].split())[:180]
 
             # Empty `if ... button(...) {}` handler is still an unwired dead button!
-            if prefix.startswith("if ") or prefix.startswith("} else if "):
+            if prefix == "if" or prefix.startswith("if ") or prefix.endswith("else if"):
                 if tail.startswith("{"):
                     after_brace = tail[1:].lstrip()
                     if after_brace.startswith("}"):
@@ -154,12 +154,75 @@ def scan_ui_dir(source_dir: Path) -> Dict[str, Any]:
     return {"unwired": unwired, "handled": handled}
 
 
+def run_self_test() -> int:
+    import tempfile
+
+    fixture = """
+fn sample(cx: &mut CX) {
+    if cx.button("empty_direct", 0.0, 0.0, 10.0, 10.0, "A", Btn::Normal) {}
+    if cx.button("empty_comment", 0.0, 0.0, 10.0, 10.0, "B", Btn::Normal) { /* todo */ }
+    cx.button(
+        "multiline_bare",
+        0.0, 0.0, 10.0, 10.0,
+        "C",
+        Btn::Normal,
+    );
+    if cx.button(
+        "multiline_handled",
+        0.0, 0.0, 10.0, 10.0,
+        "D",
+        Btn::Normal,
+    ) {
+        go();
+    }
+    // cx.button("commented_out", 0.0, 0.0, 10.0, 10.0, "E", Btn::Normal);
+    let _ok = cx.button("let_handled", 0.0, 0.0, 10.0, 10.0, "F", Btn::Normal);
+}
+"""
+    with tempfile.TemporaryDirectory() as td:
+        p = Path(td) / "fixture.rs"
+        p.write_text(fixture, encoding="utf-8")
+        res = scan_ui_dir(p)
+    unwired_map = {item["key"]: item["reason"] for item in res["unwired"]}
+    handled_keys = {item["key"] for item in res["handled"]}
+    expected_unwired = {
+        "empty_direct": "empty_handler",
+        "empty_comment": "empty_handler",
+        "multiline_bare": "discarded_result",
+    }
+    expected_handled = {"multiline_handled", "let_handled"}
+    if unwired_map != expected_unwired or handled_keys != expected_handled:
+        print(
+            json.dumps(
+                {
+                    "self_test": "FAIL",
+                    "got_unwired": unwired_map,
+                    "expected_unwired": expected_unwired,
+                    "got_handled": sorted(handled_keys),
+                    "expected_handled": sorted(expected_handled),
+                },
+                indent=2,
+            ),
+            file=sys.stderr,
+        )
+        return 1
+    print(json.dumps({"self_test": "PASS", "cases": 6}, indent=2))
+    return 0
+
+
 def main(argv: List[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Audit unwired/dead UI button calls in Rust UI code.")
-    parser.add_argument("--source-dir", required=True, help="UI source directory or file to scan.")
+    parser.add_argument("--source-dir", default="", help="UI source directory or file to scan.")
     parser.add_argument("--baseline", default="", help="Optional previous JSON report to compute closure delta.")
     parser.add_argument("--output-report", default="", help="Optional JSON report output path.")
+    parser.add_argument("--self-test", action="store_true", help="Run built-in 6-case regression test and exit.")
     args = parser.parse_args(argv)
+
+    if args.self_test:
+        return run_self_test()
+    if not args.source_dir:
+        print("error: --source-dir is required unless --self-test is passed", file=sys.stderr)
+        return 2
 
     res = scan_ui_dir(Path(args.source_dir))
     unwired = res["unwired"]
