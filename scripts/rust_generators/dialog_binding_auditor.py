@@ -21,7 +21,8 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, List
 
-CALL_START_RE = re.compile(r'(?:[A-Za-z_][A-Za-z0-9_]*\.)?button\(\s*"([^"]+)"')
+CALL_START_RE = re.compile(r'(?:[A-Za-z_][A-Za-z0-9_]*\.)?(button)\(\s*"([^"]+)"')
+ALL_CTRL_START_RE = re.compile(r'(?:[A-Za-z_][A-Za-z0-9_]*\.)?(button|checkbox|slider)\(\s*"([^"]+)"')
 LABEL_RE = re.compile(r'tr\(\s*"([^"]+)"\s*\)|,\s*"([^"]+)"\s*,')
 
 
@@ -100,11 +101,12 @@ def _find_matching_paren(text: str, open_idx: int) -> int:
     return -1
 
 
-def scan_ui_dir(source_dir: Path) -> Dict[str, Any]:
+def scan_ui_dir(source_dir: Path, include_controls: bool = False) -> Dict[str, Any]:
     unwired: List[Dict[str, Any]] = []
     handled: List[Dict[str, Any]] = []
     if not source_dir.exists():
         return {"unwired": unwired, "handled": handled}
+    pat = ALL_CTRL_START_RE if include_controls else CALL_START_RE
     files = [source_dir] if source_dir.is_file() else sorted(source_dir.rglob("*.rs"))
     for f in files:
         if not f.is_file():
@@ -115,8 +117,9 @@ def scan_ui_dir(source_dir: Path) -> Dict[str, Any]:
         except OSError:
             continue
         cleaned = _strip_rust_comments(raw)
-        for m in CALL_START_RE.finditer(cleaned):
-            key = m.group(1)
+        for m in pat.finditer(cleaned):
+            kind = m.group(1)
+            key = m.group(2)
             paren_open = cleaned.find("(", m.start())
             if paren_open == -1:
                 continue
@@ -133,24 +136,24 @@ def scan_ui_dir(source_dir: Path) -> Dict[str, Any]:
             label = (m_lbl.group(1) or m_lbl.group(2)) if m_lbl else ""
             snippet = " ".join(cleaned[line_start:paren_close + 2].split())[:180]
 
-            # Empty `if ... button(...) {}` handler is still an unwired dead button!
+            # Empty `if ... button(...) {}` handler is still an unwired dead control!
             if prefix == "if" or prefix.startswith("if ") or prefix.endswith("else if"):
                 if tail.startswith("{"):
                     after_brace = tail[1:].lstrip()
                     if after_brace.startswith("}"):
-                        unwired.append({"file": rel, "line": line_no, "key": key, "label": label, "reason": "empty_handler", "snippet": snippet})
+                        unwired.append({"file": rel, "line": line_no, "kind": kind, "key": key, "label": label, "reason": "empty_handler", "snippet": snippet})
                         continue
-                handled.append({"file": rel, "line": line_no, "key": key})
+                handled.append({"file": rel, "line": line_no, "kind": kind, "key": key})
                 continue
 
             if re.search(r'\b(?:if|let|match|return)\b', prefix) or prefix.endswith(("=", "||", "&&")):
-                handled.append({"file": rel, "line": line_no, "key": key})
+                handled.append({"file": rel, "line": line_no, "kind": kind, "key": key})
                 continue
 
             if tail.startswith(";"):
-                unwired.append({"file": rel, "line": line_no, "key": key, "label": label, "reason": "discarded_result", "snippet": snippet})
+                unwired.append({"file": rel, "line": line_no, "kind": kind, "key": key, "label": label, "reason": "discarded_result", "snippet": snippet})
             else:
-                handled.append({"file": rel, "line": line_no, "key": key})
+                handled.append({"file": rel, "line": line_no, "kind": kind, "key": key})
     return {"unwired": unwired, "handled": handled}
 
 
@@ -177,45 +180,76 @@ fn sample(cx: &mut CX) {
     }
     // cx.button("commented_out", 0.0, 0.0, 10.0, 10.0, "E", Btn::Normal);
     let _ok = cx.button("let_handled", 0.0, 0.0, 10.0, 10.0, "F", Btn::Normal);
+    cx.checkbox("chk_bare", 0.0, 0.0, "G", true);
+    if cx.checkbox("chk_empty", 0.0, 0.0, "H", true) {}
+    if cx.checkbox("chk_handled", 0.0, 0.0, "I", true) { go(); }
+    cx.slider("sld_bare", 0.0, 10.0, 5.0, 0.0, 10.0, 5.0, true);
+    if cx.slider("sld_handled", 0.0, 10.0, 5.0, 0.0, 10.0, 5.0, true) { go(); }
 }
 """
     with tempfile.TemporaryDirectory() as td:
         p = Path(td) / "fixture.rs"
         p.write_text(fixture, encoding="utf-8")
-        res = scan_ui_dir(p)
-    unwired_map = {item["key"]: item["reason"] for item in res["unwired"]}
-    handled_keys = {item["key"] for item in res["handled"]}
-    expected_unwired = {
-        "empty_direct": "empty_handler",
-        "empty_comment": "empty_handler",
-        "multiline_bare": "discarded_result",
+        res_btn = scan_ui_dir(p, include_controls=False)
+        res_all = scan_ui_dir(p, include_controls=True)
+
+    # 1. Default button-only mode must exclude checkbox/slider (backward compatibility).
+    btn_unwired = {(i["kind"], i["key"]): i["reason"] for i in res_btn["unwired"]}
+    btn_handled = {(i["kind"], i["key"]) for i in res_btn["handled"]}
+    exp_btn_unwired = {
+        ("button", "empty_direct"): "empty_handler",
+        ("button", "empty_comment"): "empty_handler",
+        ("button", "multiline_bare"): "discarded_result",
     }
-    expected_handled = {"multiline_handled", "let_handled"}
-    if unwired_map != expected_unwired or handled_keys != expected_handled:
+    exp_btn_handled = {("button", "multiline_handled"), ("button", "let_handled")}
+
+    # 2. --include-controls mode must include button, checkbox, and slider with accurate kind + reason.
+    all_unwired = {(i["kind"], i["key"]): i["reason"] for i in res_all["unwired"]}
+    all_handled = {(i["kind"], i["key"]) for i in res_all["handled"]}
+    exp_all_unwired = {
+        **exp_btn_unwired,
+        ("checkbox", "chk_bare"): "discarded_result",
+        ("checkbox", "chk_empty"): "empty_handler",
+        ("slider", "sld_bare"): "discarded_result",
+    }
+    exp_all_handled = {
+        *exp_btn_handled,
+        ("checkbox", "chk_handled"),
+        ("slider", "sld_handled"),
+    }
+
+    if (
+        btn_unwired != exp_btn_unwired
+        or btn_handled != exp_btn_handled
+        or all_unwired != exp_all_unwired
+        or all_handled != exp_all_handled
+    ):
         print(
             json.dumps(
                 {
                     "self_test": "FAIL",
-                    "got_unwired": unwired_map,
-                    "expected_unwired": expected_unwired,
-                    "got_handled": sorted(handled_keys),
-                    "expected_handled": sorted(expected_handled),
+                    "btn_unwired_ok": btn_unwired == exp_btn_unwired,
+                    "btn_handled_ok": btn_handled == exp_btn_handled,
+                    "all_unwired_ok": all_unwired == exp_all_unwired,
+                    "all_handled_ok": all_handled == exp_all_handled,
                 },
                 indent=2,
             ),
             file=sys.stderr,
         )
         return 1
-    print(json.dumps({"self_test": "PASS", "cases": 6}, indent=2))
+    total_cases = len(exp_all_unwired) + len(exp_all_handled) + 1  # +1 commented_out
+    print(json.dumps({"self_test": "PASS", "modes": ["button_only", "include_controls"], "cases": total_cases}, indent=2))
     return 0
 
 
 def main(argv: List[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Audit unwired/dead UI button calls in Rust UI code.")
     parser.add_argument("--source-dir", default="", help="UI source directory or file to scan.")
+    parser.add_argument("--include-controls", action="store_true", help="Also audit checkbox() and slider() bindings in addition to button().")
     parser.add_argument("--baseline", default="", help="Optional previous JSON report to compute closure delta.")
     parser.add_argument("--output-report", default="", help="Optional JSON report output path.")
-    parser.add_argument("--self-test", action="store_true", help="Run built-in 6-case regression test and exit.")
+    parser.add_argument("--self-test", action="store_true", help="Run built-in dual-mode regression test and exit.")
     args = parser.parse_args(argv)
 
     if args.self_test:
@@ -224,7 +258,7 @@ def main(argv: List[str] | None = None) -> int:
         print("error: --source-dir is required unless --self-test is passed", file=sys.stderr)
         return 2
 
-    res = scan_ui_dir(Path(args.source_dir))
+    res = scan_ui_dir(Path(args.source_dir), include_controls=args.include_controls)
     unwired = res["unwired"]
     handled = res["handled"]
     by_file = Counter(item["file"] for item in unwired)
