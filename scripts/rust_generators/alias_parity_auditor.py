@@ -168,12 +168,32 @@ def load_sysvar_commands(sysvar_paths: List[Path]) -> Set[str]:
     return found
 
 
+def load_baseline(path: Path) -> Dict[str, Any]:
+    if not path.is_file():
+        raise ValueError(f"Baseline file does not exist: {path}")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Malformed baseline JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError("Baseline JSON must be an object")
+    for field in ("resolved_count", "unresolved_count", "near_miss_count"):
+        if field in data:
+            v = data[field]
+            if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+                raise ValueError(f"Baseline field '{field}' must be a non-negative integer, got {v!r}")
+    if "resolved_count" not in data:
+        raise ValueError("Baseline JSON must contain 'resolved_count'")
+    return data
+
+
 def audit_aliases(
     alias_file: Path,
     commands_json: Optional[Path] = None,
     cli_cmd: str = "",
     ui_commands_src: Optional[List[Path]] = None,
     sysvars_src: Optional[List[Path]] = None,
+    baseline_path: Optional[Path] = None,
 ) -> Dict[str, Any]:
     aliases, external_cmds = load_aliases(alias_file)
     known, to_id = load_commands_catalog(commands_json, cli_cmd)
@@ -207,7 +227,7 @@ def audit_aliases(
 
     total = len(aliases)
     resolved_total = len(resolved_engine) + len(resolved_ui) + len(resolved_sysvar)
-    return {
+    report: Dict[str, Any] = {
         "alias_file": str(alias_file),
         "external_commands_skipped": external_cmds,
         "total_aliases": total,
@@ -223,6 +243,17 @@ def audit_aliases(
         "resolved_sysvar": resolved_sysvar,
         "unresolved_sample": unresolved[:40],
     }
+    if baseline_path is not None:
+        base = load_baseline(baseline_path)
+        delta: Dict[str, Any] = {
+            "delta_resolved": resolved_total - base["resolved_count"],
+        }
+        if "unresolved_count" in base:
+            delta["delta_unresolved"] = len(unresolved) - base["unresolved_count"]
+        if "near_miss_count" in base:
+            delta["delta_near_miss"] = len(near_misses) - base["near_miss_count"]
+        report["baseline_delta"] = delta
+    return report
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -233,6 +264,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     group.add_argument("--cli-cmd", help='CLI command that prints commands JSON, e.g. "app-cli commands".')
     parser.add_argument("--ui-commands-src", nargs="*", default=[], help="Optional Rust UI commands source file(s) (e.g. menus.rs).")
     parser.add_argument("--sysvars-src", nargs="*", default=[], help="Optional Rust sysvars source file(s) resolved as bare commands.")
+    parser.add_argument("--baseline", default="", help="Optional baseline JSON report for delta tracking.")
     parser.add_argument("--fail-on-near-miss", action="store_true", help="Exit 1 if any dash-prefix near-miss aliases remain.")
     parser.add_argument("--min-resolution-pct", type=float, default=-1.0, help="Exit 1 if resolution_pct is below this threshold.")
     parser.add_argument("--output-report", default="", help="Optional JSON report output path.")
@@ -250,6 +282,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     ui_paths = [Path(p) for p in args.ui_commands_src]
     sysvar_paths = [Path(p) for p in args.sysvars_src]
+    baseline_path = Path(args.baseline) if args.baseline else None
 
     try:
         report = audit_aliases(
@@ -258,6 +291,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             cli_cmd=args.cli_cmd or "",
             ui_commands_src=ui_paths,
             sysvars_src=sysvar_paths,
+            baseline_path=baseline_path,
         )
     except (OSError, ValueError, RuntimeError, ImportError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
