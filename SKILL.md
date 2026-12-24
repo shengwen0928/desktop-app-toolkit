@@ -90,6 +90,10 @@ python ...\toolkit.py native-decompile-recover --route-manifest "<ghidra_run.jso
 python ...\toolkit.py native-decompile-queue --queue-json "<external_native_queue.json>" --output-root "<out>" --project-root "<proj>" --manifest "<ext_ghidra.json>" --ghidra-install "<ghidra>" --workers 2 --threads 2 --max-memory 4G
 python ...\toolkit.py external-unpack --baseline-json "<audit.json>" --root "Label=C:\Path" --output-root "<out>" --manifest "<ext_manifest.json>"
 python ...\toolkit.py unpack-to-rust --unpacked-root "<unpacked_root>" --source-root "<app_root>" --output-workspace "<rust_workspace>" --manifest "<rust_manifest.json>" --cargo-check
+python ...\toolkit.py command-spec-extract --unpacked-root "<unpacked_root>" --source-root "<app_root>" --target-rust-root "<target_rust_repo>" --output-report "<cmd_gap.json>" --emit-rust "<out.rs>"
+python ...\toolkit.py ui-spec-to-egui --unpacked-root "<unpacked_root>" --source-root "<app_root>" --output-ir "<ui_ir.json>" --emit-egui-rs "<ui_specs.rs>"
+python ...\toolkit.py asset-i18n-sync --unpacked-root "<unpacked_root>" --target-tsv-dir "<target_i18n_dir>" --locale "zh_tw" --output-report "<i18n_audit.json>" --emit-rust "<i18n_glossary.rs>"
+python ...\toolkit.py format-codec-bridge --specimen-root "<app_root>" --output-report "<fmt_audit.json>" --emit-rust "<format_registry.rs>"
 ```
 
 ### 多 AI 同桌面操作與獨立彩色游標

@@ -15,9 +15,55 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+
+_PRUNE_DIR_TOKENS = (
+    "ghidra",
+    "native_decompile",
+    "native_pcode",
+    "raw_pcode",
+    "decompiled_dotnet",
+    "managed_ilspy",
+    "managed_decompile",
+    "ilspy",
+    "baml_decompiled",
+    "odis_",
+    "container_members",
+    "target",
+    ".git",
+    "node_modules",
+)
+
+
+def walk_files_pruned(
+    root: Path,
+    *,
+    exact_name: str | None = None,
+    suffix: str | None = None,
+    max_depth: int = 4,
+) -> Iterator[Path]:
+    """Walk `root` up to `max_depth` skipping giant decompilation/build subtrees."""
+    base_depth = len(root.parts)
+    for dirpath, dirnames, filenames in os.walk(root):
+        cur = Path(dirpath)
+        depth = len(cur.parts) - base_depth
+        if depth >= max_depth:
+            dirnames[:] = []
+        else:
+            dirnames[:] = sorted(
+                d for d in dirnames
+                if not any(tok in d.lower() for tok in _PRUNE_DIR_TOKENS)
+            )
+        for fn in sorted(filenames):
+            if exact_name is not None and fn != exact_name:
+                continue
+            if suffix is not None and not fn.lower().endswith(suffix.lower()):
+                continue
+            yield cur / fn
 
 
 _BIDI_CODEPOINTS = frozenset({

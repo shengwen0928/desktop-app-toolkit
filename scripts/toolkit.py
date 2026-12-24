@@ -59,6 +59,10 @@ Routes a single command (`python toolkit.py <subcommand> ...`) across all evolve
   lmdb-extract -> Pure-Python read-only LMDB (`data.mdb`) B+tree database dumper with SHA-256 provenance.
   deflate-dat-extract -> Generic BitRock InstallBuilder / raw-deflate `.dat` container decompressor with UTF-8/UTF-16 XML decoding.
   unpack-to-rust -> Generic Unpacked Desktop App -> Compilable Safe Rust Workspace compiler (`#![forbid(unsafe_code)]`, CAD assets, UI/dialogs, i18n, shaders, Managed C# IR, Native Ghidra IR).
+  command-spec-extract -> Generic Command, SysVar & Stubbed-Option Parity Extractor & Rust Catalog Emitter.
+  ui-spec-to-egui -> Generic PE DIALOGEX / DCL / CUIX Declarative UI IR & egui-Ready Rust Spec Generator.
+  asset-i18n-sync -> Generic Multi-Locale TSV Coverage Audit & Rust i18n Glossary Emitter.
+  format-codec-bridge -> Generic Binary/Structured Format Specimen Auditor & Rust Magic-Byte Format Detector Emitter.
   external-unpack -> Multi-root SHA-256 deduplicated external desktop component unpacker (PE rsrc, pkg Node overlay, Managed .NET, DWG/DWT, CUIX, COM TLB, CHM, ZIP/ADSKLIB, SQLite, text).
   native-forwarder-markers -> Cross-audit Ghidra marker comments against declared PE forwarded exports; supplemental, not semantic recovery.
   ghidra-resource-refs -> Literal resource-ID candidate index over exported Ghidra function text.
@@ -120,6 +124,10 @@ ROUTES = {
     "lmdb-extract": ("python", "extract_lmdb_database.py"),
     "deflate-dat-extract": ("python", "extract_deflate_dat.py"),
     "unpack-to-rust": ("python", "transpile_unpacked_to_rust.py"),
+    "command-spec-extract": ("python_module", "rust_generators.command_spec_extractor"),
+    "ui-spec-to-egui": ("python_module", "rust_generators.ui_spec_to_egui"),
+    "asset-i18n-sync": ("python_module", "rust_generators.asset_i18n_sync"),
+    "format-codec-bridge": ("python_module", "rust_generators.format_codec_bridge"),
     "external-unpack": ("python", "unpack_external_components.py"),
     "mnr-extract": ("python", "extract_autocad_mnr_icons.py"),
     "pkg-node-extract": ("python", "extract_pkg_node_overlay.py"),
@@ -338,6 +346,11 @@ def main():
     rest = sys.argv[2:]
     if runner == "python":
         proc = subprocess.run([sys.executable, target, *rest])
+    elif runner == "python_module":
+        env = dict(os.environ)
+        prev = env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = f"{SCRIPTS}{os.pathsep}{prev}" if prev else str(SCRIPTS)
+        proc = subprocess.run([sys.executable, "-m", script_name, *rest], env=env)
     elif runner == "powershell32":
         powershell32 = Path(os.environ.get("WINDIR", r"C:\Windows")) / "SysWOW64" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
         if not powershell32.is_file():
