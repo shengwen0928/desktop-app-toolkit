@@ -1,0 +1,513 @@
+#!/usr/bin/env python3
+"""Generic System-Variable / Config-Setting Parity Auditor.
+
+100% portable (zero hardcoded paths). Works for any desktop-app port (CAD
+system variables, editor preferences, engine config keys) to track how many
+target-application variables are actually implemented in the engine and wired
+into UI options dialogs.
+
+Features:
+- Scans ``--source-dir`` (comment-stripped, ``#[cfg(test)]`` excluded by
+  default) for implemented variable names in table/array/match definitions.
+- Optional ``--catalog`` (JSON list/object or Rust ``name: "..."`` catalog) to
+  compute exact coverage percentage and missing variable list.
+- Optional ``--options-dir`` to cross-reference which variables are wired in
+  UI options dialogs.
+- Optional ``--baseline`` JSON report for delta tracking (strict validation:
+  exit code 2 on missing, malformed, non-object, or boolean-typed baselines).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Set, Tuple
+
+CATALOG_RUST_NAME_RE = re.compile(r'\bname\s*:\s*"([^"]+)"')
+TABLE_OR_MATCH_STR_RE = re.compile(
+    r'(?:\(\s*"(?P<tuple>[A-Z0-9*_][A-Z0-9_]{1,})"\s*,|'
+    r'"(?P<match>[A-Z0-9*_][A-Z0-9_]{1,})"\s*(?:\||=>)|'
+    r'^\s*"(?P<array>[A-Z0-9*_][A-Z0-9_]{1,})"\s*,?\s*$)',
+    re.MULTILINE,
+)
+OPTIONS_SYSVAR_CALL_RE = re.compile(
+    r'(?:setvar[^;\n]*?"name"\s*:\s*"(?P<setvar>[A-Z0-9*_][A-Z0-9_]{1,})"|'
+    r'pending_set\s*\(\s*"(?P<pending>[A-Z0-9*_][A-Z0-9_]{1,})"|'
+    r'header\.(?:i64|f64|str|get)\s*\(\s*"(?P<header>[A-Z0-9*_][A-Z0-9_]{1,})"|'
+    r'getvar\s*\([^;\n]*?"(?P<getvar>[A-Z0-9*_][A-Z0-9_]{1,})")'
+)
+# Match ONLY `#[cfg(test)]` or `#[cfg(all(..., test, ...))]` (never `not(test)` or `any(test, ...)`).
+CFG_TEST_RE = re.compile(
+    r"#\s*\[\s*cfg\s*\(\s*(?:test\s*|all\s*\((?:[^()]|\([^()]*\))*\btest\b(?:[^()]|\([^()]*\))*\)\s*)\)\s*\]"
+)
+
+
+def _try_consume_raw_string(text: str, i: int) -> Optional[int]:
+    """If a Rust raw string (r\"...\", r#\"...\"#, br#\"...\"#) starts at i, return end index."""
+    n = len(text)
+    j = i
+    if text[j] == "b" and j + 1 < n and text[j + 1] == "r":
+        j += 2
+    elif text[j] == "r":
+        j += 1
+    else:
+        return None
+    hashes = 0
+    while j < n and text[j] == "#":
+        hashes += 1
+        j += 1
+    if j >= n or text[j] != '"':
+        return None
+    j += 1
+    end_delim = '"' + ("#" * hashes)
+    end_pos = text.find(end_delim, j)
+    if end_pos == -1:
+        return n
+    return end_pos + len(end_delim)
+
+
+def _try_consume_char_literal(text: str, i: int) -> Optional[int]:
+    """If a Rust char literal ('a', '\\'', '\"', '\\x7f', '\\u{...}') starts at i, return end index.
+    Does not consume lifetimes like 'a or 'static.
+    """
+    n = len(text)
+    if i >= n or text[i] != "'":
+        return None
+    if i + 2 < n and text[i + 1] == "\\":
+        j = i + 2
+        if j < n and text[j] == "u" and j + 1 < n and text[j + 1] == "{":
+            close_b = text.find("}", j + 2)
+            if close_b != -1 and close_b + 1 < n and text[close_b + 1] == "'":
+                return close_b + 2
+        elif j < n:
+            # Handle \', \", \\, \n, \xNN
+            end_q = text.find("'", j + 1)
+            if end_q != -1 and end_q - i <= 6 and "\n" not in text[i:end_q]:
+                return end_q + 1
+        return None
+    if i + 2 < n and text[i + 1] != "'" and text[i + 1] != "\n" and text[i + 2] == "'":
+        return i + 3
+    return None
+
+
+def strip_rust_comments(text: str) -> str:
+    """Strip // and nested /* ... */ comments while preserving regular strings, raw strings,
+    char literals, and lifetimes.
+    """
+    out: List[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        # Raw strings r"...", r#"..."#, br#"..."#
+        if ch in ("r", "b"):
+            raw_end = _try_consume_raw_string(text, i)
+            if raw_end is not None:
+                out.append(text[i:raw_end])
+                i = raw_end
+                continue
+        # Char literals (not lifetimes)
+        if ch == "'":
+            char_end = _try_consume_char_literal(text, i)
+            if char_end is not None:
+                out.append(text[i:char_end])
+                i = char_end
+                continue
+            out.append(ch)
+            i += 1
+            continue
+        # Regular string literals
+        if ch == '"':
+            out.append(ch)
+            i += 1
+            while i < n:
+                c = text[i]
+                out.append(c)
+                if c == "\\" and i + 1 < n:
+                    out.append(text[i + 1])
+                    i += 2
+                    continue
+                if c == '"':
+                    i += 1
+                    break
+                i += 1
+            continue
+        # Line comments
+        if ch == "/" and nxt == "/":
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        # Nested block comments
+        if ch == "/" and nxt == "*":
+            depth = 1
+            i += 2
+            while i < n and depth > 0:
+                c = text[i]
+                c2 = text[i + 1] if i + 1 < n else ""
+                if c == "/" and c2 == "*":
+                    depth += 1
+                    i += 2
+                elif c == "*" and c2 == "/":
+                    depth -= 1
+                    i += 2
+                else:
+                    if c == "\n":
+                        out.append("\n")
+                    i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _is_pure_test_cfg(attr_text: str) -> bool:
+    """Return True only for `#[cfg(test)]` or `#[cfg(all(..., test, ...))]` without `not(` or `any(`."""
+    if not CFG_TEST_RE.fullmatch(attr_text.strip()):
+        return False
+    inner = attr_text.split("(", 1)[1].rsplit(")", 1)[0]
+    if re.search(r"\b(?:not|any)\s*\(", inner):
+        return False
+    return True
+
+
+def strip_cfg_test_blocks(text: str) -> str:
+    """Single-pass character scanner that removes `#[cfg(test)]` / `#[cfg(all(test, ...))]` items.
+
+    Properly skips multi-line strings, raw strings, char literals, and tracks `()`/`[]` depth so
+    semicolons inside array types like `[u8; 3]` in multi-line signatures do not terminate early.
+    """
+    out: List[str] = []
+    i = 0
+    n = len(text)
+
+    def advance_literal(pos: int) -> Optional[int]:
+        ch = text[pos]
+        if ch in ("r", "b"):
+            raw_end = _try_consume_raw_string(text, pos)
+            if raw_end is not None:
+                return raw_end
+        if ch == "'":
+            char_end = _try_consume_char_literal(text, pos)
+            if char_end is not None:
+                return char_end
+        if ch == '"':
+            j = pos + 1
+            while j < n:
+                if text[j] == "\\" and j + 1 < n:
+                    j += 2
+                    continue
+                if text[j] == '"':
+                    return j + 1
+                j += 1
+            return n
+        return None
+
+    while i < n:
+        lit_end = advance_literal(i)
+        if lit_end is not None:
+            out.append(text[i:lit_end])
+            i = lit_end
+            continue
+
+        if text[i] == "#":
+            m = CFG_TEST_RE.match(text, i)
+            if m and _is_pure_test_cfg(m.group(0)):
+                # Preserve newlines for accurate line structure, then skip the attached item.
+                out.append("\n" * m.group(0).count("\n"))
+                j = m.end()
+                brace_depth = 0
+                paren_depth = 0
+                bracket_depth = 0
+                seen_brace = False
+                while j < n:
+                    le = advance_literal(j)
+                    if le is not None:
+                        out.append("\n" * text[j:le].count("\n"))
+                        j = le
+                        continue
+                    c = text[j]
+                    if c == "\n":
+                        out.append("\n")
+                    if c == "(":
+                        paren_depth += 1
+                    elif c == ")":
+                        paren_depth = max(0, paren_depth - 1)
+                    elif c == "[":
+                        bracket_depth += 1
+                    elif c == "]":
+                        bracket_depth = max(0, bracket_depth - 1)
+                    elif c == "{":
+                        brace_depth += 1
+                        seen_brace = True
+                    elif c == "}":
+                        brace_depth -= 1
+                        if seen_brace and brace_depth <= 0:
+                            j += 1
+                            break
+                    elif c == ";" and not seen_brace and paren_depth == 0 and bracket_depth == 0:
+                        j += 1
+                        break
+                    j += 1
+                i = j
+                continue
+
+        out.append(text[i])
+        i += 1
+    return "".join(out)
+
+
+def load_catalog(catalog_path: Path) -> List[str]:
+    """Load target-app variable names from a JSON file or Rust catalog file."""
+    text = catalog_path.read_text(encoding="utf-8", errors="replace")
+    names: Set[str] = set()
+    if catalog_path.suffix.lower() == ".json":
+        data = json.loads(text)
+        items: Any = data
+        if isinstance(data, dict):
+            for key in ("variables", "sysvars", "entries", "items"):
+                if isinstance(data.get(key), list):
+                    items = data[key]
+                    break
+        if not isinstance(items, list):
+            raise ValueError("JSON catalog must be a list or an object with a variables/sysvars/entries list")
+        for item in items:
+            if isinstance(item, str) and item.strip():
+                names.add(item.strip().upper())
+            elif isinstance(item, dict) and isinstance(item.get("name"), str) and item["name"].strip():
+                names.add(item["name"].strip().upper())
+    else:
+        clean = strip_cfg_test_blocks(strip_rust_comments(text))
+        for m in CATALOG_RUST_NAME_RE.finditer(clean):
+            val = m.group(1).strip()
+            if val:
+                names.add(val.upper())
+    if not names:
+        raise ValueError(f"Catalog file yielded 0 variable names: {catalog_path}")
+    return sorted(names)
+
+
+def iter_source_files(root: Path, extensions: Set[str], exclude_dirs: Set[str]) -> List[Path]:
+    if root.is_file():
+        return [root]
+    files: List[Path] = []
+    for p in sorted(root.rglob("*")):
+        if not p.is_file():
+            continue
+        if p.suffix.lower() not in extensions:
+            continue
+        rel_parts = set(p.relative_to(root).parts[:-1])
+        if rel_parts & exclude_dirs:
+            continue
+        files.append(p)
+    return files
+
+
+def scan_implemented_vars(
+    source_paths: List[Path],
+    extensions: Set[str],
+    exclude_dirs: Set[str],
+    include_tests: bool = False,
+    var_regex: Optional[re.Pattern[str]] = None,
+) -> Tuple[Set[str], Dict[str, List[str]]]:
+    """Scan one or more source files/directories for implemented variable definitions."""
+    found: Set[str] = set()
+    by_file: Dict[str, List[str]] = {}
+    for source_dir in source_paths:
+        for f in iter_source_files(source_dir, extensions, exclude_dirs):
+            raw = f.read_text(encoding="utf-8", errors="replace")
+            clean = strip_rust_comments(raw)
+            if not include_tests:
+                clean = strip_cfg_test_blocks(clean)
+            file_vars: Set[str] = set()
+            if var_regex is not None:
+                for m in var_regex.finditer(clean):
+                    g = m.group(1) if m.lastindex else m.group(0)
+                    if g:
+                        file_vars.add(g.upper())
+            else:
+                for m in TABLE_OR_MATCH_STR_RE.finditer(clean):
+                    val = m.group("tuple") or m.group("match") or m.group("array")
+                    if val:
+                        file_vars.add(val.upper())
+            if file_vars:
+                rel = f.name if source_dir.is_file() else f.relative_to(source_dir).as_posix()
+                by_file[rel] = sorted(file_vars)
+                found.update(file_vars)
+    return found, by_file
+
+
+def scan_options_references(
+    options_dir: Path,
+    known_vars: Set[str],
+    extensions: Set[str],
+    exclude_dirs: Set[str],
+    include_tests: bool = False,
+) -> List[str]:
+    """Find which known variables are wired in UI options via setvar/pending_set/header/getvar calls
+    (case-sensitive uppercase match so UI display labels like \"Grips\" are never counted).
+    """
+    referenced: Set[str] = set()
+    for f in iter_source_files(options_dir, extensions, exclude_dirs):
+        raw = f.read_text(encoding="utf-8", errors="replace")
+        clean = strip_rust_comments(raw)
+        if not include_tests:
+            clean = strip_cfg_test_blocks(clean)
+        for m in OPTIONS_SYSVAR_CALL_RE.finditer(clean):
+            lit = m.group("setvar") or m.group("pending") or m.group("header") or m.group("getvar")
+            if lit and lit in known_vars:
+                referenced.add(lit)
+    return sorted(referenced)
+
+
+def load_baseline(path: Path) -> Dict[str, Any]:
+    if not path.is_file():
+        raise ValueError(f"Baseline file does not exist: {path}")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Malformed baseline JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError("Baseline JSON must be an object")
+    for field in ("implemented_count", "implemented_in_catalog_count", "options_wired_count"):
+        if field in data:
+            v = data[field]
+            if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+                raise ValueError(f"Baseline field '{field}' must be a non-negative integer, got {v!r}")
+    if "implemented_count" not in data and "implemented_in_catalog_count" not in data:
+        raise ValueError("Baseline JSON must contain 'implemented_count' or 'implemented_in_catalog_count'")
+    return data
+
+
+def audit(
+    source_paths: List[Path],
+    catalog_path: Optional[Path] = None,
+    options_dir: Optional[Path] = None,
+    exclude_dirs: Optional[List[str]] = None,
+    include_tests: bool = False,
+    var_regex_str: str = "",
+    baseline_path: Optional[Path] = None,
+    sample_missing_limit: int = 50,
+) -> Dict[str, Any]:
+    exts = {".rs"}
+    excludes = set(exclude_dirs or [])
+    var_re = re.compile(var_regex_str) if var_regex_str else None
+
+    implemented, by_file = scan_implemented_vars(
+        source_paths=source_paths,
+        extensions=exts,
+        exclude_dirs=excludes,
+        include_tests=include_tests,
+        var_regex=var_re,
+    )
+
+    catalog: List[str] = []
+    catalog_set: Set[str] = set()
+    if catalog_path is not None:
+        catalog = load_catalog(catalog_path)
+        catalog_set = set(catalog)
+
+    in_catalog = sorted(implemented & catalog_set) if catalog_set else []
+    missing = sorted(catalog_set - implemented) if catalog_set else []
+    extra = sorted(implemented - catalog_set) if catalog_set else []
+    coverage_pct = round((len(in_catalog) / len(catalog_set)) * 100.0, 2) if catalog_set else 0.0
+
+    universe = catalog_set | implemented
+    options_wired: List[str] = []
+    if options_dir is not None:
+        options_wired = scan_options_references(
+            options_dir=options_dir,
+            known_vars=universe,
+            extensions=exts,
+            exclude_dirs=excludes,
+            include_tests=include_tests,
+        )
+
+    report: Dict[str, Any] = {
+        "source_paths": [str(p) for p in source_paths],
+        "implemented_count": len(implemented),
+        "files_scanned_with_vars": len(by_file),
+        "catalog_count": len(catalog_set),
+        "implemented_in_catalog_count": len(in_catalog),
+        "missing_from_engine_count": len(missing),
+        "coverage_pct": coverage_pct,
+        "options_wired_count": len(options_wired),
+        "options_wired_vars": options_wired,
+        "implemented_in_catalog": in_catalog,
+        "missing_sample": missing[:sample_missing_limit],
+        "extra_engine_vars_count": len(extra),
+    }
+
+    if baseline_path is not None:
+        base = load_baseline(baseline_path)
+        delta: Dict[str, Any] = {}
+        if "implemented_count" in base:
+            delta["delta_implemented"] = report["implemented_count"] - base["implemented_count"]
+        if "implemented_in_catalog_count" in base:
+            delta["delta_implemented_in_catalog"] = (
+                report["implemented_in_catalog_count"] - base["implemented_in_catalog_count"]
+            )
+        if "options_wired_count" in base:
+            delta["delta_options_wired"] = report["options_wired_count"] - base["options_wired_count"]
+        report["baseline_delta"] = delta
+
+    return report
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="Generic System-Variable / Config-Setting Parity Auditor.")
+    parser.add_argument("--source-dir", nargs="+", required=True, help="One or more engine source directories or files to scan.")
+    parser.add_argument("--catalog", default="", help="Optional target-app variable catalog (.json or .rs).")
+    parser.add_argument("--options-dir", default="", help="Optional UI options directory to cross-reference wired vars.")
+    parser.add_argument("--exclude-dirs", nargs="*", default=[], help="Subdirectory names to exclude from scanning.")
+    parser.add_argument("--include-tests", action="store_true", help="Include #[cfg(test)] blocks when scanning.")
+    parser.add_argument("--var-regex", default="", help="Optional custom regex (group 1 or match) for variable names.")
+    parser.add_argument("--baseline", default="", help="Optional baseline JSON report for delta tracking.")
+    parser.add_argument("--output-report", default="", help="Optional path to write JSON report.")
+    args = parser.parse_args(argv)
+
+    source_paths = [Path(p) for p in args.source_dir]
+    for sp in source_paths:
+        if not sp.exists():
+            print(f"error: source path not found: {sp}", file=sys.stderr)
+            return 2
+
+    catalog_path = Path(args.catalog) if args.catalog else None
+    if catalog_path is not None and not catalog_path.is_file():
+        print(f"error: catalog file not found: {catalog_path}", file=sys.stderr)
+        return 2
+
+    options_dir = Path(args.options_dir) if args.options_dir else None
+    if options_dir is not None and not options_dir.exists():
+        print(f"error: options path not found: {options_dir}", file=sys.stderr)
+        return 2
+
+    baseline_path = Path(args.baseline) if args.baseline else None
+    try:
+        report = audit(
+            source_paths=source_paths,
+            catalog_path=catalog_path,
+            options_dir=options_dir,
+            exclude_dirs=args.exclude_dirs,
+            include_tests=args.include_tests,
+            var_regex_str=args.var_regex,
+            baseline_path=baseline_path,
+        )
+    except (ValueError, re.error) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    text = json.dumps(report, ensure_ascii=False, indent=2)
+    if args.output_report:
+        out = Path(args.output_report)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text + "\n", encoding="utf-8")
+    print(text)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

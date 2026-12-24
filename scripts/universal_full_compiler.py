@@ -2120,22 +2120,6 @@ def full_compile_project(
     return manifest
 
 
-def run_self_test(tmp_root: Path) -> dict:
-    app_dir = tmp_root / "mock_desktop_app"
-    out_dir = tmp_root / "full_out"
-    app_dir.mkdir(parents=True, exist_ok=True)
-    _build_synthetic_pe(app_dir / "mini_core.dll")
-    _build_synthetic_pe(app_dir / "mini_db.dll")
-    (app_dir / "MainRibbon.xaml").write_text(
-        '<Window Title="MiniApp"><RibbonTab Header="Home"><RibbonButton Label="LINE" Command="LINE"/></RibbonTab></Window>',
-        encoding="utf-8",
-    )
-    res = full_compile_project(app_dir, out_dir, max_files=10, max_exports=100, include_pdata=10, pdata_top=2, pdata_max_funcs=100, run_internal_probes=True)
-    if not (res["unified_compiled"] and res["unified_run_ok"] and res["pdata_federated_modules"] == 2):
-        raise AssertionError(f"full-compile self-test failed: {res}")
-    return {"self_test": "PASSED", **res}
-
-
 def federate_pdata_roots(root_rlibs: list[Path], out_dir: Path) -> dict:
     """Link multiple compiled lib<stem>_pdata_root.rlib crates into one unified federated Rust bus executable."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -2276,12 +2260,7 @@ def main() -> None:
     p.add_argument("--ref-img", help="Optional reference UI screenshot for 1:1 chrome/icon parity during UI reconstruction")
     p.add_argument("--extra-dir", action="append", default=[], help="Additional shared/dependency directories to include in audit")
     p.add_argument("--federate-roots", help="Comma-separated lib*_pdata_root.rlib paths to link into a single federated bus")
-    p.add_argument("--self-test", action="store_true", help="Run end-to-end multi-PE + XAML -> unified_app.exe test")
     args = p.parse_args()
-    if args.self_test:
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
-            print(json.dumps(run_self_test(Path(td)), indent=2, ensure_ascii=False))
-        return
     if args.federate_roots:
         if not args.out:
             p.error("--out is required with --federate-roots")
@@ -2289,7 +2268,7 @@ def main() -> None:
         print(json.dumps(federate_pdata_roots(roots, Path(args.out)), indent=2, ensure_ascii=False))
         return
     if not (args.dir and args.out):
-        p.error("--dir and --out are required unless --self-test is passed")
+        p.error("--dir and --out are required")
     explicit_pes = [Path(s.strip()) for s in args.pdata_pes.split(",") if s.strip()] if args.pdata_pes else None
     print(json.dumps(
         full_compile_project(

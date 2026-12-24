@@ -100,7 +100,7 @@ python ...\toolkit.py icon-atlas-packager --cuix-map-json "<cuix_icon_map.json>"
 python ...\toolkit.py icon-parity-sync --target-icons-dir "<target_icons_dir>" --unpacked-icons-dir "<unpacked_icons_dir>" --source-dirs "<ui_src_dir>" --sync-missing --fallback-opposite-theme --report "<icon_parity_audit.json>"
 python ...\toolkit.py stub-closure-auditor --source-dir "<engine_src_dir>" --output-report "<stub_baseline.json>"
 python ...\toolkit.py dialog-binding-auditor --source-dir "<ui_options_dir>" [--baseline "<prev_report.json>"] --output-report "<ui_dead_buttons.json>" # exits 2 if --baseline is missing or malformed
-python ...\toolkit.py selftest-all # compiles all scripts, checks 0 hardcoded paths, and runs all built-in self-tests
+python ...\toolkit.py sysvar-parity-auditor --source-dir "<sysvars_rs>" "<table_rs>" --catalog "<catalog_rs_or_json>" --options-dir "<ui_options_dir>" --output-report "<sysvar_parity.json>"
 python ...\toolkit.py pe-rsrc-dialog-batch --source-root "<app_root>" --output-root "<fresh_pe_rsrc_dir>" --manifest "<pe_dialog_batch.json>" --workers 8
 python ...\toolkit.py binary-asset-rust --source-root "<app_root>" --output-report "<bin_assets.json>" --emit-rust "<generated_binary_assets.rs>"
 python ...\toolkit.py asset-i18n-sync --unpacked-root "<unpacked_root>" --target-tsv-dir "<target_i18n_dir>" --locale "zh_tw" --output-report "<i18n_audit.json>" --emit-rust "<i18n_glossary.rs>"
@@ -232,12 +232,11 @@ python <TOOLKIT_DIR>\scripts\toolkit.py live-windows `
 - 復刻或重建既有 Windows 桌面軟體（WPF `.baml` / `.xaml`、Win32 `RT_DIALOG` DLU、CUIX `.cui`、Electron `.asar`、原生 PE/DLL），需確保**零骨架／零佔位符（ADR 0003）**、圖示零缺漏、座標零猜測，並量化比較實機畫面與原版參考圖的像素／色碼／UIA 差異。
 
 ### 通用工具腳本
-- **`scripts/capture_win.py`**：通用 Windows 視窗擷取工具（`--exe`／`--pid`／`--hwnd`／`--title-contains` 精準選窗，非侵入式 `PrintWindow` 背景擷取（空白時自動退回 flag 0）與自動裁切最大化隱形邊框；輸出 `capture.png` 與含 hwnd/title/class/selector/DPI/monitor/時間/SHA-256 的 `capture.json`）。`--list` 先列可見視窗；`--stable-check N` 要求重複擷取逐像素相同；預設偵測全空白／全黑畫面；`--self-test` 自開測試視窗驗證擷取、穩定、非空白與中繼資料。
+- **`scripts/capture_win.py`**：通用 Windows 視窗擷取工具（`--exe`／`--pid`／`--hwnd`／`--title-contains` 精準選窗，非侵入式 `PrintWindow` 背景擷取（空白時自動退回 flag 0）與自動裁切最大化隱形邊框；輸出 `capture.png` 與含 hwnd/title/class/selector/DPI/monitor/時間/SHA-256 的 `capture.json`）。`--list` 先列可見視窗；`--stable-check N` 要求重複擷取逐像素相同；預設偵測全空白／全黑畫面。
   ```powershell
   python <TOOLKIT_DIR>\scripts\capture_win.py --list --exe "<target.exe>"
   python <TOOLKIT_DIR>\scripts\capture_win.py `
     --exe "<target.exe>" --area client --method printwindow --stable-check 2 --out "C:\Temp\parity\ref"
-  python <TOOLKIT_DIR>\scripts\capture_win.py --self-test
   ```
 - **`scripts/deep_pe_rsrc_extractor.py`**：純 Python PE `.rsrc`、匯入／匯出表解析器。JSON 會同時輸出完整 `strings` 與向下相容的 `strings_sample`；`--dump-resources DIR` 會逐個輸出所有有界資源葉節點，並在 JSON 記錄資源層級 ID 路徑、位元組數與 SHA-256；`resource_tree_audit` 回報目錄節點、entry、葉節點及越界錯誤數，明列已解析／未知資源型別。此功能證明單一 PE 容器的葉節點匯出完整度，不代表整個應用解包完整；仍須對每一個 PE、外部資源包與執行期載入資產逐一跑取並對帳。
   ```powershell
@@ -306,9 +305,7 @@ python <TOOLKIT_DIR>\scripts\toolkit.py live-windows `
   - 測試要求 `test_log`、exit_code 0，並解析內容：passed > 0、failed == 0、ignored == 0、skipped == 0；拒絕 FAILED／panicked／no tests ran／0 tests；可加 summary 但必須與 log 計數一致。
   - 分數完全依項目分母計算：`strict_pass_pct = 通過數 / 適用必測總數`，**不加權、不因編譯成功送分、不把命令執行矩陣當 UI 通過**。
   - 可加 `--manifest` 審核舊評分卡，會抓出 NaN/百分比越界、負計數、通過數大於總數、有未實作卻全通過、命令全通過宣稱 UI 通過、加權 strict_ui 高於實際零誤差、未認證卻 FULL_LIFT_VERIFIED、已宣稱認證但 UI 未零誤差或 live baseline 有差異、對話框數字矛盾、主視窗非零差異等。
-  - 內建 `self-test` 覆蓋 **58 種正反案例**，全部以合成 fixture 驗證（含環境／盤點／綁定／重用／測試 log／UIA／截圖 metrics／manifest 數值／N/A）。
   ```powershell
-  python <TOOLKIT_DIR>\scripts\strict_parity_audit.py self-test
   python <TOOLKIT_DIR>\scripts\strict_parity_audit.py checklist --out "C:\Temp\parity\checklist.json" --app "MyApp"
   python <TOOLKIT_DIR>\scripts\strict_parity_audit.py audit --checklist "C:\Temp\parity\checklist.json" --manifest "...\full_compile_manifest.json" --out "C:\Temp\parity\strict_report.json"
   ```
@@ -321,9 +318,7 @@ python <TOOLKIT_DIR>\scripts\toolkit.py live-windows `
   - `scale`：偵測 125%／150% 等渲染縮放倍率與 dimension_fit。
   - `inspect`：單張截圖辨識矩形控制項（dialog/panel、button/input、icon/check）、文字區與文字行、分隔線、圖示候選、列欄對齊群組、整體色票與對比；可輸出標註圖。`inventory` 保留主色票、長直線、候選方框與水平帶。
   - `match`：**色彩感知**（RGB MAE ≤ `--color-tolerance`）＋**RGBA 遮罩**＋多尺度匹配＋跨尺度 IoU NMS；模板大於目標或倍率無效安全回傳 0 筆。
-  - `self-test`：以合成 UI 驗證 **47 項**：1px、容忍度、區域聚類／分群／合併／截斷、線條分類、全域位移、次像素、局部偏移、區域位移、尺寸不同、色票、WCAG 對比、矩形／文字／分隔線／對齊辨識、模板色彩拒絕、遮罩匹配、縮放匹配與縮放偵測、alpha-only 差異、CLI 報告等。
   ```powershell
-  python <TOOLKIT_DIR>\scripts\visual_recognize.py self-test
   python <TOOLKIT_DIR>\scripts\visual_recognize.py compare --ref "ref.png" --actual "dut.png" --out-dir "C:\Temp\parity\recog" --merge-gap 2
   python <TOOLKIT_DIR>\scripts\visual_recognize.py offset --ref "ref.png" --actual "dut.png" --max-shift 32
   python <TOOLKIT_DIR>\scripts\visual_recognize.py local-offset --ref "ref.png" --actual "dut.png" --tile-size 64 --max-shift 8

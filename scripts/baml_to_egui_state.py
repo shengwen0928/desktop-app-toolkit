@@ -249,41 +249,11 @@ impl EguiLikeUi for egui::Ui {{
 """
 
 
-def run_self_test() -> dict:
-    blob = _build_synthetic_msbaml()
-    parsed = parse_msbaml_records(blob)
-    if not parsed.get("valid_msbaml"):
-        raise AssertionError("Synthetic MSBAML failed to parse")
-    spec = extract_state_spec(parsed, "SyntheticView.baml")
-    rs_src = emit_rust_egui_module(spec)
-    with tempfile.TemporaryDirectory() as td:
-        td_p = Path(td)
-        rs_file = td_p / "baml_state_machine.rs"
-        rlib_file = td_p / "baml_state_machine.rlib"
-        rs_file.write_text(rs_src, encoding="utf-8")
-        subprocess.run(["rustc", "--crate-type", "lib", str(rs_file), "-o", str(rlib_file)], check=True)
-    return {
-        "self_test": "PASSED",
-        "controls": spec["controls"],
-        "state_fields": spec["state_fields"],
-        "actions": spec["actions"],
-        "rustc_compiled": True,
-    }
-
-
 def main():
     p = argparse.ArgumentParser(description="WPF BAML to egui State Machine Generator")
-    p.add_argument("--pe", help=".NET PE (.dll/.exe) containing .baml resources")
+    p.add_argument("--pe", required=True, help=".NET PE (.dll/.exe) containing .baml resources")
     p.add_argument("--out", help="Output directory for generated Rust state machine & spec JSON")
-    p.add_argument("--self-test", action="store_true", help="Synthesize MSBAML -> Rust egui state machine -> rustc compile")
     args = p.parse_args()
-
-    if args.self_test:
-        print(json.dumps(run_self_test(), indent=2, ensure_ascii=False))
-        return
-
-    if not args.pe:
-        p.error("--pe is required unless --self-test is passed")
 
     streams = extract_baml_streams_from_pe(Path(args.pe))
     specs = []

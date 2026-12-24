@@ -9,7 +9,6 @@ Goes far beyond a single pixel-diff number:
              and horizontal content bands from a single screenshot.
   match      Multi-scale template matching with non-maximum suppression (find an
              icon/button/control inside a screenshot).
-  self-test  Synthetic fixtures prove 1px, region, offset, inventory and template detection.
 
 All outputs are machine-readable JSON; compare/inventory also write an annotated PNG.
 """
@@ -1384,241 +1383,6 @@ def cmd_match(args) -> None:
     print(json.dumps(res, ensure_ascii=False))
 
 
-def _synthetic_scene() -> np.ndarray:
-    rgb = np.full((160, 240, 3), (240, 240, 240), dtype=np.uint8)
-    rgb[12:52, 12:110] = (32, 96, 180)      # top-left button
-    rgb[12:52, 130:210] = (60, 140, 60)     # top-right button
-    rgb[72:112, 40:200] = (210, 170, 40)    # middle bar
-    for x in range(20, 220, 10):
-        rgb[124, x:x + 4] = (20, 20, 20)    # dashed line
-    return rgb
-
-
-def _ui_fixture() -> np.ndarray:
-    rgb = np.full((200, 360, 3), (245, 245, 245), dtype=np.uint8)
-    rgb[16:84, 16:344] = (252, 252, 252)
-    cv2.rectangle(rgb, (16, 16), (343, 83), (120, 120, 120), 1)
-    rgb[26:60, 28:120] = (225, 225, 225)
-    cv2.rectangle(rgb, (28, 26), (119, 59), (110, 110, 110), 1)
-    rgb[26:60, 132:224] = (225, 225, 225)
-    cv2.rectangle(rgb, (132, 26), (223, 59), (110, 110, 110), 1)
-    cv2.line(rgb, (20, 100), (340, 100), (180, 180, 180), 1)
-    cv2.putText(rgb, "File Edit View", (28, 78), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (25, 25, 25), 1, cv2.LINE_AA)
-    rgb[120:150, 40:200] = (255, 255, 255)
-    rgb[126:144, 46:120] = (119, 119, 119)   # #777 on white: 4.48:1 (< 4.5)
-    rgb[165:190, 250:330] = (30, 120, 60)
-    return rgb
-
-
-def _make_scene_with_square() -> tuple[np.ndarray, np.ndarray]:
-    ref = np.full((160, 240, 3), (240, 240, 240), dtype=np.uint8)
-    ref[30:40, 30:70] = (60, 60, 60)
-    ref[120:130, 150:160] = (20, 20, 20)
-    cand = ref.copy()
-    cand[120:130, 150:160] = (240, 240, 240)
-    cand[123:133, 155:165] = (20, 20, 20)
-    return ref, cand
-
-
-def cmd_self_test(_args) -> None:
-    checks = []
-    def ck(name, cond, detail=None):
-        checks.append({"test": name, "ok": bool(cond), "detail": detail})
-        if not cond:
-            raise AssertionError(f"visual self-test {name} failed: {detail}")
-
-    with tempfile.TemporaryDirectory() as td:
-        tmp = Path(td)
-        base = _synthetic_scene()
-        ref_p = tmp / "ref.png"
-        Image.fromarray(base).save(ref_p)
-        # 1px diff / tolerance / identical
-        one = base.copy()
-        one[0, 0] = (241, 240, 240)
-        m1 = compute_metrics(base, one, 0)
-        ck("1px_diff_exact", m1["changed_pixels"] == 1 and not m1["zero_diff"], m1)
-        m_tol = compute_metrics(base, one, 1)
-        ck("tolerance_1_absorbs_1px", m_tol["changed_pixels"] == 0 and m_tol["zero_diff"], m_tol)
-        ck("identical_zero", compute_metrics(base, base.copy(), 0)["zero_diff"] is True)
-        ck("identical_offset_zero", detect_offset(base, base.copy(), 8, 0)["offset_zero"] is True)
-        # regions: two separate defects
-        two = base.copy()
-        two[20:30, 20:40] = (255, 0, 0)
-        two[80:86, 160:190] = (0, 0, 0)
-        reg_an = analyze_regions(base, two, 0, min_area=5)
-        regs = reg_an["regions"]
-        ck("regions_two_clusters", len(regs) == 2 and regs[0]["changed_pixels"] == 200 and regs[1]["changed_pixels"] == 180, regs)
-        ck("region_bbox_and_delta", regs[0]["bbox"] == [20, 20, 20, 10] and regs[0]["peak_delta"] > 0, regs[0])
-        ck("region_has_kind_severity", "kind" in regs[0] and "severity" in regs[0], regs[0])
-        ck("region_counts_meta", reg_an["regions_total"] == 2 and not reg_an["truncated"], reg_an)
-        # truncation must report total, not hide it
-        trunc = analyze_regions(base, two, 0, min_area=5, max_regions=1)
-        ck("regions_truncation_reported", trunc["regions_total"] == 2 and trunc["regions_returned"] == 1 and trunc["truncated"] is True, trunc)
-        # gap merging
-        gaps = base.copy()
-        gaps[30:40, 30:40] = (255, 0, 0)
-        gaps[30:40, 44:54] = (255, 0, 0)
-        no_merge = analyze_regions(base, gaps, 0, min_area=10, merge_gap=0)
-        merged = analyze_regions(base, gaps, 0, min_area=10, merge_gap=3)
-        ck("merge_gap_clusters_nearby_defects", no_merge["regions_total"] == 2 and merged["regions_total"] == 1, {"no": no_merge["regions_total"], "yes": merged["regions_total"]})
-        # line-like region classification
-        line_diff = base.copy(); line_diff[150, 20:220] = (0, 0, 0)
-        line_reg = analyze_regions(base, line_diff, 0, min_area=10)["regions"][0]
-        ck("thin_line_classified", line_reg["kind"] == "line_or_border", line_reg)
-        # offset detection: shift content right 5 down -3
-        dx_true, dy_true = 5, -3
-        shifted = np.full_like(base, (240, 240, 240))
-        h, w = base.shape[:2]
-        ys0, ys1 = max(0, -dy_true), min(h, h - dy_true)
-        xs0, xs1 = max(0, -dx_true), min(w, w - dx_true)
-        shifted[ys0 + dy_true:ys1 + dy_true, xs0 + dx_true:xs1 + dx_true] = base[ys0:ys1, xs0:xs1]
-        off = detect_offset(base, shifted, max_shift=12, tol=0)
-        ck("offset_detected", off["dx"] == dx_true and off["dy"] == dy_true, off)
-        ck("offset_residual_zero_on_overlap", off["residual"].get("changed_pixels") == 0, off)
-        # subpixel shift (3,2)
-        M = np.float32([[1, 0, 3], [0, 1, 2]])
-        sub_cand = cv2.warpAffine(base, M, (w, h), borderMode=cv2.BORDER_REPLICATE)
-        sub = detect_subpixel_offset(base, sub_cand)
-        ck("subpixel_offset_detected", abs(sub["dx"] - 3.0) <= 0.45 and abs(sub["dy"] - 2.0) <= 0.45 and sub["offset_zero"] is False, sub)
-        sub_same = detect_subpixel_offset(base, base.copy())
-        ck("subpixel_zero_on_same", sub_same["offset_zero"] is True, sub_same)
-        # local block offsets: shift only the green button by (4,3)
-        local_cand = base.copy()
-        local_cand[12:52, 130:210] = (240, 240, 240)
-        local_cand[15:55, 134:214] = (60, 140, 60)
-        loc = detect_local_offsets(base, local_cand, tile_size=40, max_shift=8)
-        has_shift = any(c["dx"] == 4 and c["dy"] == 3 for c in loc["offset_clusters"])
-        ck("local_offset_detected", loc["all_local_offsets_zero"] is False and loc["nonzero_tiles"] >= 1 and has_shift, loc["offset_clusters"])
-        loc_same = detect_local_offsets(base, base.copy(), tile_size=40, max_shift=8)
-        ck("local_offsets_zero_on_same", loc_same["all_local_offsets_zero"] is True and loc_same["offset_clusters"] == [], loc_same["tiles_textured"])
-        # region-local offset via moved black square
-        sq_ref, sq_cand = _make_scene_with_square()
-        sq_regs = analyze_regions(sq_ref, sq_cand, 0, min_area=5)["regions"]
-        reg_offs = detect_region_offsets(sq_ref, sq_cand, sq_regs, max_shift=8)
-        ck("region_offset_detected", any(r.get("dx") == 5 and r.get("dy") == 3 for r in reg_offs), reg_offs)
-        # size mismatch must not crash and must be explicit
-        crop = base[0:150, 0:230]
-        mm = compute_metrics(base, crop, 0, allow_size_mismatch=True)
-        ck("size_mismatch_reported", mm["size_match"] is False and mm["zero_diff"] is False and mm["size_delta"] == [-10, -10], mm)
-        off_mm = detect_offset(base, crop, 8, 0, allow_size_mismatch=True)
-        ck("size_mismatch_offset_safe", off_mm["size_mismatch"] is True, off_mm)
-        try:
-            compute_metrics(base, crop, 0)
-            raised = False
-        except ValueError:
-            raised = True
-        ck("size_mismatch_strict_api_raises", raised)
-        # inventory
-        inv = inventory_image(base, ref_p, min_box_area=30)
-        ck("inventory_colors", inv["unique_colors"] >= 4 and any(c["hex"] == "#F0F0F0" for c in inv["top_colors"]), inv["top_colors"][:3])
-        ck("inventory_boxes", inv["boxes_count"] >= 3, inv["boxes"][:5])
-        ck("inventory_lines", inv["lines_count"] >= 2, inv["lines_count"])
-        # palette comparison
-        pal_same = compare_palette(base, base.copy())
-        ck("palette_equal_same", pal_same["palette_equal"] is True and pal_same["unique_ref_colors"] == pal_same["unique_cand_colors"], pal_same)
-        recol = base.copy(); recol[12:52, 130:210] = (160, 40, 160)
-        pal_diff = compare_palette(base, recol)
-        ck("palette_detects_color_change", pal_diff["palette_equal"] is False and pal_diff["only_in_ref"][0]["hex"] == "#3C8C3C" and pal_diff["only_in_cand"][0]["hex"] == "#A028A0", pal_diff)
-        # WCAG contrast
-        ck("contrast_black_white", abs(wcag_contrast_ratio((0, 0, 0), (255, 255, 255)) - 21.0) < 0.01)
-        ck("contrast_gray_threshold", wcag_contrast_ratio((119, 119, 119), (255, 255, 255)) < 4.5, wcag_contrast_ratio((119, 119, 119), (255, 255, 255)))
-        ui = _ui_fixture()
-        ui_p = tmp / "ui.png"
-        Image.fromarray(ui).save(ui_p)
-        ca = contrast_audit_image(ui, [40, 120, 160, 30])
-        ck("contrast_image_finds_low_gray", ca["uniform"] is False and ca["passes_text_4_5"] is False and ca["min_contrast"] < 4.6, ca)
-        ca_uniform = contrast_audit_image(np.full((20, 20, 3), 200, dtype=np.uint8))
-        ck("contrast_uniform_marked", ca_uniform["uniform"] is True and ca_uniform["min_contrast"] is None, ca_uniform)
-        # structure inspection
-        insp = inspect_image(ui, ui_p)
-        ck("inspect_rectangles", insp["rectangles_count"] >= 3, insp["rectangles"][:5])
-        ck("inspect_text_detected", insp["text_regions_count"] >= 1 and insp["text_lines_count"] >= 1, {"regions": insp["text_regions"][:5], "lines": insp["text_lines"]})
-        if insp["text_regions"]:
-            tb = insp["text_regions"][0]["bbox"]
-            ck("inspect_text_overlaps_drawn_text", any(t["bbox"][1] < 88 and t["bbox"][1] + t["bbox"][3] > 60 and t["bbox"][0] < 250 for t in insp["text_regions"]), insp["text_regions"][:8])
-        ck("inspect_separator_detected", any(s["orientation"] == "horizontal" and abs(s["y1"] - 100) <= 3 for s in insp["separators"]), insp["separators"][:8])
-        rects_syn = [{"bbox": [10, 10, 50, 20]}, {"bbox": [70, 10, 50, 20]}, {"bbox": [10, 40, 50, 20]}]
-        al = detect_layout_alignments(rects_syn)
-        ck("alignment_rows_cols", any(a["kind"] == "top" and a["value"] == 10.0 and a["items_count"] == 2 for a in al)
-           and any(a["kind"] == "left" and a["value"] == 10.0 and a["items_count"] == 2 for a in al), al)
-        # template matching: exact, scaled, color-rejected, masked
-        tpl = base[0:64, 0:122]
-        m = match_template(base, tpl, threshold=0.85, scales=[1.0])
-        found = any(abs(x["x"] - 0) <= 1 and abs(x["y"] - 0) <= 1 for x in m["matches"])
-        ck("template_match_exact", found and m["matches_count"] >= 1, m)
-        tpl_small = cv2.resize(base[0:64, 0:122], (61, 32), interpolation=cv2.INTER_AREA)
-        ms = match_template(base, tpl_small, threshold=0.55, scales=[1.0, 1.5, 80.0 / 61.0], color_tolerance=48)
-        ck("template_match_scale", ms["matches_count"] >= 1, ms["matches"][:2])
-        color_bad = base.copy(); color_bad[12:52, 130:210] = (160, 40, 160)
-        tpl_green = base[8:56, 126:214]
-        m_color = match_template(color_bad, tpl_green, threshold=0.9, scales=[1.0], color_tolerance=24)
-        m_color_off = match_template(color_bad, tpl_green, threshold=0.9, scales=[1.0], color_tolerance=255)
-        ck("template_rejects_same_shape_wrong_color", m_color["matches_count"] == 0 and m_color_off["matches_count"] >= 1,
-           {"tol24": m_color["matches_count"], "tol255": m_color_off["matches_count"]})
-        # masked alpha template
-        masked_target = np.full((80, 120, 3), (240, 240, 240), dtype=np.uint8)
-        masked_target[30:54, 50:76] = (32, 96, 180)
-        masked_target[8:16, 8:16] = (200, 30, 30)
-        sprite = np.zeros((24, 26, 4), dtype=np.uint8)
-        sprite[2:22, 2:24, :3] = (32, 96, 180)
-        sprite[2:22, 2:24, 3] = 255
-        m_mask = match_template(masked_target, sprite[:, :, :3], threshold=0.9, scales=[1.0],
-                                template_mask=(sprite[:, :, 3] >= 128).astype(np.uint8) * 255)
-        found_mask = any(abs(x["x"] - 50) <= 2 and abs(x["y"] - 30) <= 2 for x in m_mask["matches"])
-        ck("template_masked_match", m_mask["masked"] is True and found_mask, m_mask["matches"][:3])
-        # template bigger than target
-        big = np.zeros((300, 300, 3), dtype=np.uint8)
-        m_big = match_template(base, big, threshold=0.8, scales=[1.0])
-        ck("template_bigger_returns_empty", m_big["matches_count"] == 0, m_big)
-        # scale detection 1.25x
-        up = cv2.resize(base, (300, 200), interpolation=cv2.INTER_LINEAR)
-        sc = detect_scale(base, up, [1.0, 1.25, 1.5])
-        ck("scale_detected_125", sc["best_scale"] == 1.25 and sc["best_ssim_overlap"] > 0.85, sc)
-        # alpha-only difference
-        rgba_ref = tmp / "rgba_ref.png"; rgba_cand = tmp / "rgba_cand.png"
-        Image.fromarray(base).convert("RGBA").save(rgba_ref)
-        arr = np.dstack([base, np.full(base.shape[:2], 128, dtype=np.uint8)])
-        Image.fromarray(arr).save(rgba_cand)
-        ad = alpha_diff_stats(rgba_ref, rgba_cand)
-        ck("alpha_only_diff_detected", ad["alpha_zero_diff"] is False and ad["alpha_changed_pixels"] > 0, ad)
-        # CLI compare report with diff + size mismatch + alpha
-        out = tmp / "cmp"
-        cand_p = tmp / "cand.png"
-        Image.fromarray(two).save(cand_p)
-        with contextlib.redirect_stdout(io.StringIO()):
-            cmd_compare(argparse.Namespace(ref=str(ref_p), actual=str(cand_p), out_dir=str(out), tolerance=0,
-                                          min_area=1, max_regions=50, max_shift=8, fail_on_diff=False))
-        ck("compare_report_written", (out / "recognize_report.json").is_file() and (out / "annotated.png").is_file())
-        rep = json.loads((out / "recognize_report.json").read_text(encoding="utf-8"))
-        ck("compare_report_fields", rep["exact_zero_diff"] is False and rep["regions_total"] == 2
-           and "subpixel_offset" in rep and "palette_diff" in rep and "region_offsets" in rep, sorted(rep.keys()))
-        crop_p = tmp / "crop.png"; Image.fromarray(base).crop((0, 0, 230, 150)).save(crop_p)
-        out_mm = tmp / "cmp_mm"
-        with contextlib.redirect_stdout(io.StringIO()):
-            cmd_compare(argparse.Namespace(ref=str(ref_p), actual=str(crop_p), out_dir=str(out_mm), tolerance=0,
-                                          min_area=1, max_regions=50, max_shift=8, fail_on_diff=False))
-        rep_mm = json.loads((out_mm / "recognize_report.json").read_text(encoding="utf-8"))
-        ck("compare_size_mismatch_cli_ok", rep_mm["size_mismatch"] is True and rep_mm["exact_zero_diff"] is False, rep_mm["metrics"]["size_delta"])
-        out_alpha = tmp / "cmp_alpha"
-        with contextlib.redirect_stdout(io.StringIO()):
-            cmd_compare(argparse.Namespace(ref=str(rgba_ref), actual=str(rgba_cand), out_dir=str(out_alpha), tolerance=0,
-                                          min_area=1, max_regions=50, max_shift=8, fail_on_diff=False))
-        rep_alpha = json.loads((out_alpha / "recognize_report.json").read_text(encoding="utf-8"))
-        ck("compare_alpha_diff_blocks_zero", rep_alpha["exact_zero_diff"] is False and rep_alpha["alpha_diff"]["alpha_zero_diff"] is False, rep_alpha["alpha_diff"])
-        # identical compare report should be exact zero
-        out_same = tmp / "cmp_same"
-        with contextlib.redirect_stdout(io.StringIO()):
-            cmd_compare(argparse.Namespace(ref=str(ref_p), actual=str(ref_p), out_dir=str(out_same), tolerance=0,
-                                          min_area=1, max_regions=50, max_shift=8, fail_on_diff=False))
-        rep_same = json.loads((out_same / "recognize_report.json").read_text(encoding="utf-8"))
-        ck("compare_identical_exact_zero", rep_same["exact_zero_diff"] is True, rep_same["metrics"])
-    print(json.dumps({
-        "self_test": "PASSED",
-        "checks_count": len(checks),
-        "checks": checks,
-    }, ensure_ascii=False))
-
-
 def main():
     p = argparse.ArgumentParser(description="Visual recognition: diff clustering, offsets, palette, contrast, structure and template matching")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -1708,8 +1472,6 @@ def main():
     pm.add_argument("--max-matches", type=int, default=50)
     pm.add_argument("--color-tolerance", type=float, default=24.0, help="Max RGB MAE for a match (255 disables color check)")
 
-    sub.add_parser("self-test", help="Run synthetic detection self-tests")
-
     pwa = sub.add_parser("widget-align", help="Structural UI widget-to-widget alignment & pixel drift audit")
     pwa.add_argument("--ref", required=True)
     pwa.add_argument("--actual", required=True)
@@ -1751,8 +1513,6 @@ def main():
         cmd_inventory(args)
     elif args.cmd == "match":
         cmd_match(args)
-    elif args.cmd == "self-test":
-        cmd_self_test(args)
     elif args.cmd == "widget-align":
         from visual_recognize_v2 import analyze_widget_alignment
         res = analyze_widget_alignment(

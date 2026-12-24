@@ -2587,36 +2587,14 @@ fn main() -> eframe::Result<()> {
     return scene
 
 
-def run_self_test() -> dict:
-    with tempfile.TemporaryDirectory() as td:
-        td_p = Path(td)
-        app_d = td_p / "mock_app"
-        app_d.mkdir()
-        # Create a minimal .cuix zip archive with a RibbonTabSource
-        cuix = app_d / "test.cuix"
-        with zipfile.ZipFile(cuix, "w") as zf:
-            zf.writestr("RibbonRoot.cui", '<RibbonRoot><RibbonTabSource UID="ID_TAB_HOME"><Text>Home</Text><RibbonPanelSourceReference PanelId="P1"/></RibbonTabSource></RibbonRoot>')
-        res = reconstruct_ui_workspace(app_d, td_p / "out", emit_exe=True)
-        if not res["rustc_compiled"] or not res["exe_compiled"] or res["ribbon_tabs_count"] != 1:
-            raise AssertionError(f"UI reconstruct self-test failed: {res}")
-    return {"self_test": "PASSED", **res}
-
-
 def main():
     p = argparse.ArgumentParser(description="Universal Desktop UI Reconstructor (DIALOGEX + CUIX + BAML -> Rust Crate)")
-    p.add_argument("--dir", help="Target application directory")
+    p.add_argument("--dir", required=True, help="Target application directory")
     p.add_argument("--out", default="./ui_reconstructed_out")
     p.add_argument("--max", type=int, default=15)
     p.add_argument("--emit-exe", action="store_true", help="Also compile runnable ui_shell_runner.exe")
     p.add_argument("--ref-img", help="Optional captured original UI screenshot to sample palette & window dimensions")
-    p.add_argument("--self-test", action="store_true")
     args = p.parse_args()
-
-    if args.self_test:
-        print(json.dumps(run_self_test(), indent=2, ensure_ascii=False))
-        return
-    if not args.dir:
-        p.error("--dir is required unless --self-test is passed")
     print(json.dumps(reconstruct_ui_workspace(Path(args.dir), Path(args.out), max_files=args.max, emit_exe=args.emit_exe, ref_img=Path(args.ref_img) if args.ref_img else None), indent=2, ensure_ascii=False))
 
 

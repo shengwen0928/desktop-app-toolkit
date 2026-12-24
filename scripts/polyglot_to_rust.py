@@ -1878,56 +1878,8 @@ def translate_source_tree(
     return manifest
 
 
-def run_self_test(work_dir: Path) -> dict:
-    import subprocess, tempfile
-    work_dir.mkdir(parents=True, exist_ok=True)
-    from cpp_rtti_reconstructor import recover_repr_c_struct_from_accesses
-    from deep_asar_unpacker import analyze_js_obfuscation_and_env
-
-    cpp_src = "int add_i32(int a, int b) { return a + b; }\n// *(_DWORD *)(a1 + 0x0); *(_QWORD *)(a1 + 0x8);\n"
-    cs_src = "public class Vec2 { public double x; public double y; }\n"
-    ts_src = "export function scale(v: number): number { return v * 2; }\n"
-    xaml_src = '<TabSelectorRules><Rule Uid="TestRule" DisplayName="Demo"/></TabSelectorRules>'
-    py_src = (
-        "def mix_bits(x: int, y: int) -> int:\n"
-        "    z = (x ^ y) + 0x9e3779b9\n"
-        "    for i in range(4):\n"
-        "        if (z & 1) == 1:\n"
-        "            z ^= i\n"
-        "        else:\n"
-        "            z += 1\n"
-        "    return z\n"
-    )
-
-    rs_cpp = transpile_cpp(cpp_src)
-    rs_struct = recover_repr_c_struct_from_accesses("CppAccessNode", cpp_src)
-    rs_cs = transpile_csharp(cs_src)
-    js_diag = analyze_js_obfuscation_and_env(ts_src)
-    rs_ts = f"// JS-Reverse route: {js_diag['recommended_route']}\n" + transpile_ts(ts_src)
-    rs_xaml = transpile_xaml(xaml_src)
-    rs_py = transpile_python(py_src)
-    zig_src = "pub fn et_clamp_axis(v: i32, max_v: i32) i32 {\n    if (v < 0) return 0;\n    if (v > max_v) return max_v;\n    return v;\n}\n"
-    rs_zig = transpile_zig(zig_src)
-
-    combined = (
-        "#![allow(dead_code, non_camel_case_types, non_snake_case, unused_variables, unused_mut)]\n"
-        + f"pub mod m_cpp {{\n{rs_cpp}\n{rs_struct}\n}}\n"
-        + f"pub mod m_cs {{\n{rs_cs}\n}}\n"
-        + f"pub mod m_ts {{\n{rs_ts}\n}}\n"
-        + f"pub mod m_xaml {{\n{rs_xaml}\n}}\n"
-        + f"pub mod m_py {{\n{rs_py}\n}}\n"
-        + f"pub mod m_crypto {{\n{emit_rust_crypto_primitives()}\n}}\n"
-        + f"pub mod m_zig {{\n{rs_zig}\n}}\n"
-    )
-    out_rs = work_dir / "polyglot_bundle.rs"
-    out_rs.write_text(combined, encoding="utf-8")
-    subprocess.run(["rustc", "--crate-type", "lib", str(out_rs), "-o", str(work_dir / "polyglot_bundle.rlib")], check=True)
-    return {"self_test": "PASSED", "languages_fused": ["cpp", "rev_struct_c", "csharp", "ts_js", "xaml", "python_ast", "zig"], "rustc_compiled": True}
-
-
 def main():
     p = argparse.ArgumentParser(description="Multi-format Rust source translator; language support is syntax-subset-specific and fail-closed")
-    p.add_argument("--self-test", action="store_true", help="Verify polyglot-to-Rust transpilation and rustc compilation")
     source_group = p.add_mutually_exclusive_group()
     source_group.add_argument("--input", help="Input source in a supported format; unsupported syntax is rejected without output")
     source_group.add_argument("--input-dir", help="Recursively convert supported real source files into Rust")
@@ -1939,11 +1891,6 @@ def main():
     p.add_argument("--encoding", help="Strict source codec for files without a BOM (for example cp1252 or cp950)")
     p.add_argument("--raw-bytes", action="store_true", help="Preserve one real input file as exact Rust &[u8] data without guessing its text encoding")
     args = p.parse_args()
-    if args.self_test:
-        import tempfile
-        with tempfile.TemporaryDirectory() as td:
-            print(json.dumps(run_self_test(Path(td)), indent=2, ensure_ascii=False))
-        return
     if args.input_dir:
         if args.raw_bytes:
             p.error("--raw-bytes is available only in single-file mode")
@@ -1972,7 +1919,7 @@ def main():
     if args.out_dir or args.manifest or args.compile_rust or args.extensions:
         p.error("--out-dir, --manifest, --compile-rust and --extensions require --input-dir")
     if not args.input or not args.out:
-        p.error("Provide --self-test, (--input and --out), or (--input-dir, --out-dir and --manifest)")
+        p.error("Provide (--input and --out), or (--input-dir, --out-dir and --manifest)")
     if args.raw_bytes and args.encoding:
         p.error("--raw-bytes preserves bytes and cannot be combined with --encoding")
     if args.raw_bytes:

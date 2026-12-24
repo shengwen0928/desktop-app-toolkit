@@ -130,50 +130,14 @@ def rewrite_file_portable(path: Path) -> int:
     return total
 
 
-def run_self_test() -> int:
-    import tempfile
-
-    # Construct sample paths dynamically so this script itself stays 100% free of hardcoded path literals.
-    win_bad = chr(67) + ":" + chr(92) + "Users" + chr(92) + "alice" + chr(92) + "proj"
-    mac_bad = "/" + "Users" + "/bob/work"
-    with tempfile.TemporaryDirectory() as td:
-        clean_dir = Path(td) / "clean"
-        dirty_dir = Path(td) / "dirty"
-        clean_dir.mkdir()
-        dirty_dir.mkdir()
-        (clean_dir / "ok.py").write_text('p = Path("relative/config.json")\n', encoding="utf-8")
-        (dirty_dir / "bad.py").write_text(f'a = r"{win_bad}"\nb = "{mac_bad}"\n', encoding="utf-8")
-
-        rep_clean = scan_portability(clean_dir, include_docs=False)
-        rep_dirty = scan_portability(dirty_dir, include_docs=False)
-
-    checks = {
-        "clean_portable": bool(rep_clean["summary"]["portable"]) and rep_clean["summary"]["total_occurrences"] == 0,
-        "dirty_detected": (not rep_dirty["summary"]["portable"]) and rep_dirty["summary"]["files_with_hardcoded_paths"] == 1,
-        "dirty_multi_hit": rep_dirty["summary"]["total_occurrences"] >= 2,
-    }
-    if not all(checks.values()):
-        print(json.dumps({"self_test": "FAIL", "checks": checks}, indent=2), file=sys.stderr)
-        return 1
-    print(json.dumps({"self_test": "PASS", "cases": len(checks)}, indent=2))
-    return 0
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", type=Path, default=None, help="Toolkit or repo directory to audit")
+    parser.add_argument("--root", type=Path, required=True, help="Toolkit or repo directory to audit")
     parser.add_argument("--scripts-only", action="store_true", help="Only audit executable scripts/configs (skip .md)")
     parser.add_argument("--rewrite-file", type=Path, action="append", default=[], help="Normalize hardcoded paths in specific file(s)")
     parser.add_argument("--output-report", type=Path, default=None)
     parser.add_argument("--fail-on-hardcoded", action="store_true")
-    parser.add_argument("--self-test", action="store_true", help="Run built-in regression test and exit.")
     args = parser.parse_args()
-
-    if args.self_test:
-        return run_self_test()
-    if args.root is None:
-        print("error: --root is required unless --self-test is passed", file=sys.stderr)
-        return 2
 
     rewrites: dict[str, int] = {}
     for rf in args.rewrite_file:

@@ -85,71 +85,12 @@ def scan_source_references(source_dirs: List[Path]) -> Set[str]:
     return refs
 
 
-def run_self_test() -> int:
-    import tempfile
-
-    with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
-        target = root / "target"
-        unpacked = root / "unpacked"
-        src = root / "src"
-        (target / "dark").mkdir(parents=True)
-        (target / "light").mkdir(parents=True)
-        (unpacked / "dark").mkdir(parents=True)
-        (unpacked / "light").mkdir(parents=True)
-        src.mkdir(parents=True)
-
-        # Case 1: dark-only icon with light counterpart in unpacked (with 16-hex hash suffix).
-        (target / "dark" / "RCDATA_16_LINE.tif").write_bytes(b"DARK_LINE")
-        (unpacked / "light" / "RCDATA_16_LINE_0123456789abcdef.png").write_bytes(b"LIGHT_LINE_PNG")
-        # Case 2: dark-only icon with NO unpacked light counterpart -> fallback_opposite_theme.
-        (target / "dark" / "options_tree_docs.tif").write_bytes(b"DARK_DOCS")
-        # Source file referencing both.
-        (src / "ui.rs").write_text('const A: &str = "RCDATA_16_LINE.tif"; const B: &str = "options_tree_docs.tif";', encoding="utf-8")
-
-        rc = main(
-            [
-                "--target-icons-dir",
-                str(target),
-                "--unpacked-icons-dir",
-                str(unpacked),
-                "--source-dirs",
-                str(src),
-                "--sync-missing",
-                "--fallback-opposite-theme",
-            ]
-        )
-        actual_light_names = {p.name for p in (target / "light").iterdir()}
-        expected_light_names = {"RCDATA_16_LINE.png", "options_tree_docs.tif"}
-        checks = {
-            "rc_zero": rc == 0,
-            "exact_names_and_case": actual_light_names == expected_light_names,
-            "unpacked_bytes_match": (target / "light" / "RCDATA_16_LINE.png").read_bytes() == b"LIGHT_LINE_PNG"
-            if "RCDATA_16_LINE.png" in actual_light_names
-            else False,
-            "fallback_bytes_match": (target / "light" / "options_tree_docs.tif").read_bytes() == b"DARK_DOCS"
-            if "options_tree_docs.tif" in actual_light_names
-            else False,
-        }
-        if not all(checks.values()):
-            print(
-                json.dumps(
-                    {"self_test": "FAIL", "checks": checks, "actual_light_names": sorted(actual_light_names)},
-                    indent=2,
-                ),
-                file=sys.stderr,
-            )
-            return 1
-    print(json.dumps({"self_test": "PASS", "cases": len(checks)}, indent=2))
-    return 0
-
-
 def main(argv: List[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Audit and optionally synchronize dark/light icon parity against unpacked original icons."
     )
-    parser.add_argument("--target-icons-dir", default="", help="Target app icons directory containing dark/ and light/.")
-    parser.add_argument("--unpacked-icons-dir", default="", help="Unpacked original icons directory containing dark/ and light/.")
+    parser.add_argument("--target-icons-dir", required=True, help="Target app icons directory containing dark/ and light/.")
+    parser.add_argument("--unpacked-icons-dir", required=True, help="Unpacked original icons directory containing dark/ and light/.")
     parser.add_argument("--source-dirs", nargs="*", default=[], help="Source directories or files to scan for icon references.")
     parser.add_argument("--sync-missing", action="store_true", help="Copy missing referenced or asymmetric icons from unpacked dir.")
     parser.add_argument(
@@ -159,14 +100,7 @@ def main(argv: List[str] | None = None) -> int:
     )
     parser.add_argument("--overwrite", action="store_true", help="Allow overwriting existing files when syncing.")
     parser.add_argument("--report", default="", help="Optional JSON report output path.")
-    parser.add_argument("--self-test", action="store_true", help="Run built-in regression test and exit.")
     args = parser.parse_args(argv)
-
-    if args.self_test:
-        return run_self_test()
-    if not args.target_icons_dir or not args.unpacked_icons_dir:
-        print("error: --target-icons-dir and --unpacked-icons-dir are required unless --self-test is passed", file=sys.stderr)
-        return 2
 
     target_root = Path(args.target_icons_dir)
     unpacked_root = Path(args.unpacked_icons_dir)

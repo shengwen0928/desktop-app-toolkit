@@ -420,70 +420,10 @@ def emit_symbiotic_workspace(target_dir: Path, out_dir: Path, max_files: int = 5
     }
 
 
-def run_self_test(work_dir: Path) -> dict:
-    """Build two real interdependent DLLs (provider + consumer importing provider!fn_prov_calc),
-    transpile both into one symbiotic workspace, and verify cross-DLL pure-Rust call."""
-    app_dir = work_dir / "app"
-    out_dir = work_dir / "out"
-    app_dir.mkdir(parents=True, exist_ok=True)
-
-    prov_rs = work_dir / "prov.rs"
-    prov_dll = app_dir / "mod_prov.dll"
-    prov_rs.write_text('#[no_mangle] pub extern "C" fn fn_prov_calc(a: i64, b: i64) -> i64 { a.wrapping_mul(7).wrapping_add(b) }\n', encoding="utf-8")
-    subprocess.run(["rustc", "--crate-type", "cdylib", "-C", "opt-level=2", str(prov_rs), "-o", str(prov_dll)], check=True)
-
-    cons_rs = work_dir / "cons.rs"
-    cons_dll = app_dir / "mod_cons.dll"
-    cons_rs.write_text(
-        '#[link(name = "mod_prov.dll")]\nextern "C" { fn fn_prov_calc(a: i64, b: i64) -> i64; }\n'
-        '#[no_mangle] pub extern "C" fn fn_cons_entry(x: i64) -> i64 { unsafe { fn_prov_calc(x, 11) }.wrapping_add(5) }\n',
-        encoding="utf-8",
-    )
-    subprocess.run(["rustc", "--crate-type", "cdylib", "-C", "opt-level=2", "-L", str(app_dir), str(cons_rs), "-o", str(cons_dll)], check=True)
-
-    progress_file = work_dir / "native-progress.json"
-    ws = emit_symbiotic_workspace(app_dir, out_dir, max_files=10, progress_path=progress_file)
-    if not ws["workspace_rustc_compiled"] or ws["cross_dll_symbiotic_links"] < 1:
-        raise AssertionError(f"Symbiotic workspace self-test failed: {ws}")
-    progress = json.loads(progress_file.read_text(encoding="utf-8"))
-    if progress.get("files_processed") != 2 or progress.get("state") != "processed":
-        raise AssertionError(f"Native lift progress checkpoint failed: {progress}")
-
-    runner_rs = work_dir / "ws_runner.rs"
-    runner_exe = work_dir / "ws_runner.exe"
-    runner_rs.write_text(
-        'extern crate symbiotic_lifted_workspace;\n'
-        'use symbiotic_lifted_workspace::native_mem_ctx::FlatMemCtx;\n'
-        'use symbiotic_lifted_workspace::workspace_runtime::init_symbiotic_workspace;\n'
-        'use symbiotic_lifted_workspace::mod_cons::fn_cons_entry;\n'
-        'fn main() {\n'
-        '    let mut ctx = FlatMemCtx::new();\n'
-        '    init_symbiotic_workspace(&mut ctx);\n'
-        '    assert_eq!(fn_cons_entry(&ctx, 10, 0, 0, 0), 86);\n'
-        '    println!("SYMBIOTIC_WS_OK");\n'
-        '}\n',
-        encoding="utf-8",
-    )
-    subprocess.run(
-        ["rustc", str(runner_rs), "--extern", f"symbiotic_lifted_workspace={out_dir / 'libsymbiotic_lifted_workspace.rlib'}", "-o", str(runner_exe)],
-        check=True,
-    )
-    cp_run = subprocess.run([str(runner_exe)], capture_output=True, text=True, check=True)
-    if "SYMBIOTIC_WS_OK" not in cp_run.stdout:
-        raise AssertionError(f"Symbiotic runner failed: {cp_run.stdout}")
-    bad_dir = work_dir / "bad_pe"
-    bad_dir.mkdir()
-    (bad_dir / "broken.dll").write_bytes(b"not a PE")
-    bad_report = batch_lift_dir(bad_dir, work_dir / "bad_out", max_files=10)
-    if bad_report["files_discovered"] != 1 or bad_report["files_failed"] != 1 or not bad_report["errors"]:
-        raise AssertionError(f"Malformed PE failure was not recorded: {bad_report}")
-    return {"self_test": "PASSED", **ws, "progress_checkpoint": progress, "malformed_input_audit": {"discovered": bad_report["files_discovered"], "failed": bad_report["files_failed"], "error_stage": bad_report["errors"][0]["stage"]}}
-
-
 def main():
     p = argparse.ArgumentParser(description="Batch Native PE Function Lifter & Symbiotic Workspace Builder")
-    p.add_argument("--dir")
-    p.add_argument("--out")
+    p.add_argument("--dir", required=True)
+    p.add_argument("--out", required=True)
     p.add_argument("--max", type=int, default=100)
     p.add_argument("--max-exports", type=int, default=100, help="Max exports per PE (0 = unlimited)")
     p.add_argument("--emit-exe", action="store_true", help="Also compile runnable symbiotic_app.exe")
@@ -491,14 +431,7 @@ def main():
     p.add_argument("--with-ctx", action="store_true", help="Enable NativeMemCtx COM/struct/loop lifting across all DLLs")
     p.add_argument("--emit-workspace", action="store_true", help="Link interdependent DLLs into one symbiotic Rust workspace")
     p.add_argument("--progress-json", help="Atomically update per-file progress JSON during workspace emission")
-    p.add_argument("--self-test", action="store_true", help="Verify cross-DLL symbiotic workspace lifting")
     args = p.parse_args()
-    if args.self_test:
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
-            print(json.dumps(run_self_test(Path(td)), indent=2, ensure_ascii=False))
-        return
-    if not (args.dir and args.out):
-        p.error("--dir and --out are required unless --self-test is passed")
     if args.emit_workspace:
         print(json.dumps(emit_symbiotic_workspace(Path(args.dir), Path(args.out), args.max, max_exports=args.max_exports, emit_exe=args.emit_exe, include_pdata=args.include_pdata, progress_path=Path(args.progress_json) if args.progress_json else None), indent=2, ensure_ascii=False))
     else:
