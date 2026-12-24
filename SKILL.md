@@ -102,6 +102,7 @@ python ...\toolkit.py stub-closure-auditor --source-dir "<engine_src_dir>" --out
 python ...\toolkit.py dialog-binding-auditor --source-dir "<ui_options_dir>" [--baseline "<prev_report.json>"] --output-report "<ui_dead_buttons.json>" # exits 2 if --baseline is missing or malformed
 python ...\toolkit.py sysvar-parity-auditor --source-dir "<sysvars_rs>" "<table_rs>" --catalog "<catalog_rs_or_json>" --options-dir "<ui_options_dir>" --output-report "<sysvar_parity.json>"
 python ...\toolkit.py real-corpus-verifier --corpus-dir "<real_orig_samples_dir>" --extensions .dwg .dwt .dxf --inspect-cmd "<cli_exe> info {file}" --output-report "<corpus_report.json>"
+python ...\toolkit.py alias-parity-auditor --alias-file "<acad.pgp>" --cli-cmd "<cli_exe> commands" --output-report "<alias_parity.json>"
 python ...\toolkit.py pe-rsrc-dialog-batch --source-root "<app_root>" --output-root "<fresh_pe_rsrc_dir>" --manifest "<pe_dialog_batch.json>" --workers 8
 python ...\toolkit.py binary-asset-rust --source-root "<app_root>" --output-report "<bin_assets.json>" --emit-rust "<generated_binary_assets.rs>"
 python ...\toolkit.py asset-i18n-sync --unpacked-root "<unpacked_root>" --target-tsv-dir "<target_i18n_dir>" --locale "zh_tw" --output-report "<i18n_audit.json>" --emit-rust "<i18n_glossary.rs>"
