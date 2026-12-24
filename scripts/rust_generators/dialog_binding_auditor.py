@@ -157,44 +157,103 @@ def scan_ui_dir(source_dir: Path, include_controls: bool = False) -> Dict[str, A
     return {"unwired": unwired, "handled": handled}
 
 
+def _group_key(control_key: str) -> str:
+    """Group a control key by its leading prefix before '_' (e.g. 'sel_gripblock' -> 'sel')."""
+    if "_" in control_key:
+        head = control_key.split("_", 1)[0].strip().lower()
+        if head:
+            return head
+    return "other"
+
+
+def build_action_plan(unwired: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Group unwired controls/buttons by prefix group for targeted wiring work."""
+    buckets: Dict[str, List[Dict[str, Any]]] = {}
+    for item in unwired:
+        grp = _group_key(str(item.get("key", "")))
+        buckets.setdefault(grp, []).append(item)
+    plan: Dict[str, Any] = {}
+    for grp in sorted(buckets, key=lambda k: (-len(buckets[k]), k)):
+        items = buckets[grp]
+        keys = sorted({str(it.get("key", "")) for it in items if it.get("key")})
+        plan[grp] = {
+            "control_count": len(items),
+            "button_count": sum(1 for it in items if it.get("kind") == "button"),
+            "keys": keys,
+        }
+    return plan
+
+
 def main(argv: List[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Audit unwired/dead UI button calls in Rust UI code.")
     parser.add_argument("--source-dir", required=True, help="UI source directory or file to scan.")
     parser.add_argument("--include-controls", action="store_true", help="Also audit checkbox(), slider(), edit_h(), and radio() bindings in addition to button().")
     parser.add_argument("--baseline", default="", help="Optional previous JSON report to compute closure delta.")
+    parser.add_argument("--emit-action-plan", action="store_true", help="Include prefix-grouped unwired control action plan in the JSON report.")
+    parser.add_argument("--fail-on-regression", action="store_true", help="Exit 1 if unwired button or control counts increase vs --baseline.")
     parser.add_argument("--output-report", default="", help="Optional JSON report output path.")
     args = parser.parse_args(argv)
+
+    if args.fail_on_regression and not args.baseline:
+        print("error: --fail-on-regression requires --baseline", file=sys.stderr)
+        return 2
 
     res = scan_ui_dir(Path(args.source_dir), include_controls=args.include_controls)
     unwired = res["unwired"]
     handled = res["handled"]
     by_file = Counter(item["file"] for item in unwired)
+    unwired_buttons_count = sum(1 for item in unwired if item.get("kind") == "button")
+    handled_buttons_count = sum(1 for item in handled if item.get("kind") == "button")
 
     report: Dict[str, Any] = {
         "total_unwired_controls": len(unwired),
         "total_handled_controls": len(handled),
-        "total_unwired_buttons": sum(1 for item in unwired if item.get("kind") == "button"),
-        "total_handled_buttons": sum(1 for item in handled if item.get("kind") == "button"),
+        "total_unwired_buttons": unwired_buttons_count,
+        "total_handled_buttons": handled_buttons_count,
         "by_file": dict(sorted(by_file.items())),
         "unwired_buttons": unwired,
     }
+    if args.emit_action_plan:
+        report["unwired_by_group"] = build_action_plan(unwired)
 
+    regressions: List[str] = []
     if args.baseline:
         bp = Path(args.baseline)
         if not bp.is_file():
             print(f"error: baseline file not found: {bp}", file=sys.stderr)
             return 2
         try:
-            bdata = json.loads(bp.read_text(encoding="utf-8"))
+            bdata = json.loads(bp.read_text(encoding="utf-8-sig"))
         except (OSError, json.JSONDecodeError) as exc:
             print(f"error: invalid baseline JSON ({bp}): {exc}", file=sys.stderr)
             return 2
-        bval = bdata.get("total_unwired_buttons") if isinstance(bdata, dict) else None
-        if not isinstance(bval, int) or isinstance(bval, bool):
-            print(f"error: baseline JSON must have integer 'total_unwired_buttons': {bp}", file=sys.stderr)
+        if not isinstance(bdata, dict):
+            print(f"error: baseline JSON must be an object: {bp}", file=sys.stderr)
             return 2
-        report["baseline_unwired_buttons"] = bval
-        report["closed_since_baseline"] = bval - len(unwired)
+        b_btn = bdata.get("total_unwired_buttons")
+        if not isinstance(b_btn, int) or isinstance(b_btn, bool) or b_btn < 0:
+            print(f"error: baseline JSON must have non-negative integer 'total_unwired_buttons': {bp}", file=sys.stderr)
+            return 2
+        report["baseline_unwired_buttons"] = b_btn
+        report["closed_buttons_since_baseline"] = b_btn - unwired_buttons_count
+        if unwired_buttons_count > b_btn:
+            regressions.append(f"total_unwired_buttons increased from {b_btn} to {unwired_buttons_count}")
+
+        b_ctrl = bdata.get("total_unwired_controls")
+        if b_ctrl is not None:
+            if not isinstance(b_ctrl, int) or isinstance(b_ctrl, bool) or b_ctrl < 0:
+                print(f"error: baseline 'total_unwired_controls' must be a non-negative integer: {bp}", file=sys.stderr)
+                return 2
+            report["baseline_unwired_controls"] = b_ctrl
+            report["closed_controls_since_baseline"] = b_ctrl - len(unwired)
+            if args.include_controls and len(unwired) > b_ctrl:
+                regressions.append(f"total_unwired_controls increased from {b_ctrl} to {len(unwired)}")
+        elif args.include_controls:
+            print(f"error: baseline JSON missing 'total_unwired_controls' required with --include-controls: {bp}", file=sys.stderr)
+            return 2
+
+        if regressions:
+            report["regressions"] = regressions
 
     text = json.dumps(report, ensure_ascii=False, indent=2)
     if args.output_report:
@@ -202,6 +261,8 @@ def main(argv: List[str] | None = None) -> int:
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(text + "\n", encoding="utf-8")
     print(text)
+    if args.fail_on_regression and regressions:
+        return 1
     return 0
 
 
