@@ -399,6 +399,84 @@ def load_baseline(path: Path) -> Dict[str, Any]:
     return data
 
 
+DEFAULT_BEHAVIOR_EXCLUDE_PATTERNS: Tuple[str, ...] = (
+    "settings.rs",
+    "sysvars.rs",
+    "sysvars/table.rs",
+    "sysvars/catalog.rs",
+    "cmd/options.rs",
+    "options/acad.rs",
+    "options/acad_tabs.rs",
+)
+
+
+def _matches_exclude_pattern(rel_posix: str, patterns: Set[str]) -> bool:
+    rel_l = rel_posix.lower()
+    for pat in patterns:
+        p = pat.replace("\\", "/").strip().lower()
+        if not p:
+            continue
+        if "/" in p:
+            if rel_l == p or rel_l.endswith("/" + p):
+                return True
+        else:
+            if rel_l == p or rel_l.endswith("/" + p):
+                return True
+    return False
+
+
+def scan_behavior_consumers(
+    behavior_dirs: List[Path],
+    implemented_vars: Set[str],
+    extensions: Set[str],
+    exclude_dirs: Set[str],
+    exclude_patterns: Set[str],
+    include_tests: bool,
+) -> List[str]:
+    """Scan non-definition source files to detect candidate runtime consumers of implemented vars.
+
+    This is a conservative static upper bound (excludes obvious `setvar` write literals and requires
+    an explicit `settings.` receiver for field/helper access; no substring matching).
+    """
+    if not implemented_vars or not behavior_dirs:
+        return []
+    lower_to_var = {v.lower(): v for v in implemented_vars}
+    helper_to_var: Dict[str, str] = {}
+    for low, var in lower_to_var.items():
+        for prefix in ("exceeds_", "get_", "is_"):
+            helper_to_var[prefix + low] = var
+    upper_lit_re = re.compile(r'"([A-Z0-9_]{2,40})"')
+    settings_ref_re = re.compile(r"\bsettings\.([a-z][a-z0-9_]{1,48})\b")
+    setvar_prefix_re = re.compile(r'(?:"name"\s*:\s*|set_(?:i64|f64|str|var)\s*\(\s*)$')
+    found: Set[str] = set()
+    for root in behavior_dirs:
+        for fpath in iter_source_files(root, extensions, exclude_dirs):
+            rel_posix = fpath.name if root.is_file() else fpath.relative_to(root).as_posix()
+            if _matches_exclude_pattern(rel_posix, exclude_patterns):
+                continue
+            raw = fpath.read_text(encoding="utf-8", errors="replace")
+            clean = strip_rust_comments(raw)
+            if not include_tests:
+                clean = strip_cfg_test_blocks(clean)
+            for m in upper_lit_re.finditer(clean):
+                name = m.group(1)
+                if name in implemented_vars:
+                    ctx_before = clean[max(0, m.start() - 40) : m.start()]
+                    if setvar_prefix_re.search(ctx_before):
+                        continue
+                    found.add(name)
+            for m in settings_ref_re.finditer(clean):
+                ident = m.group(1)
+                compact = ident.replace("_", "")
+                if ident in lower_to_var:
+                    found.add(lower_to_var[ident])
+                elif compact in lower_to_var:
+                    found.add(lower_to_var[compact])
+                elif ident in helper_to_var:
+                    found.add(helper_to_var[ident])
+    return sorted(found)
+
+
 def audit(
     source_paths: List[Path],
     catalog_path: Optional[Path] = None,
@@ -409,6 +487,9 @@ def audit(
     baseline_path: Optional[Path] = None,
     sample_missing_limit: int = 50,
     strict_tables: bool = False,
+    behavior_scan_dirs: Optional[List[Path]] = None,
+    behavior_exclude_files: Optional[List[str]] = None,
+    no_default_behavior_excludes: bool = False,
 ) -> Dict[str, Any]:
     exts = {".rs"}
     excludes = set(exclude_dirs or [])
@@ -460,6 +541,26 @@ def audit(
         "extra_engine_vars_count": len(extra),
     }
 
+    if behavior_scan_dirs:
+        excl_patterns: Set[str] = set() if no_default_behavior_excludes else set(DEFAULT_BEHAVIOR_EXCLUDE_PATTERNS)
+        if behavior_exclude_files:
+            excl_patterns.update(behavior_exclude_files)
+        behavior_candidates = scan_behavior_consumers(
+            behavior_dirs=behavior_scan_dirs,
+            implemented_vars=implemented,
+            extensions=exts,
+            exclude_dirs=excludes,
+            exclude_patterns=excl_patterns,
+            include_tests=include_tests,
+        )
+        candidate_set = set(behavior_candidates)
+        no_consumer = sorted(implemented - candidate_set)
+        report["behavior_candidate_count"] = len(behavior_candidates)
+        report["no_consumer_detected_count"] = len(no_consumer)
+        report["behavior_candidate_pct"] = round((len(behavior_candidates) / len(implemented)) * 100.0, 2) if implemented else 0.0
+        report["behavior_candidate_vars"] = behavior_candidates
+        report["no_consumer_detected_vars"] = no_consumer
+
     if baseline_path is not None:
         base = load_baseline(baseline_path)
         delta: Dict[str, Any] = {}
@@ -485,6 +586,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--include-tests", action="store_true", help="Include #[cfg(test)] blocks when scanning.")
     parser.add_argument("--var-regex", default="", help="Optional custom regex (group 1 or match) for variable names.")
     parser.add_argument("--strict-tables", action="store_true", help="Only extract sysvars from named definition tables (SESSION_VARS/HEADER/SETTINGS/DOLLAR_VARS/READ_ONLY).")
+    parser.add_argument("--behavior-scan-dirs", nargs="*", default=[], help="Optional source directories to audit candidate runtime behavior consumers (static upper bound).")
+    parser.add_argument("--behavior-exclude-files", nargs="*", default=[], help="Additional relative path suffixes to exclude during behavior scan (appended to defaults).")
+    parser.add_argument("--no-default-behavior-excludes", action="store_true", help="Do not apply the default definition-file exclusions during behavior scan.")
     parser.add_argument("--min-coverage-pct", type=float, default=-1.0, help="Exit 1 if coverage_pct is below this threshold.")
     parser.add_argument("--baseline", default="", help="Optional baseline JSON report for delta tracking.")
     parser.add_argument("--output-report", default="", help="Optional path to write JSON report.")
@@ -513,6 +617,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"error: options path not found: {options_dir}", file=sys.stderr)
         return 2
 
+    behavior_dirs = [Path(p) for p in args.behavior_scan_dirs]
+    for bp in behavior_dirs:
+        if not bp.exists():
+            print(f"error: behavior scan path not found: {bp}", file=sys.stderr)
+            return 2
+
     baseline_path = Path(args.baseline) if args.baseline else None
     try:
         report = audit(
@@ -524,6 +634,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             var_regex_str=args.var_regex,
             baseline_path=baseline_path,
             strict_tables=args.strict_tables,
+            behavior_scan_dirs=behavior_dirs,
+            behavior_exclude_files=args.behavior_exclude_files or None,
+            no_default_behavior_excludes=args.no_default_behavior_excludes,
         )
     except (ValueError, re.error) as exc:
         print(f"error: {exc}", file=sys.stderr)
