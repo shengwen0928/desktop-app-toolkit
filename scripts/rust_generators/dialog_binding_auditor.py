@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 CALL_START_RE = re.compile(r'(?:[A-Za-z_][A-Za-z0-9_]*\.)?(button)\(\s*"([^"]+)"')
-ALL_CTRL_START_RE = re.compile(r'(?:[A-Za-z_][A-Za-z0-9_]*\.)?(button|checkbox|slider)\(\s*"([^"]+)"')
+ALL_CTRL_START_RE = re.compile(r'(?:[A-Za-z_][A-Za-z0-9_]*\.)?(button|checkbox|slider|edit_h|radio)\(\s*"([^"]+)"')
 LABEL_RE = re.compile(r'tr\(\s*"([^"]+)"\s*\)|,\s*"([^"]+)"\s*,')
 
 
@@ -185,6 +185,9 @@ fn sample(cx: &mut CX) {
     if cx.checkbox("chk_handled", 0.0, 0.0, "I", true) { go(); }
     cx.slider("sld_bare", 0.0, 10.0, 5.0, 0.0, 10.0, 5.0, true);
     if cx.slider("sld_handled", 0.0, 10.0, 5.0, 0.0, 10.0, 5.0, true) { go(); }
+    cx.edit_h("ed_bare", 0.0, 0.0, 40.0, 20.0, "1", true);
+    if cx.edit_h("ed_handled", 0.0, 0.0, 40.0, 20.0, "1", true) { go(); }
+    cx.radio("rad_bare", 0, 0.0, 0.0, "R", 0);
 }
 """
     with tempfile.TemporaryDirectory() as td:
@@ -211,11 +214,14 @@ fn sample(cx: &mut CX) {
         ("checkbox", "chk_bare"): "discarded_result",
         ("checkbox", "chk_empty"): "empty_handler",
         ("slider", "sld_bare"): "discarded_result",
+        ("edit_h", "ed_bare"): "discarded_result",
+        ("radio", "rad_bare"): "discarded_result",
     }
     exp_all_handled = {
         *exp_btn_handled,
         ("checkbox", "chk_handled"),
         ("slider", "sld_handled"),
+        ("edit_h", "ed_handled"),
     }
 
     if (
@@ -246,7 +252,7 @@ fn sample(cx: &mut CX) {
 def main(argv: List[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Audit unwired/dead UI button calls in Rust UI code.")
     parser.add_argument("--source-dir", default="", help="UI source directory or file to scan.")
-    parser.add_argument("--include-controls", action="store_true", help="Also audit checkbox() and slider() bindings in addition to button().")
+    parser.add_argument("--include-controls", action="store_true", help="Also audit checkbox(), slider(), edit_h(), and radio() bindings in addition to button().")
     parser.add_argument("--baseline", default="", help="Optional previous JSON report to compute closure delta.")
     parser.add_argument("--output-report", default="", help="Optional JSON report output path.")
     parser.add_argument("--self-test", action="store_true", help="Run built-in dual-mode regression test and exit.")
@@ -264,8 +270,10 @@ def main(argv: List[str] | None = None) -> int:
     by_file = Counter(item["file"] for item in unwired)
 
     report: Dict[str, Any] = {
-        "total_unwired_buttons": len(unwired),
-        "total_handled_buttons": len(handled),
+        "total_unwired_controls": len(unwired),
+        "total_handled_controls": len(handled),
+        "total_unwired_buttons": sum(1 for item in unwired if item.get("kind") == "button"),
+        "total_handled_buttons": sum(1 for item in handled if item.get("kind") == "button"),
         "by_file": dict(sorted(by_file.items())),
         "unwired_buttons": unwired,
     }
