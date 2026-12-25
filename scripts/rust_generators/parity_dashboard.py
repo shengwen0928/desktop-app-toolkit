@@ -179,6 +179,10 @@ def _extract_dialogs(data: Dict[str, Any]) -> Dict[str, Any]:
         out["handled_interactive_controls"] = _require_int(data, "total_handled_interactive_controls", label)
     if "total_unwired_interactive_controls" in data and data["total_unwired_interactive_controls"] is not None:
         out["unwired_interactive_controls"] = _require_int(data, "total_unwired_interactive_controls", label)
+    if "total_handled_combos" in data and data["total_handled_combos"] is not None:
+        out["handled_combos"] = _require_int(data, "total_handled_combos", label)
+    if "total_unwired_combos" in data and data["total_unwired_combos"] is not None:
+        out["unwired_combos"] = _require_int(data, "total_unwired_combos", label)
     if "closed_controls_since_baseline" in data and data["closed_controls_since_baseline"] is not None:
         out["closed_controls_since_baseline"] = _require_int(data, "closed_controls_since_baseline", label)
     if "closed_buttons_since_baseline" in data and data["closed_buttons_since_baseline"] is not None:
@@ -316,9 +320,14 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
             ti = hi + d["unwired_interactive_controls"]
             ipct = round((hi / ti) * 100.0, 1) if ti else 0.0
             inter_s = f"interactive={hi}/{ti} ({ipct}%), "
+        combo_s = ""
+        if "handled_combos" in d and "unwired_combos" in d:
+            hc = d["handled_combos"]
+            tc = hc + d["unwired_combos"]
+            combo_s = f", combos={hc}/{tc}"
         lines.append(
             f"| Dialog Controls | {d['handled_controls']}/{d['total_controls']} ({d['wired_pct']}%) | "
-            f"{inter_s}buttons={d['handled_buttons']}/{d['handled_buttons'] + d['unwired_buttons']}, unwired_controls={d['unwired_controls']}{delta_s} |"
+            f"{inter_s}buttons={d['handled_buttons']}/{d['handled_buttons'] + d['unwired_buttons']}{combo_s}, unwired_controls={d['unwired_controls']}{delta_s} |"
         )
     if "engine_stubs" in sec:
         st = sec["engine_stubs"]
