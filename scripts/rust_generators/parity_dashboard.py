@@ -572,6 +572,31 @@ def _extract_menu_shortcut(data: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def _extract_visual(data: Dict[str, Any]) -> Dict[str, Any]:
+    """Live-UI screenshot similarity metrics from a ``visual-parity-auditor`` report."""
+    label = "visual"
+    resolution_matched = data.get("resolution_matched")
+    if not isinstance(resolution_matched, bool):
+        raise ValueError(f"{label} report field 'resolution_matched' must be a bool")
+    out: Dict[str, Any] = {"resolution_matched": resolution_matched}
+    for k in ("rgb_similarity_pct", "pixel_match_within_tol_pct", "edge_similarity_pct", "mean_abs_rgb_diff"):
+        out[k] = _require_float(data, k, label)
+    zones = _require_dict(data, "zones", label)
+    scored: List[Any] = []
+    for name, z in zones.items():
+        if isinstance(z, dict) and isinstance(z.get("rgb_similarity_pct"), (int, float)) and not isinstance(z["rgb_similarity_pct"], bool):
+            scored.append((float(z["rgb_similarity_pct"]), str(name)))
+    out["zones_count"] = len(zones)
+    if scored:
+        worst_pct, worst_name = min(scored)
+        out["worst_zone"] = worst_name
+        out["worst_zone_rgb_similarity_pct"] = worst_pct
+    else:
+        out["worst_zone"] = "n/a"
+        out["worst_zone_rgb_similarity_pct"] = out["rgb_similarity_pct"]
+    return out
+
+
 def _collect_regressions(data: Dict[str, Any], label: str) -> List[str]:
     regs = data.get("regressions")
     if regs is None:
@@ -605,6 +630,13 @@ _BASELINE_RULES = (
 )
 
 
+#: (key, max tolerated drop) for the visual dimension; screenshots are noisy so small drops pass.
+_VISUAL_TOLERANCES = (
+    ("rgb_similarity_pct", 0.2),
+    ("pixel_match_within_tol_pct", 0.5),
+)
+
+
 def _compare_to_baseline(sections: Dict[str, Any], baseline: Dict[str, Any]) -> List[str]:
     """Compare every dimension present in both dashboards; return regression messages."""
     base_sections = baseline.get("sections")
@@ -622,6 +654,14 @@ def _compare_to_baseline(sections: Dict[str, Any], baseline: Dict[str, Any]) -> 
             found.append(f"[baseline] {sec}.{key} decreased from {old_v} to {new_v}")
         elif direction == "up_bad" and new_v > old_v:
             found.append(f"[baseline] {sec}.{key} increased from {old_v} to {new_v}")
+    new_v_sec, old_v_sec = sections.get("visual_parity"), base_sections.get("visual_parity")
+    if isinstance(new_v_sec, dict) and isinstance(old_v_sec, dict):
+        for key, tol in _VISUAL_TOLERANCES:
+            nv, ov = new_v_sec.get(key), old_v_sec.get(key)
+            if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in (nv, ov)):
+                continue
+            if ov - nv > tol:
+                found.append(f"[baseline] visual_parity.{key} dropped from {ov} to {nv} (> {tol})")
     return found
 
 
@@ -640,6 +680,7 @@ def build_dashboard(
     theme_report: Optional[Path] = None,
     ribbon_report: Optional[Path] = None,
     menu_shortcut_report: Optional[Path] = None,
+    visual_report: Optional[Path] = None,
 ) -> Dict[str, Any]:
     sections: Dict[str, Any] = {}
     regressions: List[str] = []
@@ -691,8 +732,12 @@ def build_dashboard(
         d = _load_json_object(menu_shortcut_report, "menu_shortcut")
         sections["menu_shortcut_parity"] = _extract_menu_shortcut(d)
         regressions.extend(_collect_regressions(d, "menu_shortcut_parity"))
+    if visual_report is not None:
+        d = _load_json_object(visual_report, "visual")
+        sections["visual_parity"] = _extract_visual(d)
+        regressions.extend(_collect_regressions(d, "visual_parity"))
     if not sections:
-        raise ValueError("At least one report input (--corpus-report, --alias-report, --sysvar-report, --dialog-report, --stub-report, --icon-report, --i18n-report, --layout-report, --theme-report, --ribbon-report, or --menu-shortcut-report) is required")
+        raise ValueError("At least one report input (--corpus-report, --alias-report, --sysvar-report, --dialog-report, --stub-report, --icon-report, --i18n-report, --layout-report, --theme-report, --ribbon-report, --menu-shortcut-report, or --visual-report) is required")
     out: Dict[str, Any] = {
         "app_name": app_name,
         "dimensions_reported": len(sections),
@@ -861,7 +906,24 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
             f"| accelerators={ms['accelerators_matched']}/{ms['accelerators_total']} ({ms['accelerator_match_pct']}%), "
             f"unresolved={ms['menu_commands_unresolved']} |"
         )
+    if "visual_parity" in sec:
+        vp = sec["visual_parity"]
+        lines.append(
+            f"| Visual Parity (Live UI) | RGB={vp['rgb_similarity_pct']:.2f}% "
+            f"| pixel_tol={vp['pixel_match_within_tol_pct']:.2f}%, edge={vp['edge_similarity_pct']:.2f}%, "
+            f"worst={_escape_md_cell(vp['worst_zone'])} ({vp['worst_zone_rgb_similarity_pct']:.2f}%) |"
+        )
     action_lines: List[str] = []
+    if "visual_parity" in sec and (
+        sec["visual_parity"]["rgb_similarity_pct"] < 99.0 or sec["visual_parity"]["pixel_match_within_tol_pct"] < 95.0
+    ):
+        vp = sec["visual_parity"]
+        action_lines.append(
+            f"- **Visual parity gap**: worst zone `{_escape_md_cell(vp['worst_zone'])}` at "
+            f"{vp['worst_zone_rgb_similarity_pct']:.2f}% RGB similarity "
+            f"(delta {100.0 - vp['worst_zone_rgb_similarity_pct']:.2f}%); overall RGB={vp['rgb_similarity_pct']:.2f}%, "
+            f"pixel_tol={vp['pixel_match_within_tol_pct']:.2f}%"
+        )
     if "menu_shortcut_parity" in sec and sec["menu_shortcut_parity"]["menu_commands_unresolved"] > 0:
         ms = sec["menu_shortcut_parity"]
         ks = ms.get("unresolved_commands_sample")
@@ -1018,6 +1080,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--theme-report", default=None, help="Optional JSON report from theme-parity-auditor (10th dimension).")
     parser.add_argument("--ribbon-report", default=None, help="Optional JSON report from ribbon-parity-auditor (11th dimension).")
     parser.add_argument("--menu-shortcut-report", default=None, help="Optional JSON report from menu-shortcut-parity-auditor (12th dimension).")
+    parser.add_argument("--visual-report", default=None, help="Optional JSON report from visual-parity-auditor (13th dimension).")
     parser.add_argument("--stub-report", default="", help="JSON report from stub-closure-auditor.")
     parser.add_argument("--icon-report", default="", help="Optional JSON report from icon-parity-sync (6th dimension).")
     parser.add_argument("--i18n-report", default="", help="Optional JSON report from asset-i18n-sync --audit-ui-dir (7th dimension).")
@@ -1043,6 +1106,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             theme_report=Path(args.theme_report) if args.theme_report else None,
             ribbon_report=Path(args.ribbon_report) if args.ribbon_report else None,
             menu_shortcut_report=Path(args.menu_shortcut_report) if args.menu_shortcut_report else None,
+            visual_report=Path(args.visual_report) if args.visual_report else None,
         )
     except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)

@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""Generic Visual Screenshot Parity Auditor (13th dimension).
+
+Compares a reference application screenshot against a candidate screenshot:
+global RGB / pixel-match / edge similarity plus a per-zone (horizontal band)
+breakdown, worst-zone ranking and an optional amplified diff heatmap PNG.
+Requires Pillow; uses numpy when available, else a pure-Pillow fallback.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+try:
+    from PIL import Image, ImageChops, ImageFilter, ImageStat
+except ImportError:  # pragma: no cover
+    Image = None  # type: ignore
+
+try:
+    import numpy as np
+except ImportError:
+    np = None  # type: ignore
+
+TOL = 12
+DEFAULT_ZONES: Dict[str, List[float]] = {
+    "titlebar": [0.00, 0.04],
+    "ribbon": [0.04, 0.19],
+    "canvas": [0.19, 0.90],
+    "cmdline": [0.90, 0.96],
+    "statusbar": [0.96, 1.00],
+}
+
+
+def load_zones(path: Optional[str]) -> Dict[str, List[float]]:
+    if not path:
+        return dict(DEFAULT_ZONES)
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    zones = raw.get("zones", raw) if isinstance(raw, dict) else {}
+    out: Dict[str, List[float]] = {}
+    for k, v in zones.items():
+        if isinstance(v, (list, tuple)) and len(v) == 2:
+            y0, y1 = max(0.0, float(v[0])), min(1.0, float(v[1]))
+            if y1 > y0:
+                out[str(k)] = [y0, y1]
+    if not out:
+        raise ValueError("zones JSON defines no valid [y0, y1] bands")
+    return out
+
+
+def _gray_edges_np(arr):
+    g = arr.astype("float32") @ np.array([0.299, 0.587, 0.114], dtype="float32")
+    gx = np.zeros_like(g)
+    gy = np.zeros_like(g)
+    gx[:, 1:-1] = g[:, 2:] - g[:, :-2]
+    gy[1:-1, :] = g[2:, :] - g[:-2, :]
+    return np.hypot(gx, gy)
+
+
+def _edge_similarity(a: float, b: float, num: float, da: float, db: float) -> float:
+    if da == 0 and db == 0:
+        return 100.0
+    if da == 0 or db == 0:
+        return 0.0
+    return max(0.0, 100.0 * num / math.sqrt(da * db))
+
+
+def compute_np(ref: "Image.Image", cand: "Image.Image", zones):
+    r = np.asarray(ref, dtype="int16")
+    c = np.asarray(cand, dtype="int16")
+    h = r.shape[0]
+    diff = np.abs(r - c)
+
+    def stats(sl):
+        d = diff[sl]
+        mad = float(d.mean())
+        match = float((d.max(axis=2) <= TOL).mean() * 100.0)
+        rm = r[sl].reshape(-1, 3).mean(axis=0)
+        cm = c[sl].reshape(-1, 3).mean(axis=0)
+        return mad, match, rm, cm
+
+    mad, match, _, _ = stats(slice(None))
+    er, ec = _gray_edges_np(r), _gray_edges_np(c)
+    num = float((er * ec).sum())
+    edge = _edge_similarity(0, 0, num, float((er * er).sum()), float((ec * ec).sum()))
+    zr = {}
+    for name, (y0, y1) in zones.items():
+        a, b = int(round(y0 * h)), int(round(y1 * h))
+        if b <= a:
+            continue
+        zr[name] = stats(slice(a, b))
+    return mad, match, edge, zr
+
+
+def compute_pil(ref, cand, zones):
+    w, h = ref.size
+
+    def stats(box):
+        rc, cc = ref.crop(box), cand.crop(box)
+        d = ImageChops.difference(rc, cc)
+        mad = sum(ImageStat.Stat(d).mean) / 3.0
+        mx = ImageChops.lighter(ImageChops.lighter(*[d.getchannel(i) for i in (0, 1)]), d.getchannel(2))
+        hist = mx.histogram()
+        match = 100.0 * sum(hist[: TOL + 1]) / max(1, sum(hist))
+        return mad, match, ImageStat.Stat(rc).mean[:3], ImageStat.Stat(cc).mean[:3]
+
+    mad, match, _, _ = stats((0, 0, w, h))
+    gr = ref.convert("L").filter(ImageFilter.FIND_EDGES)
+    gc = cand.convert("L").filter(ImageFilter.FIND_EDGES)
+    pr, pc = list(gr.getdata()), list(gc.getdata())
+    num = float(sum(a * b for a, b in zip(pr, pc)))
+    edge = _edge_similarity(0, 0, num, float(sum(a * a for a in pr)), float(sum(b * b for b in pc)))
+    zr = {}
+    for name, (y0, y1) in zones.items():
+        a, b = int(round(y0 * h)), int(round(y1 * h))
+        if b <= a:
+            continue
+        zr[name] = stats((0, a, w, b))
+    return mad, match, edge, zr
+
+
+def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
+          diff_png: Optional[str] = None) -> Dict[str, Any]:
+    if Image is None:
+        raise RuntimeError("Pillow is required (pip install pillow)")
+    ref = Image.open(ref_path).convert("RGB")
+    cand = Image.open(cand_path).convert("RGB")
+    matched = ref.size == cand.size
+    cand_cmp = cand if matched else cand.resize(ref.size, Image.Resampling.LANCZOS)
+    zones = load_zones(zones_path)
+    backend = "numpy" if np is not None else "pillow"
+    mad, match, edge, zr = (compute_np if np is not None else compute_pil)(ref, cand_cmp, zones)
+    zones_out: Dict[str, Any] = {}
+    for name, (zmad, zmatch, rm, cm) in zr.items():
+        rm = [float(x) for x in rm]
+        cm = [float(x) for x in cm]
+        zones_out[name] = {
+            "band": zones[name],
+            "rgb_similarity_pct": round(100.0 * (1 - zmad / 255.0), 4),
+            "pixel_match_within_tol_pct": round(float(zmatch), 4),
+            "mean_abs_rgb_diff": round(float(zmad), 4),
+            "ref_mean_rgb": [round(x, 2) for x in rm],
+            "cand_mean_rgb": [round(x, 2) for x in cm],
+            "mean_rgb_delta": round(math.dist(rm, cm), 4),
+        }
+    worst = sorted(zones_out, key=lambda k: zones_out[k]["rgb_similarity_pct"])
+    if diff_png:
+        write_diff(ref, cand_cmp, diff_png)
+    return {
+        "reference_png": Path(ref_path).name,
+        "candidate_png": Path(cand_path).name,
+        "backend": backend,
+        "tolerance": TOL,
+        "reference_size": list(ref.size),
+        "candidate_size": list(cand.size),
+        "resolution_matched": matched,
+        "resized_for_comparison": not matched,
+        "mean_abs_rgb_diff": round(float(mad), 4),
+        "rgb_similarity_pct": round(100.0 * (1 - mad / 255.0), 4),
+        "pixel_match_within_tol_pct": round(float(match), 4),
+        "edge_similarity_pct": round(float(edge), 4),
+        "zones": zones_out,
+        "worst_zones": [{"zone": k, "rgb_similarity_pct": zones_out[k]["rgb_similarity_pct"]} for k in worst],
+    }
+
+
+def write_diff(ref, cand, path: str) -> None:
+    d = ImageChops.difference(ref, cand)
+    amp = d.point(lambda v: min(255, v * 4))
+    w, h = ref.size
+    sheet = Image.new("RGB", (w * 3, h))
+    sheet.paste(ref, (0, 0))
+    sheet.paste(cand, (w, 0))
+    sheet.paste(amp, (2 * w, 0))
+    out = Path(path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(out)
+
+
+def to_markdown(r: Dict[str, Any]) -> str:
+    L = ["# Visual Screenshot Parity Audit", "",
+         f"- Reference: `{r['reference_png']}` {r['reference_size']}",
+         f"- Candidate: `{r['candidate_png']}` {r['candidate_size']} (resized: {r['resized_for_comparison']})",
+         f"- Backend: {r['backend']}",
+         f"- mean_abs_rgb_diff: {r['mean_abs_rgb_diff']}",
+         f"- rgb_similarity_pct: {r['rgb_similarity_pct']}",
+         f"- pixel_match_within_tol_pct: {r['pixel_match_within_tol_pct']}",
+         f"- edge_similarity_pct: {r['edge_similarity_pct']}", "",
+         "| zone | rgb_sim % | match % | mad | ref mean RGB | cand mean RGB | delta |",
+         "|---|---|---|---|---|---|---|"]
+    for k, z in r["zones"].items():
+        L.append(f"| {k} | {z['rgb_similarity_pct']} | {z['pixel_match_within_tol_pct']} | "
+                 f"{z['mean_abs_rgb_diff']} | {z['ref_mean_rgb']} | {z['cand_mean_rgb']} | {z['mean_rgb_delta']} |")
+    L += ["", "Worst zones: " + ", ".join(f"{w['zone']} ({w['rgb_similarity_pct']})" for w in r["worst_zones"]), ""]
+    return "\n".join(L)
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    p = argparse.ArgumentParser(description="Generic visual screenshot parity auditor.")
+    p.add_argument("--reference-png", required=True)
+    p.add_argument("--candidate-png", required=True)
+    p.add_argument("--zones-json")
+    p.add_argument("--output-json", required=True)
+    p.add_argument("--output-md")
+    p.add_argument("--output-diff-png")
+    a = p.parse_args(argv)
+    try:
+        report = audit(a.reference_png, a.candidate_png, a.zones_json, a.output_diff_png)
+    except Exception as exc:  # noqa: BLE001
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    out = Path(a.output_json)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    md = to_markdown(report)
+    if a.output_md:
+        Path(a.output_md).parent.mkdir(parents=True, exist_ok=True)
+        Path(a.output_md).write_text(md, encoding="utf-8")
+    print(md)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

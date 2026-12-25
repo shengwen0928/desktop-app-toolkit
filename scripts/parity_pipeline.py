@@ -104,6 +104,14 @@ def main() -> int:
                      help="Optional reference AcceleratorRoot.cui XML forwarded to menu-shortcut-parity-auditor.")
     six.add_argument("--menu-shortcut-report", type=Path, default=None,
                      help="Pre-built menu-shortcut-parity-auditor JSON report (used when --menu-files is not given).")
+    six.add_argument("--visual-ref-png", type=Path, default=None,
+                     help="Reference (target app) screenshot PNG for visual-parity-auditor (13th dimension; needs --visual-cand-png).")
+    six.add_argument("--visual-cand-png", type=Path, default=None,
+                     help="Candidate (our app) screenshot PNG for visual-parity-auditor.")
+    six.add_argument("--visual-zones-json", type=Path, default=None,
+                     help="Optional zones JSON forwarded to visual-parity-auditor --zones-json.")
+    six.add_argument("--visual-report", type=Path, default=None,
+                     help="Pre-built visual-parity-auditor JSON report (used when --visual-ref-png/--visual-cand-png are not given).")
     six.add_argument("--layout-canvas-width", type=float, default=700.0)
     six.add_argument("--layout-canvas-height", type=float, default=560.0)
     six.add_argument("--report-prefix", default="",
@@ -316,6 +324,22 @@ def main() -> int:
         dash_args += ["--menu-shortcut-report", str(menu_report)]
     elif args.menu_shortcut_report is not None:
         dash_args += ["--menu-shortcut-report", str(args.menu_shortcut_report.resolve(strict=True))]
+
+    if args.visual_ref_png is not None and args.visual_cand_png is not None and args.visual_report is None:
+        visual_report = rep / f"{pre}visual_parity.json"
+        visual_args = [
+            "--reference-png", str(args.visual_ref_png.resolve(strict=True)),
+            "--candidate-png", str(args.visual_cand_png.resolve(strict=True)),
+            "--output-json", str(visual_report),
+        ]
+        if args.visual_zones_json is not None:
+            visual_args += ["--zones-json", str(args.visual_zones_json.resolve(strict=True))]
+        _run_step(toolkit_py, "visual-parity-auditor", visual_args)
+        dash_args += ["--visual-report", str(visual_report)]
+    elif args.visual_report is not None:
+        dash_args += ["--visual-report", str(args.visual_report.resolve(strict=True))]
+    elif (args.visual_ref_png is None) != (args.visual_cand_png is None):
+        parser.error("--visual-ref-png and --visual-cand-png must be given together")
 
     if len(dash_args) > 2 or args.baseline_dashboard is not None:
         dash_args += ["--output-json", str(rep / f"{pre}parity_dashboard.json"),
