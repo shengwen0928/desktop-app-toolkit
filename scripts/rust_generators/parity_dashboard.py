@@ -175,6 +175,10 @@ def _extract_dialogs(data: Dict[str, Any]) -> Dict[str, Any]:
         "handled_buttons": handled_buttons,
         "unwired_buttons": unwired_buttons,
     }
+    if "total_handled_interactive_controls" in data and data["total_handled_interactive_controls"] is not None:
+        out["handled_interactive_controls"] = _require_int(data, "total_handled_interactive_controls", label)
+    if "total_unwired_interactive_controls" in data and data["total_unwired_interactive_controls"] is not None:
+        out["unwired_interactive_controls"] = _require_int(data, "total_unwired_interactive_controls", label)
     if "closed_controls_since_baseline" in data and data["closed_controls_since_baseline"] is not None:
         out["closed_controls_since_baseline"] = _require_int(data, "closed_controls_since_baseline", label)
     if "closed_buttons_since_baseline" in data and data["closed_buttons_since_baseline"] is not None:
@@ -306,9 +310,15 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
             if "closed_controls_since_baseline" in d
             else ""
         )
+        inter_s = ""
+        if "handled_interactive_controls" in d and "unwired_interactive_controls" in d:
+            hi = d["handled_interactive_controls"]
+            ti = hi + d["unwired_interactive_controls"]
+            ipct = round((hi / ti) * 100.0, 1) if ti else 0.0
+            inter_s = f"interactive={hi}/{ti} ({ipct}%), "
         lines.append(
             f"| Dialog Controls | {d['handled_controls']}/{d['total_controls']} ({d['wired_pct']}%) | "
-            f"buttons={d['handled_buttons']}/{d['handled_buttons'] + d['unwired_buttons']}, unwired_controls={d['unwired_controls']}{delta_s} |"
+            f"{inter_s}buttons={d['handled_buttons']}/{d['handled_buttons'] + d['unwired_buttons']}, unwired_controls={d['unwired_controls']}{delta_s} |"
         )
     if "engine_stubs" in sec:
         st = sec["engine_stubs"]
