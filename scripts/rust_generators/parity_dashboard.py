@@ -233,6 +233,19 @@ def _extract_dialogs(data: Dict[str, Any]) -> Dict[str, Any]:
                 raise ValueError(f"dialog.unwired_interactive_by_group.{grp} must be an object")
             igroups[str(grp)] = _require_int(info, "interactive_control_count", f"dialog.unwired_interactive_by_group.{grp}")
         out["unwired_interactive_by_group"] = igroups
+    uii = data.get("unwired_interactive_items")
+    sample: List[Dict[str, Any]] = []
+    if isinstance(uii, list):
+        for e in uii[:5]:
+            if isinstance(e, dict) and isinstance(e.get("file"), str):
+                line = e.get("line")
+                sample.append({
+                    "id": str(e.get("id", "")),
+                    "kind": str(e.get("kind", "")),
+                    "file": e["file"],
+                    "line": line if isinstance(line, int) and not isinstance(line, bool) else 0,
+                })
+    out["unwired_interactive_sample"] = sample
     tf = data.get("top_files")
     if isinstance(tf, list):
         files = [
@@ -602,6 +615,14 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
         top_groups = sorted(sec["dialog_bindings"]["unwired_by_group"].items(), key=lambda kv: (-kv[1], kv[0]))[:5]
         action_lines.append(
             "- **Top unwired dialog groups**: " + ", ".join(f"`{_escape_md_cell(k)}` ({v})" for k, v in top_groups)
+        )
+    if "dialog_bindings" in sec and sec["dialog_bindings"].get("unwired_interactive_sample"):
+        action_lines.append(
+            "- **Next unwired interactive controls**: "
+            + ", ".join(
+                f"`{_escape_md_cell(s['id'])}` ({_escape_md_cell(s['kind'])}, {_escape_md_cell(s['file'])}:{s['line']})"
+                for s in sec["dialog_bindings"]["unwired_interactive_sample"]
+            )
         )
     if "dialog_bindings" in sec and len(sec["dialog_bindings"].get("top_files", [])) > 1:
         action_lines.append(
