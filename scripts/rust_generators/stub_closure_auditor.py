@@ -26,6 +26,29 @@ DEFAULT_PATTERNS = [
     ("rust_unimplemented_macro", re.compile(r"\bunimplemented!\s*\(")),
 ]
 
+# Honest partial implementations: core logic exists but an honest boundary
+# marker says rendering / application / wiring is still missing. Tracked
+# separately so hard-stub totals (and their regression gates) stay unchanged.
+PARTIAL_PATTERNS = [
+    ("unrendered_overlay", re.compile(r"[\"']?\brendered[\"']?\s*:\s*false\b", re.IGNORECASE)),
+    (
+        "unapplied_geometry_modifier",
+        re.compile(
+            r"[\"']?\b[A-Za-z]*applied[\"']?\s*:\s*false\b|not\s+yet\s+applied",
+            re.IGNORECASE,
+        ),
+    ),
+    ("approximation", re.compile(r"\bapproximation\b|\bapproximated\b", re.IGNORECASE)),
+    (
+        "not_yet_wired_note",
+        re.compile(r"not\s+yet\s+(?:wired|hooked(?:\s+up)?|connected|integrated|implemented)", re.IGNORECASE),
+    ),
+]
+
+# JSON metadata `"note": "..."` lines explain honest partial boundaries on
+# working commands rather than hard unimplemented stubs that refuse execution.
+JSON_NOTE_RE = re.compile(r'^\s*["\']note["\']\s*:', re.IGNORECASE)
+
 FN_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)")
 CODE_EXTS = {".rs", ".py", ".ts", ".tsx", ".js", ".cpp", ".cc", ".c", ".h", ".hpp", ".cs"}
 
@@ -78,9 +101,18 @@ def strip_comments(line: str, ext: str, in_block_comment: bool) -> tuple[str, bo
 
 
 def scan_directory(source_dir: Path, include_tests: bool, exclude_dirs: List[str]) -> List[Dict[str, Any]]:
+    """Hard-stub findings only (backward-compatible API)."""
+    return scan_all(source_dir, include_tests, exclude_dirs)[0]
+
+
+def scan_all(
+    source_dir: Path, include_tests: bool, exclude_dirs: List[str]
+) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Return (hard_stub_findings, honest_partial_findings)."""
     findings: List[Dict[str, Any]] = []
+    partials: List[Dict[str, Any]] = []
     if not source_dir.exists():
-        return findings
+        return findings, partials
     exclude_set = {d.strip().strip("/\\").lower() for d in exclude_dirs if d.strip()}
     files = [source_dir] if source_dir.is_file() else sorted(source_dir.rglob("*"))
     for f in files:
@@ -139,19 +171,37 @@ def scan_directory(source_dir: Path, include_tests: bool, exclude_dirs: List[str
             m_fn = FN_RE.match(code)
             if m_fn:
                 current_fn = m_fn.group(1)
-            for kind, pat in DEFAULT_PATTERNS:
-                if pat.search(code):
-                    findings.append(
+            hard_hit = False
+            if not JSON_NOTE_RE.match(stripped):
+                for kind, pat in DEFAULT_PATTERNS:
+                    if pat.search(code):
+                        findings.append(
+                            {
+                                "file": rel,
+                                "line": idx,
+                                "function": current_fn,
+                                "kind": kind,
+                                "snippet": stripped[:180],
+                            }
+                        )
+                        hard_hit = True
+                        break
+            if hard_hit:
+                continue
+            # Partial markers are often honest notes in comments, so match the raw line.
+            for kind, pat in PARTIAL_PATTERNS:
+                if pat.search(line):
+                    partials.append(
                         {
                             "file": rel,
                             "line": idx,
                             "function": current_fn,
                             "kind": kind,
-                            "snippet": stripped[:180],
+                            "snippet": line.strip()[:180],
                         }
                     )
                     break
-    return findings
+    return findings, partials
 
 
 def build_action_plan(findings: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -183,6 +233,7 @@ def main(argv: List[str] | None = None) -> int:
     parser.add_argument("--emit-action-plan", action="store_true", help="Include per-file module action plan in the JSON report.")
     parser.add_argument("--fail-on-regression", action="store_true", help="Exit 1 if total_stubs increases compared to --baseline.")
     parser.add_argument("--output-report", default="", help="Optional JSON report output path.")
+    parser.add_argument("--no-partial", action="store_true", help="Disable honest partial-implementation tracking.")
     args = parser.parse_args(argv)
 
     if args.fail_on_regression and not args.baseline:
@@ -190,7 +241,7 @@ def main(argv: List[str] | None = None) -> int:
         return 2
 
     source_dir = Path(args.source_dir)
-    findings = scan_directory(source_dir, include_tests=args.include_tests, exclude_dirs=args.exclude_dirs)
+    findings, partials = scan_all(source_dir, include_tests=args.include_tests, exclude_dirs=args.exclude_dirs)
     by_kind = Counter(item["kind"] for item in findings)
     by_file = Counter(item["file"] for item in findings)
 
@@ -214,6 +265,13 @@ def main(argv: List[str] | None = None) -> int:
         }
         for item in findings
     ]
+    if not args.no_partial:
+        partial_by_kind = Counter(item["kind"] for item in partials)
+        partial_by_file = Counter(item["file"] for item in partials)
+        report["partial_impl_count"] = len(partials)
+        report["partial_by_kind"] = dict(sorted(partial_by_kind.items()))
+        report["partial_top_files"] = [{"file": k, "count": v} for k, v in partial_by_file.most_common(10)]
+        report["partial_findings"] = partials
     if args.emit_action_plan:
         report["stubs_by_module"] = build_action_plan(findings)
 

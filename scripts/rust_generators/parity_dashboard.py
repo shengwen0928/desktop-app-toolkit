@@ -247,6 +247,22 @@ def _extract_dialogs(data: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def _extract_stubs_partial(data: Dict[str, Any]) -> Dict[str, Any]:
+    """Wave 18: honest partial-implementation stats (optional, backward compatible)."""
+    pc = data.get("partial_impl_count")
+    pc = pc if isinstance(pc, int) and not isinstance(pc, bool) else 0
+    pk = data.get("partial_by_kind")
+    pk = dict(pk) if isinstance(pk, dict) else {}
+    ptf = data.get("partial_top_files")
+    files = [
+        {"file": str(e["file"]), "count": e["count"]}
+        for e in (ptf[:10] if isinstance(ptf, list) else [])
+        if isinstance(e, dict) and isinstance(e.get("file"), str)
+        and isinstance(e.get("count"), int) and not isinstance(e.get("count"), bool)
+    ]
+    return {"partial_impl_count": pc, "partial_by_kind": pk, "partial_top_files": files}
+
+
 def _extract_stubs(data: Dict[str, Any]) -> Dict[str, Any]:
     label = "stub"
     out: Dict[str, Any] = {
@@ -265,6 +281,7 @@ def _extract_stubs(data: Dict[str, Any]) -> Dict[str, Any]:
         ]
         if files:
             out["top_files"] = files
+    out.update(_extract_stubs_partial(data))
     return out
 
 
@@ -524,6 +541,8 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
     if "engine_stubs" in sec:
         st = sec["engine_stubs"]
         by_kind_cell = _escape_md_cell(json.dumps(st["by_kind"], ensure_ascii=False))
+        if st.get("partial_impl_count", 0) > 0:
+            by_kind_cell += f", partial={st['partial_impl_count']}"
         lines.append(f"| Engine Stubs | {st['total_stubs']} remaining | {by_kind_cell} |")
     if "icon_parity" in sec:
         ic = sec["icon_parity"]
