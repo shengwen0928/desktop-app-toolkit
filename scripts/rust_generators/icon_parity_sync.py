@@ -45,6 +45,57 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+try:  # Optional: pixel dimensions need Pillow; SHA-256 parity works without it.
+    from PIL import Image as _PILImage  # type: ignore
+except Exception:  # pragma: no cover - depends on environment
+    _PILImage = None
+
+
+def image_size(path: Path):
+    """Return (width, height) or None when Pillow is missing or the file is unreadable."""
+    if _PILImage is None:
+        return None
+    try:
+        with _PILImage.open(path) as im:
+            return [int(im.size[0]), int(im.size[1])]
+    except Exception:
+        return None
+
+
+def compare_pixel_parity(
+    themes: Dict[str, Tuple[Dict[str, Path], Dict[str, Path]]],
+) -> Dict[str, object]:
+    """Compare same-named files (case-insensitive) between target and unpacked per theme."""
+    exact_matches = 0
+    byte_mismatches = 0
+    dim_mismatches: List[Dict[str, object]] = []
+    dim_total = 0
+    compared = 0
+    for theme, (t_exact, u_exact) in themes.items():
+        for name in sorted(set(t_exact) & set(u_exact)):
+            t_path, u_path = t_exact[name], u_exact[name]
+            compared += 1
+            if sha256_file(t_path) == sha256_file(u_path):
+                exact_matches += 1
+            else:
+                byte_mismatches += 1
+            ts, us = image_size(t_path), image_size(u_path)
+            if ts is not None and us is not None and ts != us:
+                dim_total += 1
+                if len(dim_mismatches) < 30:
+                    dim_mismatches.append(
+                        {"theme": theme, "name": t_path.name, "target_size": ts, "unpacked_size": us}
+                    )
+    return {
+        "pixel_parity_compared": compared,
+        "exact_byte_matches": exact_matches,
+        "byte_mismatches_count": byte_mismatches,
+        "dimension_mismatches_count": dim_total,
+        "dimension_mismatches": dim_mismatches,
+        "dimension_check_available": _PILImage is not None,
+    }
+
+
 def index_icon_dir(folder: Path) -> Tuple[Dict[str, Path], Dict[str, Path]]:
     """Return (exact_name_lower -> Path, normalized_stem_upper -> Path)."""
     exact: Dict[str, Path] = {}
@@ -232,6 +283,11 @@ def main(argv: List[str] | None = None) -> int:
         "synced_count": len(synced_files),
         "synced_files": synced_files[:100],
     }
+    report.update(
+        compare_pixel_parity(
+            {"dark": (t_dark_exact, u_dark_exact), "light": (t_light_exact, u_light_exact)}
+        )
+    )
 
     text = json.dumps(report, ensure_ascii=False, indent=2)
     if args.report:

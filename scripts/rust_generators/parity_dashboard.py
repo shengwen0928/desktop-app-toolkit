@@ -139,6 +139,16 @@ def _extract_aliases(data: Dict[str, Any]) -> Dict[str, Any]:
         out["unresolved_by_domain"] = domains
         if domain_top_targets:
             out["unresolved_top_targets"] = domain_top_targets
+    mat = data.get("multi_alias_targets")
+    if isinstance(mat, list):
+        multi = [
+            {"target": str(e["target"]), "alias_count": e["alias_count"]}
+            for e in mat
+            if isinstance(e, dict) and isinstance(e.get("target"), str)
+            and isinstance(e.get("alias_count"), int) and not isinstance(e.get("alias_count"), bool)
+        ]
+        if multi:
+            out["multi_alias_targets"] = multi[:10]
     return out
 
 
@@ -164,6 +174,16 @@ def _extract_sysvars(data: Dict[str, Any]) -> Dict[str, Any]:
                 raise ValueError(f"sysvar.missing_by_domain.{dom} must be an object")
             domains[str(dom)] = _require_int(info, "count", f"sysvar.missing_by_domain.{dom}")
         out["missing_by_domain"] = domains
+    tmd = data.get("top_missing_by_domain")
+    if isinstance(tmd, dict):
+        samples: Dict[str, List[str]] = {}
+        for dom, items in tmd.items():
+            if isinstance(items, list):
+                names = [str(i["name"]) for i in items[:3] if isinstance(i, dict) and isinstance(i.get("name"), str)]
+                if names:
+                    samples[str(dom)] = names
+        if samples:
+            out["missing_sample_names"] = samples
     return out
 
 
@@ -216,10 +236,23 @@ def _extract_dialogs(data: Dict[str, Any]) -> Dict[str, Any]:
 
 def _extract_stubs(data: Dict[str, Any]) -> Dict[str, Any]:
     label = "stub"
-    return {
+    out: Dict[str, Any] = {
         "total_stubs": _require_int(data, "total_stubs", label),
         "by_kind": _require_dict(data, "by_kind", label),
     }
+    tf = data.get("top_files")
+    if not isinstance(tf, list):
+        tf = data.get("stubs_by_file")
+    if isinstance(tf, list):
+        files = [
+            {"file": str(e["file"]), "count": e["count"]}
+            for e in tf[:10]
+            if isinstance(e, dict) and isinstance(e.get("file"), str)
+            and isinstance(e.get("count"), int) and not isinstance(e.get("count"), bool)
+        ]
+        if files:
+            out["top_files"] = files
+    return out
 
 
 def _collect_regressions(data: Dict[str, Any], label: str) -> List[str]:
@@ -371,8 +404,22 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
         action_lines.append("- **Top unresolved alias domains**: " + ", ".join(_fmt_dom(k, v) for k, v in top_domains))
     if "system_variables" in sec and sec["system_variables"].get("missing_by_domain"):
         top_sys = sorted(sec["system_variables"]["missing_by_domain"].items(), key=lambda kv: (-kv[1], kv[0]))[:5]
+        samp = sec["system_variables"].get("missing_sample_names", {})
+        def _fmt_sys(k: str, v: int) -> str:
+            names = samp.get(k)
+            if names:
+                return f"`{_escape_md_cell(k)}` ({v}: {', '.join(_escape_md_cell(x) for x in names)})"
+            return f"`{_escape_md_cell(k)}` ({v})"
+        action_lines.append("- **Top missing sysvar domains**: " + ", ".join(_fmt_sys(k, v) for k, v in top_sys))
+    if "command_aliases" in sec and sec["command_aliases"].get("multi_alias_targets"):
         action_lines.append(
-            "- **Top missing sysvar domains**: " + ", ".join(f"`{_escape_md_cell(k)}` ({v})" for k, v in top_sys)
+            "- **Top multi-alias targets**: "
+            + ", ".join(f"`{_escape_md_cell(e['target'])}` ({e['alias_count']})" for e in sec["command_aliases"]["multi_alias_targets"][:5])
+        )
+    if "engine_stubs" in sec and sec["engine_stubs"].get("top_files"):
+        action_lines.append(
+            "- **Top stub files**: "
+            + ", ".join(f"`{_escape_md_cell(e['file'])}` ({e['count']})" for e in sec["engine_stubs"]["top_files"][:5])
         )
     if action_lines:
         lines.extend(["", "## Action Plan", ""] + action_lines)

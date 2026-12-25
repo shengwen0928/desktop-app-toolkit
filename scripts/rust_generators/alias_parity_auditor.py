@@ -418,6 +418,27 @@ def build_unresolved_action_plan(unresolved: List[Dict[str, str]]) -> Dict[str, 
     return summary
 
 
+def build_multi_alias_targets(unresolved: List[Dict[str, str]], min_aliases: int = 2) -> List[Dict[str, Any]]:
+    """Unresolved canonical targets that unlock at least ``min_aliases`` aliases (best ROI first)."""
+    groups: Dict[str, List[str]] = {}
+    for row in unresolved:
+        t = str(row.get("target", "")).upper()
+        if t:
+            groups.setdefault(t, []).append(str(row.get("alias", "")))
+    out: List[Dict[str, Any]] = []
+    for t, names in groups.items():
+        uniq = sorted(set(names))
+        if len(uniq) >= min_aliases:
+            out.append({
+                "target": t,
+                "alias_count": len(uniq),
+                "aliases": uniq,
+                "domain": classify_unresolved_target(t),
+            })
+    out.sort(key=lambda e: (-e["alias_count"], e["target"]))
+    return out
+
+
 def audit_aliases(
     alias_file: Path,
     commands_json: Optional[Path] = None,
@@ -474,6 +495,7 @@ def audit_aliases(
         "resolved_ui": resolved_ui,
         "resolved_sysvar": resolved_sysvar,
         "unresolved_sample": unresolved[:40],
+        "multi_alias_targets": build_multi_alias_targets(unresolved),
     }
     if emit_action_plan:
         report["unresolved_by_domain"] = build_unresolved_action_plan(unresolved)

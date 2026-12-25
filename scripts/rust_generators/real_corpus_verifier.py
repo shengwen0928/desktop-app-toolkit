@@ -29,6 +29,7 @@ import sys
 import tempfile
 import time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -72,8 +73,27 @@ def _unquote_token(token: str) -> str:
     return token
 
 
+def _absolutize_executable(tokens: List[str]) -> List[str]:
+    """Resolve a relative first executable token (e.g. ``target/debug/tool.exe``) to an absolute
+    path when it names an existing file relative to the caller's cwd, so a changed child cwd
+    (temp/preserved tree) never yields spawn_error. Bare command names (PATH lookups) are untouched."""
+    if not tokens:
+        return tokens
+    exe = _unquote_token(tokens[0])
+    if not exe or "{" in exe or Path(exe).is_absolute() or ("/" not in exe and "\\" not in exe):
+        return tokens
+    candidates = [exe]
+    if os.name == "nt" and not Path(exe).suffix:
+        candidates.append(exe + ".exe")
+    for cand in candidates:
+        p = Path(cand)
+        if p.is_file():
+            return [str(p.resolve())] + tokens[1:]
+    return tokens
+
+
 def run_template(template: str, mapping: Dict[str, str], timeout_s: float) -> Dict[str, Any]:
-    tokens = shlex.split(template, posix=False)
+    tokens = _absolutize_executable(shlex.split(template, posix=False))
     cmd = [_substitute_placeholders(_unquote_token(tok), mapping) for tok in tokens]
     t0 = time.perf_counter()
     try:
@@ -302,8 +322,10 @@ def verify_corpus(
     ignore_json_keys: Optional[List[str]] = None,
     preserve_tree: bool = False,
     float_rtol: float = 1e-15,
+    workers: int = 1,
 ) -> Dict[str, Any]:
-    files = discover_files(corpus_dir, extensions, max_files)
+    workers = max(1, int(workers))
+    files =discover_files(corpus_dir, extensions, max_files)
     results: List[Dict[str, Any]] = []
     failure_counts: Counter[str] = Counter()
     drift_key_counts: Counter[str] = Counter()
@@ -326,7 +348,12 @@ def verify_corpus(
         if preserve_tree and roundtrip_cmd and corpus_dir.is_dir():
             mirror_root = tmp_root / "mirror"
             mirror_copy_fallbacks = _stage_mirrored_tree(corpus_dir, mirror_root)
-        for idx, fpath in enumerate(files):
+        def process(idx: int, fpath: Path) -> Any:
+            # Per-file worker: touches only its own local counters (merged later in file order)
+            # and writes to temp paths keyed by the unique file index, so workers never collide.
+            st: Counter[str] = Counter()
+            failure_counts: Counter[str] = Counter()
+            drift_key_counts: Counter[str] = Counter()
             rel = fpath.name if corpus_dir.is_file() else fpath.relative_to(corpus_dir).as_posix()
             insp = run_template(inspect_cmd, {"file": str(fpath)}, timeout_s)
             entry: Dict[str, Any] = {
@@ -338,7 +365,7 @@ def verify_corpus(
                 "inspect_failure_kind": insp["failure_kind"],
             }
             if insp["ok"]:
-                inspect_passed += 1
+                st["inspect_passed"] += 1
                 parsed = parse_json_if_possible(insp["stdout"])
                 if parsed is not None:
                     entry["inspect_json"] = parsed
@@ -349,7 +376,7 @@ def verify_corpus(
                 entry["inspect_stderr_tail"] = (insp["stderr"] or insp["stdout"])[-400:]
 
             if roundtrip_cmd and insp["ok"]:
-                roundtrip_attempted += 1
+                st["roundtrip_attempted"] += 1
                 out_ext = roundtrip_ext if roundtrip_ext else fpath.suffix
                 if out_ext and not out_ext.startswith("."):
                     out_ext = f".{out_ext}"
@@ -374,7 +401,7 @@ def verify_corpus(
                     entry["reopen_ok"] = reinsp["ok"]
                     entry["reopen_ms"] = reinsp["elapsed_ms"]
                     if reinsp["ok"]:
-                        roundtrip_passed += 1
+                        st["roundtrip_passed"] += 1
                         re_json = parse_json_if_possible(reinsp["stdout"])
                         if re_json is not None and isinstance(entry.get("inspect_json"), dict):
                             entry["reopen_json"] = re_json
@@ -387,23 +414,23 @@ def verify_corpus(
                                 eff_ignore.add("title")
                             drift = compute_json_drift(entry["inspect_json"], re_json, eff_ignore, float_rtol=float_rtol)
                             if drift:
-                                roundtrip_drifted_files += 1
+                                st["roundtrip_drifted_files"] += 1
                                 is_order_only = all(
                                     isinstance(v, dict) and v.get("order_only_change") is True
                                     for v in drift.values()
                                 )
                                 if is_order_only:
-                                    roundtrip_order_only_drifted += 1
+                                    st["roundtrip_order_only_drifted"] += 1
                                 else:
-                                    roundtrip_substantive_drifted += 1
+                                    st["roundtrip_substantive_drifted"] += 1
                                 entry["roundtrip_drift"] = drift
                                 entry["roundtrip_order_only"] = is_order_only
                                 for dk in drift:
                                     drift_key_counts[dk] += 1
                             else:
-                                roundtrip_lossless += 1
+                                st["roundtrip_lossless"] += 1
                         else:
-                            roundtrip_unverified += 1
+                            st["roundtrip_unverified"] += 1
                             entry["roundtrip_unverified"] = True
                     else:
                         fk = reinsp["failure_kind"] or "reopen_failed"
@@ -411,7 +438,27 @@ def verify_corpus(
                         entry["reopen_stderr_tail"] = (reinsp["stderr"] or reinsp["stdout"])[-400:]
                         failure_counts[f"reopen:{fk}"] += 1
 
+            return entry, st, failure_counts, drift_key_counts
+
+        workers = max(1, int(workers))
+        if workers == 1 or len(files) <= 1:
+            outcomes = [process(i, f) for i, f in enumerate(files)]
+        else:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                # pool.map preserves submission (sorted discovery) order => deterministic report.
+                outcomes = list(pool.map(lambda p: process(*p), enumerate(files)))
+        for entry, st, fc, dk in outcomes:
             results.append(entry)
+            failure_counts.update(fc)
+            drift_key_counts.update(dk)
+            inspect_passed += st["inspect_passed"]
+            roundtrip_passed += st["roundtrip_passed"]
+            roundtrip_attempted += st["roundtrip_attempted"]
+            roundtrip_lossless += st["roundtrip_lossless"]
+            roundtrip_drifted_files += st["roundtrip_drifted_files"]
+            roundtrip_order_only_drifted += st["roundtrip_order_only_drifted"]
+            roundtrip_substantive_drifted += st["roundtrip_substantive_drifted"]
+            roundtrip_unverified += st["roundtrip_unverified"]
 
     total = len(files)
     drifted_samples = [
@@ -421,6 +468,7 @@ def verify_corpus(
     ]
     return {
         "corpus_dir": str(corpus_dir),
+        "workers": workers,
         "total_files": total,
         "inspect_passed": inspect_passed,
         "inspect_failed": total - inspect_passed,
@@ -578,6 +626,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--ignore-json-keys", nargs="*", default=[], help="Extra top-level JSON keys to ignore during round-trip drift comparison.")
     parser.add_argument("--preserve-tree", action="store_true", help="Mirror corpus directory tree so relative XREF/linked sibling files resolve during round-trip reopen.")
     parser.add_argument("--float-rtol", type=float, default=1e-15, help="Relative float tolerance for drift comparison (0 for exact match).")
+    parser.add_argument("--workers", type=int, default=1, help="Parallel worker threads for per-file verification (default 1, clamped to >= 1).")
     parser.add_argument("--baseline", default="", help="Optional previous real-corpus-verifier JSON report to compute progress/regression deltas.")
     parser.add_argument("--fail-on-regression", action="store_true", help="Exit 1 if any baseline regression occurs (requires --baseline).")
     parser.add_argument("--fail-on-failures", action="store_true", help="Exit 1 if any inspect or round-trip command fails.")
@@ -613,6 +662,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         ignore_json_keys=args.ignore_json_keys,
         preserve_tree=args.preserve_tree,
         float_rtol=args.float_rtol,
+        workers=max(1, args.workers),
     )
     if baseline_data is not None:
         try:
