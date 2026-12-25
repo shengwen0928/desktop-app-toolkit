@@ -496,6 +496,27 @@ def _extract_layout(data: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _extract_theme(data: Dict[str, Any]) -> Dict[str, Any]:
+    """Theme colour/contrast metrics from a ``theme-parity-auditor`` report ``summary``."""
+    label = "theme"
+    summ = data.get("summary")
+    if not isinstance(summ, dict):
+        raise ValueError("theme report missing 'summary' object")
+    themes = summ.get("themes_detected")
+    if not isinstance(themes, list) or not all(isinstance(x, str) for x in themes):
+        raise ValueError("theme.themes_detected must be a list of strings")
+    return {
+        "themes_detected": list(themes),
+        "dark_tokens": _require_int(summ, "dark_tokens", label),
+        "light_tokens": _require_int(summ, "light_tokens", label),
+        "theme_symmetry_pct": _require_float(summ, "theme_symmetry_pct", label),
+        "contrast_pairs_checked": _require_int(summ, "contrast_pairs_checked", label),
+        "contrast_pairs_passed": _require_int(summ, "contrast_pairs_passed", label),
+        "contrast_pass_pct": _require_float(summ, "contrast_pass_pct", label),
+        "failing_pairs_count": _require_int(summ, "failing_pairs_count", label),
+    }
+
+
 def _collect_regressions(data: Dict[str, Any], label: str) -> List[str]:
     regs = data.get("regressions")
     if regs is None:
@@ -519,6 +540,8 @@ _BASELINE_RULES = (
     ("i18n_parity", "missing_keys_count", "up_bad"),
     ("ui_layout_geometry", "out_of_bounds_count", "up_bad"),
     ("ui_layout_geometry", "overlap_count", "up_bad"),
+    ("theme_parity", "failing_pairs_count", "up_bad"),
+    ("theme_parity", "theme_symmetry_pct", "down_bad"),
 )
 
 
@@ -554,6 +577,7 @@ def build_dashboard(
     i18n_report: Optional[Path] = None,
     full_ui_dialog_report: Optional[Path] = None,
     layout_report: Optional[Path] = None,
+    theme_report: Optional[Path] = None,
 ) -> Dict[str, Any]:
     sections: Dict[str, Any] = {}
     regressions: List[str] = []
@@ -593,8 +617,12 @@ def build_dashboard(
         d = _load_json_object(layout_report, "layout")
         sections["ui_layout_geometry"] = _extract_layout(d)
         regressions.extend(_collect_regressions(d, "ui_layout_geometry"))
+    if theme_report is not None:
+        d = _load_json_object(theme_report, "theme")
+        sections["theme_parity"] = _extract_theme(d)
+        regressions.extend(_collect_regressions(d, "theme_parity"))
     if not sections:
-        raise ValueError("At least one report input (--corpus-report, --alias-report, --sysvar-report, --dialog-report, --stub-report, --icon-report, --i18n-report, or --layout-report) is required")
+        raise ValueError("At least one report input (--corpus-report, --alias-report, --sysvar-report, --dialog-report, --stub-report, --icon-report, --i18n-report, --layout-report, or --theme-report) is required")
     out: Dict[str, Any] = {
         "app_name": app_name,
         "dimensions_reported": len(sections),
@@ -742,7 +770,20 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
             f"| tabs={lg['tabs_scanned']}, groups={lg['total_groups']}, "
             f"out_of_bounds={lg['out_of_bounds_count']}, overlaps={lg['overlap_count']}{tabs_ref} |"
         )
+    if "theme_parity" in sec:
+        th = sec["theme_parity"]
+        lines.append(
+            f"| Theme & Contrast | {th['contrast_pairs_passed']}/{th['contrast_pairs_checked']} contrast pass ({th['contrast_pass_pct']}%) "
+            f"| symmetry={th['theme_symmetry_pct']}% (dark={th['dark_tokens']}, light={th['light_tokens']}), "
+            f"failing={th['failing_pairs_count']} |"
+        )
     action_lines: List[str] = []
+    if "theme_parity" in sec and sec["theme_parity"]["failing_pairs_count"] > 0:
+        th = sec["theme_parity"]
+        action_lines.append(
+            f"- **Theme contrast failures**: {th['failing_pairs_count']} of {th['contrast_pairs_checked']} pairs "
+            f"below WCAG thresholds (adjust theme tokens)"
+        )
     if "ui_layout_geometry" in sec and (
         sec["ui_layout_geometry"]["out_of_bounds_count"] > 0 or sec["ui_layout_geometry"]["overlap_count"] > 0
     ):
@@ -870,6 +911,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--dialog-report", default="", help="JSON report from dialog-binding-auditor.")
     parser.add_argument("--full-ui-dialog-report", default=None, help="Optional dialog-binding-auditor --include-egui JSON covering the whole UI codebase.")
     parser.add_argument("--layout-report", default=None, help="Optional JSON report from ui-layout-parity-auditor (9th dimension).")
+    parser.add_argument("--theme-report", default=None, help="Optional JSON report from theme-parity-auditor (10th dimension).")
     parser.add_argument("--stub-report", default="", help="JSON report from stub-closure-auditor.")
     parser.add_argument("--icon-report", default="", help="Optional JSON report from icon-parity-sync (6th dimension).")
     parser.add_argument("--i18n-report", default="", help="Optional JSON report from asset-i18n-sync --audit-ui-dir (7th dimension).")
@@ -892,6 +934,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             i18n_report=Path(args.i18n_report) if args.i18n_report else None,
             full_ui_dialog_report=Path(args.full_ui_dialog_report) if args.full_ui_dialog_report else None,
             layout_report=Path(args.layout_report) if args.layout_report else None,
+            theme_report=Path(args.theme_report) if args.theme_report else None,
         )
     except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)

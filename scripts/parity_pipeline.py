@@ -82,6 +82,10 @@ def main() -> int:
                      help="Pre-built ui-layout-parity-auditor JSON report (used when --layout-source-dir is not given).")
     six.add_argument("--layout-reference-spec", type=Path, default=None,
                      help="Optional reference spec JSON forwarded to ui-layout-parity-auditor --reference-spec.")
+    six.add_argument("--theme-source-file", type=Path, default=None,
+                     help="Rust theme source file scanned by theme-parity-auditor; its report feeds the dashboard (10th dimension).")
+    six.add_argument("--theme-report", type=Path, default=None,
+                     help="Pre-built theme-parity-auditor JSON report (used when --theme-source-file is not given).")
     six.add_argument("--layout-canvas-width", type=float, default=700.0)
     six.add_argument("--layout-canvas-height", type=float, default=560.0)
     six.add_argument("--report-prefix", default="",
@@ -250,6 +254,16 @@ def main() -> int:
         dash_args += ["--layout-report", str(layout_report)]
     elif args.layout_report is not None:
         dash_args += ["--layout-report", str(args.layout_report.resolve(strict=True))]
+
+    if args.theme_source_file is not None:
+        theme_report = rep / f"{pre}theme_parity.json"
+        _run_step(toolkit_py, "theme-parity-auditor", [
+            "--source-file", str(args.theme_source_file.resolve(strict=True)),
+            "--output-report", str(theme_report),
+        ])
+        dash_args += ["--theme-report", str(theme_report)]
+    elif args.theme_report is not None:
+        dash_args += ["--theme-report", str(args.theme_report.resolve(strict=True))]
 
     if len(dash_args) > 2 or args.baseline_dashboard is not None:
         dash_args += ["--output-json", str(rep / f"{pre}parity_dashboard.json"),
