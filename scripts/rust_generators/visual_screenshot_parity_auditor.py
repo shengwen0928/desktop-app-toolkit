@@ -68,6 +68,14 @@ def _edge_similarity(a: float, b: float, num: float, da: float, db: float) -> fl
     return max(0.0, 100.0 * num / math.sqrt(da * db))
 
 
+MEDIAN_DELTA_THRESHOLD = 4.0
+MEAN_DELTA_THRESHOLD = 6.0
+
+
+def _hex(rgb) -> str:
+    return "#%02x%02x%02x" % tuple(max(0, min(255, int(v))) for v in rgb)
+
+
 def compute_np(ref: "Image.Image", cand: "Image.Image", zones):
     r = np.asarray(ref, dtype="int16")
     c = np.asarray(cand, dtype="int16")
@@ -80,9 +88,11 @@ def compute_np(ref: "Image.Image", cand: "Image.Image", zones):
         match = float((d.max(axis=2) <= TOL).mean() * 100.0)
         rm = r[sl].reshape(-1, 3).mean(axis=0)
         cm = c[sl].reshape(-1, 3).mean(axis=0)
-        return mad, match, rm, cm
+        rmed = np.median(r[sl].reshape(-1, 3), axis=0)
+        cmed = np.median(c[sl].reshape(-1, 3), axis=0)
+        return mad, match, rm, cm, rmed, cmed
 
-    mad, match, _, _ = stats(slice(None))
+    mad, match = stats(slice(None))[:2]
     er, ec = _gray_edges_np(r), _gray_edges_np(c)
     num = float((er * ec).sum())
     edge = _edge_similarity(0, 0, num, float((er * er).sum()), float((ec * ec).sum()))
@@ -105,9 +115,10 @@ def compute_pil(ref, cand, zones):
         mx = ImageChops.lighter(ImageChops.lighter(*[d.getchannel(i) for i in (0, 1)]), d.getchannel(2))
         hist = mx.histogram()
         match = 100.0 * sum(hist[: TOL + 1]) / max(1, sum(hist))
-        return mad, match, ImageStat.Stat(rc).mean[:3], ImageStat.Stat(cc).mean[:3]
+        return (mad, match, ImageStat.Stat(rc).mean[:3], ImageStat.Stat(cc).mean[:3],
+                ImageStat.Stat(rc).median[:3], ImageStat.Stat(cc).median[:3])
 
-    mad, match, _, _ = stats((0, 0, w, h))
+    mad, match = stats((0, 0, w, h))[:2]
     gr = ref.convert("L").filter(ImageFilter.FIND_EDGES)
     gc = cand.convert("L").filter(ImageFilter.FIND_EDGES)
     pr, pc = list(gr.getdata()), list(gc.getdata())
@@ -134,9 +145,11 @@ def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
     backend = "numpy" if np is not None else "pillow"
     mad, match, edge, zr = (compute_np if np is not None else compute_pil)(ref, cand_cmp, zones)
     zones_out: Dict[str, Any] = {}
-    for name, (zmad, zmatch, rm, cm) in zr.items():
+    for name, (zmad, zmatch, rm, cm, rmed, cmed) in zr.items():
         rm = [float(x) for x in rm]
         cm = [float(x) for x in cm]
+        rmed = [int(round(float(x))) for x in rmed]
+        cmed = [int(round(float(x))) for x in cmed]
         zones_out[name] = {
             "band": zones[name],
             "rgb_similarity_pct": round(100.0 * (1 - zmad / 255.0), 4),
@@ -145,7 +158,28 @@ def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
             "ref_mean_rgb": [round(x, 2) for x in rm],
             "cand_mean_rgb": [round(x, 2) for x in cm],
             "mean_rgb_delta": round(math.dist(rm, cm), 4),
+            "ref_median_rgb": rmed,
+            "ref_median_hex": _hex(rmed),
+            "cand_median_rgb": cmed,
+            "cand_median_hex": _hex(cmed),
+            "median_rgb_delta": round(math.dist(rmed, cmed), 4),
         }
+    suggestions = []
+    for name, z in zones_out.items():
+        if z["median_rgb_delta"] >= MEDIAN_DELTA_THRESHOLD or z["mean_rgb_delta"] >= MEAN_DELTA_THRESHOLD:
+            suggestions.append({
+                "zone": name,
+                "candidate_hex": z["cand_median_hex"],
+                "reference_hex": z["ref_median_hex"],
+                "median_rgb_delta": z["median_rgb_delta"],
+                "mean_rgb_delta": z["mean_rgb_delta"],
+                "recommendation": (
+                    f"Change the {name} background from {z['cand_median_hex']} to {z['ref_median_hex']}"
+                    if z["median_rgb_delta"] >= MEDIAN_DELTA_THRESHOLD else
+                    f"Background median matches ({z['ref_median_hex']}); the mean differs, so check "
+                    f"foreground content (icons, text, layout) in {name}"),
+            })
+    suggestions.sort(key=lambda x: (x["median_rgb_delta"], x["mean_rgb_delta"]), reverse=True)
     worst = sorted(zones_out, key=lambda k: zones_out[k]["rgb_similarity_pct"])
     if diff_png:
         write_diff(ref, cand_cmp, diff_png)
@@ -163,6 +197,7 @@ def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
         "pixel_match_within_tol_pct": round(float(match), 4),
         "edge_similarity_pct": round(float(edge), 4),
         "zones": zones_out,
+        "color_calibration_suggestions": suggestions,
         "worst_zones": [{"zone": k, "rgb_similarity_pct": zones_out[k]["rgb_similarity_pct"]} for k in worst],
     }
 
@@ -194,6 +229,14 @@ def to_markdown(r: Dict[str, Any]) -> str:
     for k, z in r["zones"].items():
         L.append(f"| {k} | {z['rgb_similarity_pct']} | {z['pixel_match_within_tol_pct']} | "
                  f"{z['mean_abs_rgb_diff']} | {z['ref_mean_rgb']} | {z['cand_mean_rgb']} | {z['mean_rgb_delta']} |")
+    L += ["", "## Color Calibration Suggestions", "",
+          "| Zone | Candidate Median Hex | Reference Median Hex | Median Delta | Mean Delta |",
+          "|---|---|---|---|---|"]
+    for sg in r.get("color_calibration_suggestions", []):
+        L.append(f"| {sg['zone']} | {sg['candidate_hex']} | {sg['reference_hex']} | "
+                 f"{sg['median_rgb_delta']} | {sg['mean_rgb_delta']} |")
+    if not r.get("color_calibration_suggestions"):
+        L.append("| (none) | | | | |")
     L += ["", "Worst zones: " + ", ".join(f"{w['zone']} ({w['rgb_similarity_pct']})" for w in r["worst_zones"]), ""]
     return "\n".join(L)
 
