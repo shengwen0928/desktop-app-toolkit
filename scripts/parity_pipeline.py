@@ -76,6 +76,12 @@ def main() -> int:
                      help="Whole-UI source dir scanned by dialog-binding-auditor --include-controls --include-egui; its report feeds the dashboard.")
     six.add_argument("--full-ui-dialog-report", type=Path, default=None,
                      help="Pre-built whole-UI dialog-binding-auditor JSON report (used when --full-ui-dialog-dir is not given).")
+    six.add_argument("--layout-source-dir", type=Path, default=None,
+                     help="UI source dir scanned by ui-layout-parity-auditor; its report feeds the dashboard (9th dimension).")
+    six.add_argument("--layout-report", type=Path, default=None,
+                     help="Pre-built ui-layout-parity-auditor JSON report (used when --layout-source-dir is not given).")
+    six.add_argument("--layout-canvas-width", type=float, default=700.0)
+    six.add_argument("--layout-canvas-height", type=float, default=560.0)
     six.add_argument("--report-prefix", default="",
                      help="Optional filename prefix for the i18n report and dashboard outputs.")
     six.add_argument("--app-name", default="Target App")
@@ -227,6 +233,18 @@ def main() -> int:
         dash_args += ["--full-ui-dialog-report", str(full_ui_report)]
     elif args.full_ui_dialog_report is not None:
         dash_args += ["--full-ui-dialog-report", str(args.full_ui_dialog_report.resolve(strict=True))]
+
+    if args.layout_source_dir is not None:
+        layout_report = rep / f"{pre}ui_layout.json"
+        _run_step(toolkit_py, "ui-layout-parity-auditor", [
+            "--source-dir", str(args.layout_source_dir.resolve(strict=True)),
+            "--canvas-width", str(args.layout_canvas_width),
+            "--canvas-height", str(args.layout_canvas_height),
+            "--output-report", str(layout_report),
+        ])
+        dash_args += ["--layout-report", str(layout_report)]
+    elif args.layout_report is not None:
+        dash_args += ["--layout-report", str(args.layout_report.resolve(strict=True))]
 
     if len(dash_args) > 2 or args.baseline_dashboard is not None:
         dash_args += ["--output-json", str(rep / f"{pre}parity_dashboard.json"),

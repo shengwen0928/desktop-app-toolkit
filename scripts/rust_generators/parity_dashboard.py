@@ -461,6 +461,22 @@ def _extract_i18n(data: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def _extract_layout(data: Dict[str, Any]) -> Dict[str, Any]:
+    """UI layout geometry metrics from a ``ui-layout-parity-auditor`` report ``summary``."""
+    label = "layout"
+    summ = data.get("summary")
+    if not isinstance(summ, dict):
+        raise ValueError("layout report missing 'summary' object")
+    return {
+        "tabs_scanned": _require_int(summ, "tabs_scanned", label),
+        "total_positioned_controls": _require_int(summ, "total_positioned_controls", label),
+        "total_groups": _require_int(summ, "total_groups", label),
+        "out_of_bounds_count": _require_int(summ, "out_of_bounds_count", label),
+        "overlap_count": _require_int(summ, "overlap_count", label),
+        "layout_clean_pct": _require_float(summ, "layout_clean_pct", label),
+    }
+
+
 def _collect_regressions(data: Dict[str, Any], label: str) -> List[str]:
     regs = data.get("regressions")
     if regs is None:
@@ -482,6 +498,8 @@ _BASELINE_RULES = (
     ("icon_parity", "dimension_mismatches_count", "up_bad"),
     ("real_corpus", "roundtrip_lossless", "down_bad"),
     ("i18n_parity", "missing_keys_count", "up_bad"),
+    ("ui_layout_geometry", "out_of_bounds_count", "up_bad"),
+    ("ui_layout_geometry", "overlap_count", "up_bad"),
 )
 
 
@@ -516,6 +534,7 @@ def build_dashboard(
     baseline_dashboard: Optional[Path] = None,
     i18n_report: Optional[Path] = None,
     full_ui_dialog_report: Optional[Path] = None,
+    layout_report: Optional[Path] = None,
 ) -> Dict[str, Any]:
     sections: Dict[str, Any] = {}
     regressions: List[str] = []
@@ -551,8 +570,12 @@ def build_dashboard(
         d = _load_json_object(i18n_report, "i18n")
         sections["i18n_parity"] = _extract_i18n(d)
         regressions.extend(_collect_regressions(d, "i18n_parity"))
+    if layout_report is not None:
+        d = _load_json_object(layout_report, "layout")
+        sections["ui_layout_geometry"] = _extract_layout(d)
+        regressions.extend(_collect_regressions(d, "ui_layout_geometry"))
     if not sections:
-        raise ValueError("At least one report input (--corpus-report, --alias-report, --sysvar-report, --dialog-report, --stub-report, --icon-report, or --i18n-report) is required")
+        raise ValueError("At least one report input (--corpus-report, --alias-report, --sysvar-report, --dialog-report, --stub-report, --icon-report, --i18n-report, or --layout-report) is required")
     out: Dict[str, Any] = {
         "app_name": app_name,
         "dimensions_reported": len(sections),
@@ -687,7 +710,22 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
             f"| UI Localization | {i18['translated_keys']}/{i18['total_ui_keys']} ({i18['coverage_pct']}%) "
             f"| missing={i18['missing_keys_count']} |"
         )
+    if "ui_layout_geometry" in sec:
+        lg = sec["ui_layout_geometry"]
+        lines.append(
+            f"| UI Layout Geometry | {lg['total_positioned_controls']} controls clean ({lg['layout_clean_pct']}%) "
+            f"| tabs={lg['tabs_scanned']}, groups={lg['total_groups']}, "
+            f"out_of_bounds={lg['out_of_bounds_count']}, overlaps={lg['overlap_count']} |"
+        )
     action_lines: List[str] = []
+    if "ui_layout_geometry" in sec and (
+        sec["ui_layout_geometry"]["out_of_bounds_count"] > 0 or sec["ui_layout_geometry"]["overlap_count"] > 0
+    ):
+        lg = sec["ui_layout_geometry"]
+        action_lines.append(
+            f"- **UI layout geometry issues**: out_of_bounds={lg['out_of_bounds_count']}, "
+            f"overlaps={lg['overlap_count']} (fix control positions/sizes)"
+        )
     if "i18n_parity" in sec and sec["i18n_parity"]["missing_keys_count"] > 0:
         i18 = sec["i18n_parity"]
         ks = i18.get("missing_keys_sample")
@@ -806,6 +844,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--sysvar-report", default="", help="JSON report from sysvar-parity-auditor.")
     parser.add_argument("--dialog-report", default="", help="JSON report from dialog-binding-auditor.")
     parser.add_argument("--full-ui-dialog-report", default=None, help="Optional dialog-binding-auditor --include-egui JSON covering the whole UI codebase.")
+    parser.add_argument("--layout-report", default=None, help="Optional JSON report from ui-layout-parity-auditor (9th dimension).")
     parser.add_argument("--stub-report", default="", help="JSON report from stub-closure-auditor.")
     parser.add_argument("--icon-report", default="", help="Optional JSON report from icon-parity-sync (6th dimension).")
     parser.add_argument("--i18n-report", default="", help="Optional JSON report from asset-i18n-sync --audit-ui-dir (7th dimension).")
@@ -827,6 +866,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             baseline_dashboard=Path(args.baseline_dashboard) if args.baseline_dashboard else None,
             i18n_report=Path(args.i18n_report) if args.i18n_report else None,
             full_ui_dialog_report=Path(args.full_ui_dialog_report) if args.full_ui_dialog_report else None,
+            layout_report=Path(args.layout_report) if args.layout_report else None,
         )
     except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
