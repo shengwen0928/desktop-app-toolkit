@@ -467,9 +467,16 @@ def _extract_layout(data: Dict[str, Any]) -> Dict[str, Any]:
     summ = data.get("summary")
     if not isinstance(summ, dict):
         raise ValueError("layout report missing 'summary' object")
+    total_ctrls = _require_int(summ, "total_positioned_controls", label)
+    clean_ctrls = (
+        _require_int(summ, "clean_controls_count", label)
+        if "clean_controls_count" in summ
+        else total_ctrls
+    )
     return {
         "tabs_scanned": _require_int(summ, "tabs_scanned", label),
-        "total_positioned_controls": _require_int(summ, "total_positioned_controls", label),
+        "total_positioned_controls": total_ctrls,
+        "clean_controls_count": clean_ctrls,
         "total_groups": _require_int(summ, "total_groups", label),
         "out_of_bounds_count": _require_int(summ, "out_of_bounds_count", label),
         "overlap_count": _require_int(summ, "overlap_count", label),
@@ -713,7 +720,7 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
     if "ui_layout_geometry" in sec:
         lg = sec["ui_layout_geometry"]
         lines.append(
-            f"| UI Layout Geometry | {lg['total_positioned_controls']} controls clean ({lg['layout_clean_pct']}%) "
+            f"| UI Layout Geometry | {lg['clean_controls_count']}/{lg['total_positioned_controls']} clean ({lg['layout_clean_pct']}%) "
             f"| tabs={lg['tabs_scanned']}, groups={lg['total_groups']}, "
             f"out_of_bounds={lg['out_of_bounds_count']}, overlaps={lg['overlap_count']} |"
         )

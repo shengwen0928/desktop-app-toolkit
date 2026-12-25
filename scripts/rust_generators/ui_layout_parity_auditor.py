@@ -254,6 +254,7 @@ def audit(source_dir: Path, canvas_w: float, canvas_h: float, min_overlap: float
             }
     for o in oob:
         o.pop("_bad", None)
+    # Unique controls not flagged by any out-of-bounds or overlap finding.
     clean_total = sum(t["clean_controls"] for t in by_tab.values())
     pct = round(100.0 * clean_total / total_controls, 2) if total_controls else 100.0
     return {
@@ -261,6 +262,7 @@ def audit(source_dir: Path, canvas_w: float, canvas_h: float, min_overlap: float
             "files_scanned": len(files),
             "tabs_scanned": len(by_tab),
             "total_positioned_controls": total_controls,
+            "clean_controls_count": clean_total,
             "total_groups": total_groups,
             "out_of_bounds_count": len(oob),
             "overlap_count": len(overlaps),
