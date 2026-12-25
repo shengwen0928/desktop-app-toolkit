@@ -399,10 +399,20 @@ def build_unresolved_action_plan(unresolved: List[Dict[str, str]]) -> Dict[str, 
     summary: Dict[str, Any] = {}
     for dom in sorted(buckets, key=lambda k: (-len(buckets[k]), k)):
         items = buckets[dom]
-        unique_targets = sorted({str(r.get("target", "")).upper() for r in items if r.get("target")})
+        target_counts: Dict[str, int] = {}
+        for r in items:
+            t = str(r.get("target", "")).upper()
+            if t:
+                target_counts[t] = target_counts.get(t, 0) + 1
+        unique_targets = sorted(target_counts)
+        top_targets = [
+            {"target": t, "alias_count": c}
+            for t, c in sorted(target_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:10]
+        ]
         summary[dom] = {
             "alias_count": len(items),
             "unique_targets_count": len(unique_targets),
+            "top_targets": top_targets,
             "targets": unique_targets,
         }
     return summary
