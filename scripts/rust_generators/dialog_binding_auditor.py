@@ -23,6 +23,8 @@ from typing import Any, Dict, List
 
 CALL_START_RE = re.compile(r'(?:[A-Za-z_][A-Za-z0-9_]*\.)?(button)\(\s*"([^"]+)"')
 ALL_CTRL_START_RE = re.compile(r'(?:[A-Za-z_][A-Za-z0-9_]*\.)?(button|checkbox|slider|edit_h|radio)\(\s*"([^"]+)"')
+COMBO_START_RE = re.compile(r'(?:[A-Za-z_][A-Za-z0-9_]*\.)?(combo|combo_h)\(\s*"([^"]+)"')
+COMBO_READ_RE = re.compile(r'\.combos\.get\(\s*"([^"]+)"\s*\)')
 LABEL_RE = re.compile(r'tr\(\s*"([^"]+)"\s*\)|,\s*"([^"]+)"\s*,')
 
 
@@ -207,6 +209,21 @@ def main(argv: List[str] | None = None) -> int:
     unwired_buttons_count = sum(1 for item in unwired if item.get("kind") == "button")
     handled_buttons_count = sum(1 for item in handled if item.get("kind") == "button")
 
+    # Also cross-check combo() / combo_h() keys against .combos.get("key") consumers in source_dir.
+    src_root = Path(args.source_dir)
+    rs_files = [src_root] if src_root.is_file() else sorted(src_root.rglob("*.rs"))
+    combo_declared: Dict[str, str] = {}
+    combo_consumed: set[str] = set()
+    for rf in rs_files:
+        txt = _strip_rust_comments(rf.read_text(encoding="utf-8", errors="ignore"))
+        rel = rf.name if src_root.is_file() else str(rf.relative_to(src_root)).replace("\\", "/")
+        for m in COMBO_START_RE.finditer(txt):
+            combo_declared.setdefault(m.group(2), rel)
+        for m in COMBO_READ_RE.finditer(txt):
+            combo_consumed.add(m.group(1))
+    handled_combos = sorted(k for k in combo_declared if k in combo_consumed)
+    unwired_combos = sorted(k for k in combo_declared if k not in combo_consumed)
+
     report: Dict[str, Any] = {
         "total_unwired_controls": len(unwired),
         "total_handled_controls": len(handled),
@@ -214,6 +231,9 @@ def main(argv: List[str] | None = None) -> int:
         "total_handled_buttons": handled_buttons_count,
         "total_unwired_interactive_controls": len(unwired) - unwired_buttons_count,
         "total_handled_interactive_controls": len(handled) - handled_buttons_count,
+        "total_handled_combos": len(handled_combos),
+        "total_unwired_combos": len(unwired_combos),
+        "unwired_combos": unwired_combos,
         "by_file": dict(sorted(by_file.items())),
         "unwired_buttons": unwired,
     }
