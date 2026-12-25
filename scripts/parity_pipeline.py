@@ -72,6 +72,10 @@ def main() -> int:
                      help="7th dimension: target-locale TSV translation file (needs --i18n-ui-dir).")
     six.add_argument("--i18n-report", type=Path, default=None,
                      help="7th dimension: pre-built i18n JSON report; skips running asset-i18n-sync.")
+    six.add_argument("--full-ui-dialog-dir", type=Path, default=None,
+                     help="Whole-UI source dir scanned by dialog-binding-auditor --include-controls --include-egui; its report feeds the dashboard.")
+    six.add_argument("--full-ui-dialog-report", type=Path, default=None,
+                     help="Pre-built whole-UI dialog-binding-auditor JSON report (used when --full-ui-dialog-dir is not given).")
     six.add_argument("--report-prefix", default="",
                      help="Optional filename prefix for the i18n report and dashboard outputs.")
     six.add_argument("--app-name", default="Target App")
@@ -212,6 +216,17 @@ def main() -> int:
             "--output-report", str(i18n_report),
         ])
         dash_args += ["--i18n-report", str(i18n_report)]
+
+    if args.full_ui_dialog_dir is not None:
+        full_ui_report = rep / f"{pre}full_ui_dialog.json"
+        _run_step(toolkit_py, "dialog-binding-auditor", [
+            "--source-dir", str(args.full_ui_dialog_dir.resolve(strict=True)),
+            "--include-controls", "--include-egui",
+            "--output-report", str(full_ui_report),
+        ])
+        dash_args += ["--full-ui-dialog-report", str(full_ui_report)]
+    elif args.full_ui_dialog_report is not None:
+        dash_args += ["--full-ui-dialog-report", str(args.full_ui_dialog_report.resolve(strict=True))]
 
     if len(dash_args) > 2 or args.baseline_dashboard is not None:
         dash_args += ["--output-json", str(rep / f"{pre}parity_dashboard.json"),
