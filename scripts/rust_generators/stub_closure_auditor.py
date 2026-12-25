@@ -49,6 +49,19 @@ PARTIAL_PATTERNS = [
 # working commands rather than hard unimplemented stubs that refuse execution.
 JSON_NOTE_RE = re.compile(r'^\s*["\']note["\']\s*:', re.IGNORECASE)
 
+# Blocker scope: a stub whose message points at an online/cloud/account service
+# cannot be closed by local Rust work; everything else is locally implementable.
+EXTERNAL_SERVICE_RE = re.compile(
+    r"online\s+service|online\s+(?:only|feature)|\bcloud\b|autodesk\s+account|\bsign[\s-]?in\b|\blog[\s-]?in\b",
+    re.IGNORECASE,
+)
+
+
+def classify_blocker_scope(text: str) -> str:
+    """Return ``external_service`` or ``local_implementable`` for a stub message."""
+    return "external_service" if EXTERNAL_SERVICE_RE.search(text) else "local_implementable"
+
+
 FN_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)")
 CODE_EXTS = {".rs", ".py", ".ts", ".tsx", ".js", ".cpp", ".cc", ".c", ".h", ".hpp", ".cs"}
 
@@ -182,6 +195,7 @@ def scan_all(
                                 "function": current_fn,
                                 "kind": kind,
                                 "snippet": stripped[:180],
+                                "blocker_scope": classify_blocker_scope(stripped),
                             }
                         )
                         hard_hit = True
@@ -245,8 +259,11 @@ def main(argv: List[str] | None = None) -> int:
     by_kind = Counter(item["kind"] for item in findings)
     by_file = Counter(item["file"] for item in findings)
 
+    by_scope = Counter(item["blocker_scope"] for item in findings)
     report: Dict[str, Any] = {
         "total_stubs": len(findings),
+        "local_implementable_stubs_count": by_scope.get("local_implementable", 0),
+        "external_service_stubs_count": by_scope.get("external_service", 0),
         "by_kind": dict(sorted(by_kind.items())),
         "top_files": [{"file": k, "count": v} for k, v in by_file.most_common(30)],
         "findings": findings,
@@ -262,6 +279,7 @@ def main(argv: List[str] | None = None) -> int:
             "kind": item["kind"],
             "command_or_fn": item["function"],
             "message": item["snippet"][:120],
+            "blocker_scope": item["blocker_scope"],
         }
         for item in findings
     ]
