@@ -477,6 +477,41 @@ def scan_behavior_consumers(
     return sorted(found)
 
 
+_SYSVAR_DOMAIN_PREFIXES: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
+    ("dimension", ("DIM", "ANNO", "CANNOSCALE", "MSLTSCALE", "PSLTSCALE")),
+    ("3d_render_surface", ("3D", "SURF", "MESH", "SOLID", "RENDER", "LIGHT", "SUN", "SKY", "SHADOW", "VS", "FACET", "ISOLINES", "DISPSILH", "CAM")),
+    ("selection_grips", ("GRIP", "PICK", "SELECT", "PREVIEW", "HIGHLIGHT", "PROP", "QP", "ROLLOVER", "GROUP")),
+    ("drafting_snap_grid", ("SNAP", "GRID", "OSNAP", "AUTOSNAP", "POLAR", "ORTHO", "DYN", "APERTURE", "APBOX", "TRACK")),
+    ("view_layout_plot", ("VIEW", "VP", "LAYOUT", "PLOT", "PAGE", "PUBLISH", "PAPER", "TILE", "ZOOM", "UCS", "NAV")),
+    ("blocks_xref_att", ("BLOCK", "BEDIT", "BACTION", "BPARAM", "XREF", "XLOAD", "XEDIT", "XCLIP", "ATT", "INS")),
+    ("text_table_hatch", ("TEXT", "MTEXT", "MLEADER", "TABLE", "FIELD", "HATCH", "HP", "FONT", "STYLE")),
+    ("file_save_system", ("SAVE", "ISAVE", "FILE", "LOG", "BACKUP", "THUMB", "DWG", "DXF", "PROXY", "TRUST", "SECURE", "INPUTSEARCH", "CMD", "TOOLTIP", "SHORTCUT", "DBLCLK")),
+)
+
+
+def classify_missing_sysvar(name: str) -> str:
+    """Classify a missing sysvar into an engineering domain by explicit prefix."""
+    u = name.strip().upper()
+    for dom, prefixes in _SYSVAR_DOMAIN_PREFIXES:
+        if u.startswith(prefixes):
+            return dom
+    return "unclassified"
+
+
+def build_missing_action_plan(missing: List[str]) -> Dict[str, Any]:
+    buckets: Dict[str, List[str]] = {}
+    for var in missing:
+        buckets.setdefault(classify_missing_sysvar(var), []).append(var)
+    plan: Dict[str, Any] = {}
+    for dom in sorted(buckets, key=lambda k: (-len(buckets[k]), k)):
+        items = sorted(buckets[dom])
+        plan[dom] = {
+            "count": len(items),
+            "sample_vars": items[:20],
+        }
+    return plan
+
+
 def audit(
     source_paths: List[Path],
     catalog_path: Optional[Path] = None,
@@ -490,6 +525,7 @@ def audit(
     behavior_scan_dirs: Optional[List[Path]] = None,
     behavior_exclude_files: Optional[List[str]] = None,
     no_default_behavior_excludes: bool = False,
+    emit_action_plan: bool = False,
 ) -> Dict[str, Any]:
     exts = {".rs"}
     excludes = set(exclude_dirs or [])
@@ -540,6 +576,8 @@ def audit(
         "missing_sample": missing[:sample_missing_limit],
         "extra_engine_vars_count": len(extra),
     }
+    if emit_action_plan and missing:
+        report["missing_by_domain"] = build_missing_action_plan(missing)
 
     if behavior_scan_dirs:
         excl_patterns: Set[str] = set() if no_default_behavior_excludes else set(DEFAULT_BEHAVIOR_EXCLUDE_PATTERNS)
@@ -609,6 +647,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--no-default-behavior-excludes", action="store_true", help="Do not apply the default definition-file exclusions during behavior scan.")
     parser.add_argument("--min-coverage-pct", type=float, default=-1.0, help="Exit 1 if coverage_pct is below this threshold.")
     parser.add_argument("--baseline", default="", help="Optional baseline JSON report for delta tracking.")
+    parser.add_argument("--emit-action-plan", action="store_true", help="Group missing catalog sysvars by engineering domain.")
     parser.add_argument("--fail-on-regression", action="store_true", help="Exit 1 if implemented, options-wired, or behavior-candidate counts drop vs --baseline.")
     parser.add_argument("--output-report", default="", help="Optional path to write JSON report.")
     args = parser.parse_args(argv)
@@ -659,6 +698,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             behavior_scan_dirs=behavior_dirs,
             behavior_exclude_files=args.behavior_exclude_files or None,
             no_default_behavior_excludes=args.no_default_behavior_excludes,
+            emit_action_plan=args.emit_action_plan,
         )
     except (ValueError, re.error) as exc:
         print(f"error: {exc}", file=sys.stderr)
