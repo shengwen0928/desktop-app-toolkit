@@ -170,6 +170,98 @@ def _overlap_area(a: Dict[str, Any], b: Dict[str, Any]) -> float:
     return w * h if w > 0 and h > 0 else 0.0
 
 
+_FOR_RE = re.compile(r"\bfor\s*\(([^()]*)\)\s*in\s+&?\s*(\w+)\s*(?:\.\s*iter\s*\(\s*\)\s*)?\{")
+_MAX_EXPANSION = 512
+
+
+def _match_brace(src: str, open_idx: int) -> int:
+    """Index of the ``}`` closing the ``{`` at open_idx (string-aware), or -1."""
+    depth, i, n, in_str = 0, open_idx, len(src), False
+    while i < n:
+        c = src[i]
+        if in_str:
+            if c == "\\":
+                i += 1
+            elif c == '"':
+                in_str = False
+        elif c == '"':
+            in_str = True
+        elif c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
+def _const_array(src: str, name: str, before: int) -> Optional[List[List[str]]]:
+    """Rows of the nearest preceding ``let/const/static <name> ... = [ (..), (..) ];`` tuple array."""
+    found = None
+    for m in re.finditer(r"\b(?:let(?:\s+mut)?|const|static)\s+" + re.escape(name) + r"\b[^=;]*=\s*(?:&\s*)?\[", src[:before]):
+        found = m
+    if found is None:
+        return None
+    elems = _split_args(src, found.end() - 1)
+    rows: List[List[str]] = []
+    for el in elems or []:
+        el = el.strip()
+        if not el:
+            continue
+        if not el.startswith("("):
+            return None
+        row = _split_args(el, 0)
+        if row is None:
+            return None
+        rows.append([v.strip() for v in row if v.strip() != ""])
+    return rows or None
+
+
+def _loop_bindings(src: str, pos: int) -> List[List[Dict[str, str]]]:
+    """For each enclosing resolvable tuple-array ``for`` loop of ``pos``: list of {var: value-text} per row."""
+    out: List[List[Dict[str, str]]] = []
+    for m in _FOR_RE.finditer(src, 0, pos):
+        end = _match_brace(src, m.end() - 1)
+        if end < pos:
+            continue
+        names = [v.strip() for v in m.group(1).split(",") if v.strip()]
+        rows = _const_array(src, m.group(2), m.start())
+        if not rows or not names or any(len(r) != len(names) for r in rows):
+            out.append([])  # enclosing loop present but not statically known
+            continue
+        out.append([{n: v for n, v in zip(names, r) if n != "_"} for r in rows])
+    return out
+
+
+def _subst(arg: str, env: Dict[str, str]) -> str:
+    if arg.strip().startswith('"'):
+        return arg
+    if arg.strip() in env and env[arg.strip()].startswith('"'):
+        return env[arg.strip()]
+    return re.sub(r"(?<![\w.])(\w+)\b(?!\s*[(:])", lambda mm: "(" + env[mm.group(1)] + ")" if mm.group(1) in env else mm.group(0), arg)
+
+
+def _expand(src: str, pos: int, kind: str, args: List[str]) -> Optional[List[Tuple[List[str], Tuple[float, float, float, float]]]]:
+    """Resolve a call inside tuple-array loops into one (args, rect) per iteration, else None."""
+    loops = _loop_bindings(src, pos)
+    if not loops or any(not rows for rows in loops):
+        return None
+    envs: List[Dict[str, str]] = [{}]
+    for rows in loops:
+        envs = [{**e, **r} for e in envs for r in rows]
+        if len(envs) > _MAX_EXPANSION:
+            return None
+    res = []
+    for env in envs:
+        a = [_subst(x, env) for x in args]
+        r = _rect(kind, a)
+        if r is None:
+            return None
+        res.append((a, r))
+    return res
+
+
 def scan_source(path: Path, text: str) -> Dict[str, Any]:
     """Parse one file into ``{tab: [control, ...]}`` plus unresolved-call count."""
     src = _strip_comments(text)
@@ -199,14 +291,15 @@ def scan_source(path: Path, text: str) -> Dict[str, Any]:
                 tab = name
             else:
                 break
-        if rect is None:
+        variants = [(args, rect)] if rect is not None else _expand(src, m.start(), kind, args)
+        if not variants:
             unresolved += 1
             continue
-        x, y, w, h = rect
-        tabs.setdefault(tab, []).append({
-            "kind": kind, "id": _first_id(args[0]) if args and kind != "group" else (_first_id(args[-1]) if args else ""),
-            "file": path.name, "line": line, "x": x, "y": y, "w": w, "h": h,
-        })
+        for a, (x, y, w, h) in variants:
+            tabs.setdefault(tab, []).append({
+                "kind": kind, "id": _first_id(a[0]) if a and kind != "group" else (_first_id(a[-1]) if a else ""),
+                "file": path.name, "line": line, "x": x, "y": y, "w": w, "h": h,
+            })
     return {"tabs": tabs, "unresolved": unresolved}
 
 
