@@ -126,11 +126,19 @@ def _extract_aliases(data: Dict[str, Any]) -> Dict[str, Any]:
     if "unresolved_by_domain" in data and data["unresolved_by_domain"] is not None:
         ubd = _require_dict(data, "unresolved_by_domain", label)
         domains: Dict[str, int] = {}
+        domain_top_targets: Dict[str, List[str]] = {}
         for dom, info in ubd.items():
             if not isinstance(info, dict):
                 raise ValueError(f"alias.unresolved_by_domain.{dom} must be an object")
             domains[str(dom)] = _require_int(info, "alias_count", f"alias.unresolved_by_domain.{dom}")
+            tt = info.get("top_targets")
+            if isinstance(tt, list):
+                names = [str(item["target"]) for item in tt[:3] if isinstance(item, dict) and isinstance(item.get("target"), str)]
+                if names:
+                    domain_top_targets[str(dom)] = names
         out["unresolved_by_domain"] = domains
+        if domain_top_targets:
+            out["unresolved_top_targets"] = domain_top_targets
     return out
 
 
@@ -341,9 +349,13 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
         )
     if "command_aliases" in sec and sec["command_aliases"].get("unresolved_by_domain"):
         top_domains = sorted(sec["command_aliases"]["unresolved_by_domain"].items(), key=lambda kv: (-kv[1], kv[0]))[:5]
-        action_lines.append(
-            "- **Top unresolved alias domains**: " + ", ".join(f"`{_escape_md_cell(k)}` ({v})" for k, v in top_domains)
-        )
+        top_t = sec["command_aliases"].get("unresolved_top_targets", {})
+        def _fmt_dom(k: str, v: int) -> str:
+            tlist = top_t.get(k)
+            if tlist:
+                return f"`{_escape_md_cell(k)}` ({v}: {', '.join(_escape_md_cell(x) for x in tlist)})"
+            return f"`{_escape_md_cell(k)}` ({v})"
+        action_lines.append("- **Top unresolved alias domains**: " + ", ".join(_fmt_dom(k, v) for k, v in top_domains))
     if "system_variables" in sec and sec["system_variables"].get("missing_by_domain"):
         top_sys = sorted(sec["system_variables"]["missing_by_domain"].items(), key=lambda kv: (-kv[1], kv[0]))[:5]
         action_lines.append(
