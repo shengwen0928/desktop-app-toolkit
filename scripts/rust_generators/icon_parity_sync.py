@@ -32,6 +32,55 @@ REF_ICON_RE = re.compile(
 )
 
 
+CFG_TEST_RE = re.compile(r"#\[cfg\(\s*test\s*\)\]")
+TEST_FILE_RE = re.compile(r"(^|_)tests?\.rs$", re.IGNORECASE)
+# Calls whose string argument is a suffix/pattern/export name rather than an icon lookup.
+NON_LOOKUP_CALL_RE = re.compile(
+    r"(?:ends_with|starts_with|strip_suffix|strip_prefix|replace|replacen|with_extension|"
+    r"set_file_name|set_title|default_name|file_name|suggested_name|add_filter|save_as|"
+    r"Pick::Save|Pick::Open)\s*\(\s*(?:&\s*)?$",
+)
+NON_LOOKUP_KEY_RE = re.compile(
+    r"(?:default_name|file_name|suggested_name|save_as|filter|export_name)\s*[:=]\s*(?:&\s*)?$"
+)
+
+
+def strip_cfg_test_blocks(text: str) -> str:
+    """Blank out Rust items gated by #[cfg(test)] (brace-matched, string/comment unaware but conservative)."""
+    out = []
+    pos = 0
+    for m in CFG_TEST_RE.finditer(text):
+        if m.start() < pos:
+            continue
+        brace = text.find("{", m.end())
+        semi = text.find(";", m.end())
+        if brace == -1 or (semi != -1 and semi < brace):
+            continue
+        depth = 0
+        i = brace
+        while i < len(text):
+            c = text[i]
+            if c == "{":
+                depth += 1
+            elif c == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            i += 1
+        out.append(text[pos:m.start()])
+        pos = i + 1
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def is_non_icon_reference(text: str, match: "re.Match[str]") -> bool:
+    name = match.group(1)
+    if name.startswith(("_", ".")):
+        return True  # suffix fragment such as "_SEL.tif", not a full asset name
+    prefix = text[max(0, match.start() - 80):match.start()]
+    return bool(NON_LOOKUP_CALL_RE.search(prefix) or NON_LOOKUP_KEY_RE.search(prefix))
+
+
 def normalize_stem(filename: str) -> str:
     stem = Path(filename).stem
     stem = HASH_SUFFIX_RE.sub("", stem)
@@ -64,28 +113,69 @@ def image_size(path: Path):
 
 
 def compare_pixel_parity(
-    themes: Dict[str, Tuple[Dict[str, Path], Dict[str, Path]]],
+    themes: Dict[str, Tuple],
     workers: int = 1,
 ) -> Dict[str, object]:
-    """Compare same-named files (case-insensitive) between target and unpacked per theme."""
+    """Compare target icons against unpacked ones per theme.
+
+    ``themes`` maps theme -> (t_exact, u_exact[, u_by_stem]). Files match by exact
+    lowercase name first; otherwise by ``normalize_stem`` through ``u_by_stem``
+    (cross-format, e.g. ``.tif`` vs ``.png``). Cross-format pairs compare decoded
+    RGBA pixels when Pillow is available.
+    """
     exact_matches = 0
     byte_mismatches = 0
+    pixel_exact = 0
+    pixel_mismatches = 0
+    stem_matched = 0
     all_dim_mismatches: List[Dict[str, object]] = []
-    compared = 0
-    pairs: List[Tuple[str, Path, Path]] = []
-    for theme, (t_exact, u_exact) in themes.items():
-        for name in sorted(set(t_exact) & set(u_exact)):
-            pairs.append((theme, t_exact[name], u_exact[name]))
+    pairs: List[Tuple[str, Path, Path, bool]] = []
+    for theme, entry in themes.items():
+        t_exact, u_exact = entry[0], entry[1]
+        u_by_stem = entry[2] if len(entry) > 2 else {}
+        for name in sorted(t_exact):
+            if name in u_exact:
+                pairs.append((theme, t_exact[name], u_exact[name], False))
+                continue
+            cand = u_by_stem.get(normalize_stem(name))
+            if cand is not None:
+                pairs.append((theme, t_exact[name], cand, True))
     compared = len(pairs)
 
-    def inspect_pair(item: Tuple[str, Path, Path]) -> Tuple[bool, Dict[str, object] | None]:
-        theme, t_path, u_path = item
-        same = sha256_file(t_path) == sha256_file(u_path)
-        ts, us = image_size(t_path), image_size(u_path)
+    def rgba_pixels(path: Path):
+        try:
+            with _PILImage.open(path) as im:
+                rgba = im.convert("RGBA")
+                return rgba.size, rgba.tobytes()
+        except Exception:
+            return None
+
+    def inspect_pair(item):
+        theme, t_path, u_path, by_stem_hit = item
+        same_ext = t_path.suffix.lower() == u_path.suffix.lower()
+        same_bytes = False
+        pixel_same = False
         dim = None
-        if ts is not None and us is not None and ts != us:
-            dim = {"theme": theme, "name": t_path.name, "target_size": ts, "unpacked_size": us}
-        return same, dim
+        if same_ext:
+            same_bytes = sha256_file(t_path) == sha256_file(u_path)
+            pixel_same = same_bytes
+            ts, us = image_size(t_path), image_size(u_path)
+            if ts is not None and us is not None and ts != us:
+                dim = {"theme": theme, "name": t_path.name, "target_size": ts, "unpacked_size": us}
+        elif _PILImage is not None:
+            tp, up = rgba_pixels(t_path), rgba_pixels(u_path)
+            if tp is not None and up is not None:
+                ts, us = [int(v) for v in tp[0]], [int(v) for v in up[0]]
+                if ts != us:
+                    dim = {
+                        "theme": theme,
+                        "name": t_path.name,
+                        "target_size": ts,
+                        "unpacked_size": us,
+                    }
+                else:
+                    pixel_same = tp[1] == up[1]
+        return same_ext, same_bytes, pixel_same, by_stem_hit, dim
 
     worker_count = max(1, int(workers))
     if worker_count == 1:
@@ -93,11 +183,18 @@ def compare_pixel_parity(
     else:
         with ThreadPoolExecutor(max_workers=worker_count) as pool:
             results = list(pool.map(inspect_pair, pairs))
-    for same, dim in results:
-        if same:
-            exact_matches += 1
-        else:
-            byte_mismatches += 1
+    for same_ext, same_bytes, pixel_same, by_stem_hit, dim in results:
+        if by_stem_hit:
+            stem_matched += 1
+        if same_ext:
+            if same_bytes:
+                exact_matches += 1
+            else:
+                byte_mismatches += 1
+        if pixel_same:
+            pixel_exact += 1
+        elif same_ext or _PILImage is not None:
+            pixel_mismatches += 1
         if dim is not None:
             all_dim_mismatches.append(dim)
     all_dim_mismatches.sort(key=lambda d: (str(d["theme"]), str(d["name"])))
@@ -107,6 +204,9 @@ def compare_pixel_parity(
         "pixel_parity_compared": compared,
         "exact_byte_matches": exact_matches,
         "byte_mismatches_count": byte_mismatches,
+        "stem_matched_count": stem_matched,
+        "exact_pixel_matches": pixel_exact,
+        "pixel_mismatches_count": pixel_mismatches,
         "dimension_mismatches_count": dim_total,
         "dimension_mismatches": dim_mismatches,
         "dimension_check_available": _PILImage is not None,
@@ -141,11 +241,17 @@ def scan_source_references(source_dirs: List[Path]) -> Set[str]:
                 continue
             if f.suffix.lower() not in {".rs", ".py", ".json", ".xml", ".cui", ".ts", ".tsx", ".cpp", ".h"}:
                 continue
+            if f.suffix.lower() == ".rs" and (TEST_FILE_RE.search(f.name) or "tests" in f.parent.parts):
+                continue
             try:
                 text = f.read_text(encoding="utf-8", errors="ignore")
             except OSError:
                 continue
+            if f.suffix.lower() == ".rs":
+                text = strip_cfg_test_blocks(text)
             for m in REF_ICON_RE.finditer(text):
+                if is_non_icon_reference(text, m):
+                    continue
                 name = m.group(1)
                 if "/" in name or "\\" in name:
                     continue
@@ -305,7 +411,10 @@ def main(argv: List[str] | None = None) -> int:
     }
     report.update(
         compare_pixel_parity(
-            {"dark": (t_dark_exact, u_dark_exact), "light": (t_light_exact, u_light_exact)},
+            {
+                "dark": (t_dark_exact, u_dark_exact, u_dark_stem),
+                "light": (t_light_exact, u_light_exact, u_light_stem),
+            },
             workers=args.workers,
         )
     )

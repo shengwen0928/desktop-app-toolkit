@@ -293,6 +293,13 @@ def _extract_icons(data: Dict[str, Any]) -> Dict[str, Any]:
             data, "light_only_asymmetric_count", label, _opt_int(data, "asymmetric_light_only", label)
         ),
     }
+    if data.get("exact_pixel_matches") is not None:
+        px = _require_int(data, "exact_pixel_matches", label)
+        out["exact_pixel_matches"] = px
+        out["exact_pixel_pct"] = round((px / compared) * 100.0, 2) if compared else 0.0
+        out["pixel_mismatches_count"] = _opt_int(data, "pixel_mismatches_count", label)
+    if data.get("stem_matched_count") is not None:
+        out["stem_matched_count"] = _require_int(data, "stem_matched_count", label)
     if data.get("dimension_check_available") is not None:
         out["dimension_check_available"] = bool(data["dimension_check_available"])
     samples: List[str] = []
@@ -444,12 +451,23 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
         lines.append(f"| Engine Stubs | {st['total_stubs']} remaining | {by_kind_cell} |")
     if "icon_parity" in sec:
         ic = sec["icon_parity"]
-        lines.append(
-            f"| Icon Parity | {ic['exact_byte_matches']}/{ic['pixel_parity_compared']} byte-exact ({ic['exact_match_pct']}%) | "
-            f"missing_referenced={ic['missing_referenced_count']} (dark={ic['missing_dark']}, light={ic['missing_light']}), "
-            f"byte_mismatches={ic['byte_mismatches_count']}, dimension_mismatches={ic['dimension_mismatches_count']}, "
-            f"asymmetric dark_only={ic['asymmetric_dark_only']}, light_only={ic['asymmetric_light_only']} |"
-        )
+        if "exact_pixel_matches" in ic and ic["pixel_parity_compared"] > 0:
+            ic_key = f"{ic['exact_pixel_matches']}/{ic['pixel_parity_compared']} pixel-exact ({ic['exact_pixel_pct']}%)"
+            ic_detail = (
+                f"stem_matched={ic.get('stem_matched_count', 0)}, byte_exact={ic['exact_byte_matches']}, "
+                f"pixel_mismatches={ic['pixel_mismatches_count']}, "
+                f"dimension_mismatches={ic['dimension_mismatches_count']}, "
+                f"missing_referenced={ic['missing_referenced_count']} (dark={ic['missing_dark']}, light={ic['missing_light']}), "
+                f"asymmetric dark_only={ic['asymmetric_dark_only']}, light_only={ic['asymmetric_light_only']}"
+            )
+        else:
+            ic_key = f"{ic['exact_byte_matches']}/{ic['pixel_parity_compared']} byte-exact ({ic['exact_match_pct']}%)"
+            ic_detail = (
+                f"missing_referenced={ic['missing_referenced_count']} (dark={ic['missing_dark']}, light={ic['missing_light']}), "
+                f"byte_mismatches={ic['byte_mismatches_count']}, dimension_mismatches={ic['dimension_mismatches_count']}, "
+                f"asymmetric dark_only={ic['asymmetric_dark_only']}, light_only={ic['asymmetric_light_only']}"
+            )
+        lines.append(f"| Icon Parity | {ic_key} | {ic_detail} |")
     action_lines: List[str] = []
     if "icon_parity" in sec:
         ic = sec["icon_parity"]
@@ -459,6 +477,8 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
                 f"- **Missing referenced icons**: {ic['missing_referenced_count']}"
                 + (f" (e.g. {', '.join(f'`{_escape_md_cell(x)}`' for x in ms)})" if ms else "")
             )
+        if ic.get("pixel_mismatches_count", 0) > 0:
+            action_lines.append(f"- **Icon pixel mismatches**: {ic['pixel_mismatches_count']}")
         if ic["dimension_mismatches_count"] > 0:
             dn = ic.get("dimension_mismatch_names")
             action_lines.append(
