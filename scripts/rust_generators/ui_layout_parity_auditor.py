@@ -1,0 +1,300 @@
+#!/usr/bin/env python3
+"""Generic UI Layout Geometry Parity Auditor (dashboard dimension 9).
+
+100% portable (zero hardcoded paths). Scans Rust UI source files that place
+controls at pixel coordinates (Win32-dialog style) and validates geometry:
+
+- every control's bounding box lies inside ``[0, canvas_w] x [0, canvas_h]``;
+- non-group controls inside the same function (tab) do not overlap with an
+  intersection area ``>= --min-overlap-area``.
+
+Recognised calls (receiver ``cx.`` / ``self.`` optional; a leading ``cx``
+argument of free helper functions such as ``combo(cx, ...)`` is dropped):
+``button(id,x,y,w,h)``, ``edit(id,x,y,w)``, ``edit_h(id,x,y,w,h)``,
+``combo(id,x,y,w)``, ``combo_h(id,x,y,w,h)``, ``checkbox(id,x,y)``,
+``radio(group,val,x,y)``, ``group(x0,x1,y0,y1)``.
+Calls whose coordinates are not constant numeric expressions are counted as
+``unresolved_calls`` and never guessed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import json
+import re
+import sys
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+# Default sizes of controls whose call does not carry an explicit size.
+DEFAULT_EDIT_H = 18.0
+DEFAULT_COMBO_H = 20.0
+DEFAULT_TOGGLE = 13.0
+
+_CALL_RE = re.compile(r"(?<![\w])(?:(?:cx|self|ctx)\s*\.\s*)?(button|edit_h|edit|combo_h|combo|checkbox|radio|group)\s*\(")
+_FN_RE = re.compile(r"\bfn\s+(\w+)\s*[<(]")
+
+
+def _strip_comments(src: str) -> str:
+    """Blank out ``//`` line comments (keeps offsets and line numbers stable)."""
+    out: List[str] = []
+    i, n = 0, len(src)
+    in_str = False
+    while i < n:
+        c = src[i]
+        if in_str:
+            out.append(c)
+            if c == "\\" and i + 1 < n:
+                out.append(src[i + 1])
+                i += 2
+                continue
+            if c == '"':
+                in_str = False
+        elif c == '"':
+            in_str = True
+            out.append(c)
+        elif c == "/" and src.startswith("//", i):
+            while i < n and src[i] != "\n":
+                out.append(" ")
+                i += 1
+            continue
+        else:
+            out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def _split_args(src: str, open_idx: int) -> Optional[List[str]]:
+    """Return top-level comma-separated args of the call whose ``(`` is at open_idx."""
+    depth = 0
+    args: List[str] = []
+    cur: List[str] = []
+    i, n = open_idx, len(src)
+    in_str = False
+    while i < n:
+        c = src[i]
+        if in_str:
+            cur.append(c)
+            if c == "\\" and i + 1 < n:
+                cur.append(src[i + 1])
+                i += 2
+                continue
+            if c == '"':
+                in_str = False
+        elif c == '"':
+            in_str = True
+            cur.append(c)
+        elif c in "([{":
+            depth += 1
+            if depth > 1:
+                cur.append(c)
+        elif c in ")]}":
+            depth -= 1
+            if depth == 0:
+                tail = "".join(cur).strip()
+                if tail or args:
+                    args.append(tail)
+                return args
+            cur.append(c)
+        elif c == "," and depth == 1:
+            args.append("".join(cur).strip())
+            cur = []
+        else:
+            cur.append(c)
+        i += 1
+    return None
+
+
+_ALLOWED = (ast.Expression, ast.BinOp, ast.UnaryOp, ast.Constant, ast.Add, ast.Sub, ast.Mult, ast.Div, ast.USub, ast.UAdd)
+
+
+def _num(expr: str) -> Optional[float]:
+    """Evaluate a constant numeric Rust expression (literals with + - * /), else None."""
+    e = re.sub(r"(?<=[\d.])_?(?:f32|f64|i32|u32|usize)\b", "", expr.strip())
+    e = re.sub(r"\(\s*([^()]*?)\s+as\s+\w+\s*\)", r"(\1)", e)
+    if not e or not re.fullmatch(r"[\d\s.+\-*/()]+", e):
+        return None
+    try:
+        tree = ast.parse(e, mode="eval")
+        if not all(isinstance(nd, _ALLOWED) for nd in ast.walk(tree)):
+            return None
+        return float(eval(compile(tree, "<expr>", "eval"), {"__builtins__": {}}, {}))  # noqa: S307 - AST whitelisted to arithmetic
+    except Exception:
+        return None
+
+
+def _first_id(arg: str) -> str:
+    m = re.match(r'"((?:[^"\\]|\\.)*)"', arg.strip())
+    return m.group(1) if m else arg.strip()[:40]
+
+
+# kind -> (index of x, index of y, index of w or None, index of h or None, default w, default h) after dropping `cx`.
+def _rect(kind: str, a: List[str]) -> Optional[Tuple[float, float, float, float]]:
+    def vals(idx: List[int]) -> Optional[List[float]]:
+        if max(idx) >= len(a):
+            return None
+        out = [_num(a[i]) for i in idx]
+        return None if any(v is None for v in out) else out  # type: ignore[return-value]
+
+    if kind == "button":
+        v = vals([1, 2, 3, 4])
+        return (v[0], v[1], v[2], v[3]) if v else None
+    if kind == "edit":
+        v = vals([1, 2, 3])
+        return (v[0], v[1], v[2], DEFAULT_EDIT_H) if v else None
+    if kind == "edit_h":
+        v = vals([1, 2, 3, 4])
+        return (v[0], v[1], v[2], v[3]) if v else None
+    if kind == "combo":
+        v = vals([1, 2, 3])
+        return (v[0], v[1], v[2], DEFAULT_COMBO_H) if v else None
+    if kind == "combo_h":
+        v = vals([1, 2, 3, 4])
+        return (v[0], v[1], v[2], v[3]) if v else None
+    if kind == "checkbox":
+        v = vals([1, 2])
+        return (v[0], v[1], DEFAULT_TOGGLE, DEFAULT_TOGGLE) if v else None
+    if kind == "radio":
+        v = vals([2, 3])
+        return (v[0], v[1], DEFAULT_TOGGLE, DEFAULT_TOGGLE) if v else None
+    if kind == "group":
+        v = vals([0, 1, 2, 3])
+        return (v[0], v[2], v[1] - v[0] + 1.0, v[3] - v[2] + 1.0) if v else None
+    return None
+
+
+def _overlap_area(a: Dict[str, Any], b: Dict[str, Any]) -> float:
+    w = min(a["x"] + a["w"], b["x"] + b["w"]) - max(a["x"], b["x"])
+    h = min(a["y"] + a["h"], b["y"] + b["h"]) - max(a["y"], b["y"])
+    return w * h if w > 0 and h > 0 else 0.0
+
+
+def scan_source(path: Path, text: str) -> Dict[str, Any]:
+    """Parse one file into ``{tab: [control, ...]}`` plus unresolved-call count."""
+    src = _strip_comments(text)
+    fns = [(m.start(), m.group(1)) for m in _FN_RE.finditer(src)]
+    tabs: Dict[str, List[Dict[str, Any]]] = {}
+    unresolved = 0
+    for m in _CALL_RE.finditer(src):
+        before = src[max(0, m.start() - 4):m.start()]
+        if re.search(r"\bfn\s*$", src[max(0, m.start() - 12):m.start()]) or before.endswith("fn "):
+            continue
+        if m.group(0).lstrip().startswith(("fn", "pub")):
+            continue
+        # Skip definitions: ``fn name(`` where name starts at the match.
+        if re.search(r"\bfn\s+$", src[max(0, m.start() - 12):m.start()]):
+            continue
+        args = _split_args(src, m.end() - 1)
+        if args is None:
+            continue
+        kind = m.group(1)
+        if args and re.fullmatch(r"(?:&mut\s+)?cx", args[0].strip()):
+            args = args[1:]
+        rect = _rect(kind, args)
+        line = src.count("\n", 0, m.start()) + 1
+        tab = "<module>"
+        for pos, name in fns:
+            if pos <= m.start():
+                tab = name
+            else:
+                break
+        if rect is None:
+            unresolved += 1
+            continue
+        x, y, w, h = rect
+        tabs.setdefault(tab, []).append({
+            "kind": kind, "id": _first_id(args[0]) if args and kind != "group" else (_first_id(args[-1]) if args else ""),
+            "file": path.name, "line": line, "x": x, "y": y, "w": w, "h": h,
+        })
+    return {"tabs": tabs, "unresolved": unresolved}
+
+
+def audit(source_dir: Path, canvas_w: float, canvas_h: float, min_overlap: float) -> Dict[str, Any]:
+    files = sorted(source_dir.rglob("*.rs"))
+    by_tab: Dict[str, Dict[str, Any]] = {}
+    oob: List[Dict[str, Any]] = []
+    overlaps: List[Dict[str, Any]] = []
+    unresolved = 0
+    total_controls = total_groups = 0
+    bad_ids = set()
+
+    for f in files:
+        try:
+            parsed = scan_source(f, f.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            continue
+        unresolved += parsed["unresolved"]
+        for tab, items in parsed["tabs"].items():
+            key = f"{f.name}::{tab}"
+            ctrls = [c for c in items if c["kind"] != "group"]
+            groups = [c for c in items if c["kind"] == "group"]
+            total_controls += len(ctrls)
+            total_groups += len(groups)
+            tab_oob = tab_ov = 0
+            for c in items:
+                if c["x"] < 0 or c["y"] < 0 or c["x"] + c["w"] > canvas_w or c["y"] + c["h"] > canvas_h:
+                    tab_oob += 1
+                    oob.append({"tab": key, **c})
+                    bad_ids.add((key, id(c)))
+                    c["_bad"] = True
+            for i in range(len(ctrls)):
+                for j in range(i + 1, len(ctrls)):
+                    area = _overlap_area(ctrls[i], ctrls[j])
+                    if area >= min_overlap:
+                        tab_ov += 1
+                        ctrls[i]["_bad"] = ctrls[j]["_bad"] = True
+                        brief = lambda c: {k: c[k] for k in ("kind", "id", "line", "x", "y", "w", "h")}
+                        overlaps.append({"tab": key, "overlap_area": round(area, 2), "a": brief(ctrls[i]), "b": brief(ctrls[j])})
+            clean = sum(1 for c in ctrls if not c.get("_bad"))
+            by_tab[key] = {
+                "controls": len(ctrls), "groups": len(groups),
+                "out_of_bounds": tab_oob, "overlaps": tab_ov,
+                "clean_controls": clean,
+            }
+    for o in oob:
+        o.pop("_bad", None)
+    clean_total = sum(t["clean_controls"] for t in by_tab.values())
+    pct = round(100.0 * clean_total / total_controls, 2) if total_controls else 100.0
+    return {
+        "summary": {
+            "files_scanned": len(files),
+            "tabs_scanned": len(by_tab),
+            "total_positioned_controls": total_controls,
+            "total_groups": total_groups,
+            "out_of_bounds_count": len(oob),
+            "overlap_count": len(overlaps),
+            "unresolved_calls": unresolved,
+            "layout_clean_pct": pct,
+            "canvas": {"width": canvas_w, "height": canvas_h},
+            "min_overlap_area": min_overlap,
+        },
+        "out_of_bounds_items": oob,
+        "overlap_pairs": overlaps,
+        "by_tab": by_tab,
+    }
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    p = argparse.ArgumentParser(description="Generic UI Layout Geometry Parity Auditor.")
+    p.add_argument("--source-dir", required=True, help="Directory of UI dialog sources to scan (recursive *.rs).")
+    p.add_argument("--canvas-width", type=float, default=700.0)
+    p.add_argument("--canvas-height", type=float, default=540.0)
+    p.add_argument("--min-overlap-area", type=float, default=16.0, help="Ignore overlaps smaller than this area (px^2).")
+    p.add_argument("--output-report", required=True, help="Path of the JSON report to write.")
+    args = p.parse_args(argv)
+
+    src = Path(args.source_dir)
+    if not src.is_dir():
+        print(f"error: --source-dir is not a directory: {src}", file=sys.stderr)
+        return 2
+    report = audit(src, args.canvas_width, args.canvas_height, args.min_overlap_area)
+    out = Path(args.output_report)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(json.dumps(report["summary"], indent=2, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
