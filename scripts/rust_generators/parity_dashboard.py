@@ -473,6 +473,14 @@ def _extract_layout(data: Dict[str, Any]) -> Dict[str, Any]:
         if "clean_controls_count" in summ
         else total_ctrls
     )
+    def _opt(key: str, kind: type) -> Any:
+        v = summ.get(key)
+        if kind is bool:
+            return v if isinstance(v, bool) else None
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            return None
+        return kind(v)
+
     return {
         "tabs_scanned": _require_int(summ, "tabs_scanned", label),
         "total_positioned_controls": total_ctrls,
@@ -481,6 +489,10 @@ def _extract_layout(data: Dict[str, Any]) -> Dict[str, Any]:
         "out_of_bounds_count": _require_int(summ, "out_of_bounds_count", label),
         "overlap_count": _require_int(summ, "overlap_count", label),
         "layout_clean_pct": _require_float(summ, "layout_clean_pct", label),
+        "reference_spec_matched": _opt("reference_spec_matched", bool),
+        "matched_tabs_count": _opt("matched_tabs_count", int),
+        "expected_tabs_count": _opt("expected_tabs_count", int),
+        "tab_coverage_pct": _opt("tab_coverage_pct", float),
     }
 
 
@@ -719,10 +731,16 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
         )
     if "ui_layout_geometry" in sec:
         lg = sec["ui_layout_geometry"]
+        tabs_ref = ""
+        if lg.get("expected_tabs_count") is not None:
+            matched = lg.get("matched_tabs_count") or 0
+            pct = lg.get("tab_coverage_pct")
+            pct_txt = f"{float(pct):.1f}" if pct is not None else f"{100.0 * matched / lg['expected_tabs_count']:.1f}" if lg["expected_tabs_count"] else "100.0"
+            tabs_ref = f", tabs_ref={matched}/{lg['expected_tabs_count']} ({pct_txt}%)"
         lines.append(
             f"| UI Layout Geometry | {lg['clean_controls_count']}/{lg['total_positioned_controls']} clean ({lg['layout_clean_pct']}%) "
             f"| tabs={lg['tabs_scanned']}, groups={lg['total_groups']}, "
-            f"out_of_bounds={lg['out_of_bounds_count']}, overlaps={lg['overlap_count']} |"
+            f"out_of_bounds={lg['out_of_bounds_count']}, overlaps={lg['overlap_count']}{tabs_ref} |"
         )
     action_lines: List[str] = []
     if "ui_layout_geometry" in sec and (

@@ -80,6 +80,8 @@ def main() -> int:
                      help="UI source dir scanned by ui-layout-parity-auditor; its report feeds the dashboard (9th dimension).")
     six.add_argument("--layout-report", type=Path, default=None,
                      help="Pre-built ui-layout-parity-auditor JSON report (used when --layout-source-dir is not given).")
+    six.add_argument("--layout-reference-spec", type=Path, default=None,
+                     help="Optional reference spec JSON forwarded to ui-layout-parity-auditor --reference-spec.")
     six.add_argument("--layout-canvas-width", type=float, default=700.0)
     six.add_argument("--layout-canvas-height", type=float, default=560.0)
     six.add_argument("--report-prefix", default="",
@@ -236,12 +238,15 @@ def main() -> int:
 
     if args.layout_source_dir is not None:
         layout_report = rep / f"{pre}ui_layout.json"
-        _run_step(toolkit_py, "ui-layout-parity-auditor", [
+        layout_args = [
             "--source-dir", str(args.layout_source_dir.resolve(strict=True)),
             "--canvas-width", str(args.layout_canvas_width),
             "--canvas-height", str(args.layout_canvas_height),
             "--output-report", str(layout_report),
-        ])
+        ]
+        if args.layout_reference_spec is not None:
+            layout_args += ["--reference-spec", str(args.layout_reference_spec.resolve(strict=True))]
+        _run_step(toolkit_py, "ui-layout-parity-auditor", layout_args)
         dash_args += ["--layout-report", str(layout_report)]
     elif args.layout_report is not None:
         dash_args += ["--layout-report", str(args.layout_report.resolve(strict=True))]
