@@ -20,6 +20,7 @@ import json
 import re
 import shutil
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Dict, List, Set, Tuple
 
@@ -64,28 +65,44 @@ def image_size(path: Path):
 
 def compare_pixel_parity(
     themes: Dict[str, Tuple[Dict[str, Path], Dict[str, Path]]],
+    workers: int = 1,
 ) -> Dict[str, object]:
     """Compare same-named files (case-insensitive) between target and unpacked per theme."""
     exact_matches = 0
     byte_mismatches = 0
-    dim_mismatches: List[Dict[str, object]] = []
-    dim_total = 0
+    all_dim_mismatches: List[Dict[str, object]] = []
     compared = 0
+    pairs: List[Tuple[str, Path, Path]] = []
     for theme, (t_exact, u_exact) in themes.items():
         for name in sorted(set(t_exact) & set(u_exact)):
-            t_path, u_path = t_exact[name], u_exact[name]
-            compared += 1
-            if sha256_file(t_path) == sha256_file(u_path):
-                exact_matches += 1
-            else:
-                byte_mismatches += 1
-            ts, us = image_size(t_path), image_size(u_path)
-            if ts is not None and us is not None and ts != us:
-                dim_total += 1
-                if len(dim_mismatches) < 30:
-                    dim_mismatches.append(
-                        {"theme": theme, "name": t_path.name, "target_size": ts, "unpacked_size": us}
-                    )
+            pairs.append((theme, t_exact[name], u_exact[name]))
+    compared = len(pairs)
+
+    def inspect_pair(item: Tuple[str, Path, Path]) -> Tuple[bool, Dict[str, object] | None]:
+        theme, t_path, u_path = item
+        same = sha256_file(t_path) == sha256_file(u_path)
+        ts, us = image_size(t_path), image_size(u_path)
+        dim = None
+        if ts is not None and us is not None and ts != us:
+            dim = {"theme": theme, "name": t_path.name, "target_size": ts, "unpacked_size": us}
+        return same, dim
+
+    worker_count = max(1, int(workers))
+    if worker_count == 1:
+        results = [inspect_pair(p) for p in pairs]
+    else:
+        with ThreadPoolExecutor(max_workers=worker_count) as pool:
+            results = list(pool.map(inspect_pair, pairs))
+    for same, dim in results:
+        if same:
+            exact_matches += 1
+        else:
+            byte_mismatches += 1
+        if dim is not None:
+            all_dim_mismatches.append(dim)
+    all_dim_mismatches.sort(key=lambda d: (str(d["theme"]), str(d["name"])))
+    dim_total = len(all_dim_mismatches)
+    dim_mismatches = all_dim_mismatches[:30]
     return {
         "pixel_parity_compared": compared,
         "exact_byte_matches": exact_matches,
@@ -151,7 +168,9 @@ def main(argv: List[str] | None = None) -> int:
     )
     parser.add_argument("--overwrite", action="store_true", help="Allow overwriting existing files when syncing.")
     parser.add_argument("--report", default="", help="Optional JSON report output path.")
+    parser.add_argument("--workers", type=int, default=1, help="Thread count for hashing and dimension inspection (default 1, clamped to >= 1).")
     args = parser.parse_args(argv)
+    args.workers = max(1, args.workers)
 
     target_root = Path(args.target_icons_dir)
     unpacked_root = Path(args.unpacked_icons_dir)
@@ -282,10 +301,12 @@ def main(argv: List[str] | None = None) -> int:
         "unpacked_light_new_available": len(new_unpacked_light),
         "synced_count": len(synced_files),
         "synced_files": synced_files[:100],
+        "workers": args.workers,
     }
     report.update(
         compare_pixel_parity(
-            {"dark": (t_dark_exact, u_dark_exact), "light": (t_light_exact, u_light_exact)}
+            {"dark": (t_dark_exact, u_dark_exact), "light": (t_light_exact, u_light_exact)},
+            workers=args.workers,
         )
     )
 
