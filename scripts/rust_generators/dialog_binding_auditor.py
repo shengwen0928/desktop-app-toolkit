@@ -21,8 +21,10 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, List
 
-CALL_START_RE = re.compile(r'(?:[A-Za-z_][A-Za-z0-9_]*\.)?(button)\(\s*"([^"]+)"')
-ALL_CTRL_START_RE = re.compile(r'(?:[A-Za-z_][A-Za-z0-9_]*\.)?(button|checkbox|slider|edit_h|edit|radio)\(\s*"([^"]+)"')
+# The left boundary keeps `menu_button(`, `small_button(`, `radio_button(` etc. from matching as `button(`.
+CALL_START_RE = re.compile(r'(?<![A-Za-z0-9_])(?:[A-Za-z_][A-Za-z0-9_]*\.)?(button)\(\s*"([^"]+)"')
+ALL_CTRL_START_RE = re.compile(r'(?<![A-Za-z0-9_])(?:[A-Za-z_][A-Za-z0-9_]*\.)?(button|checkbox|slider|edit_h|edit|radio)\(\s*"([^"]+)"')
+MENU_BUTTON_RE = re.compile(r'\b([A-Za-z_][A-Za-z0-9_]*)\s*\.\s*menu_button\s*\(')
 COMBO_START_RE = re.compile(r'(?:[A-Za-z_][A-Za-z0-9_]*\.)?(combo|combo_h)\(\s*"([^"]+)"')
 COMBO_READ_RE = re.compile(r'\.combos\.get\(\s*"([^"]+)"\s*\)')
 LABEL_RE = re.compile(r'tr\(\s*"([^"]+)"\s*\)|,\s*"([^"]+)"\s*,')
@@ -180,11 +182,202 @@ def _clean_source(raw: str) -> str:
     return _strip_cfg_test_blocks(_strip_rust_comments(raw))
 
 
-def scan_ui_dir(source_dir: Path, include_controls: bool = False, exclude_dirs: List[str] | None = None) -> Dict[str, Any]:
+# ---- Standard `egui::Ui` control auditing (opt-in via --include-egui) ----
+EGUI_CALL_RE = re.compile(
+    r'\b([A-Za-z_][A-Za-z0-9_]*)\s*\.\s*'
+    r'(button|small_button|checkbox|selectable_label|selectable_value|radio|radio_value|toggle_value|link|add|add_sized|add_enabled)\s*\(')
+EGUI_WIDGET_RE = re.compile(r'(?:egui::)?\b(Button|ImageButton|SelectableLabel|RadioButton|Checkbox|Link)\s*::')
+# Method name -> (normalized kind, True if the Response must be consumed (no `&mut` state binding)).
+EGUI_METHOD_KIND = {
+    "button": ("button", True), "small_button": ("button", True), "link": ("button", True),
+    "selectable_label": ("selectable", True), "radio": ("radio", True),
+    "checkbox": ("checkbox", False), "selectable_value": ("selectable", False),
+    "radio_value": ("radio", False), "toggle_value": ("checkbox", False),
+}
+EGUI_WIDGET_KIND = {
+    "Button": ("button", True), "ImageButton": ("button", True), "Link": ("button", True),
+    "SelectableLabel": ("selectable", True), "RadioButton": ("radio", True), "Checkbox": ("checkbox", False),
+}
+# Chained Response methods that merely decorate and never consume the click/change.
+EGUI_NEUTRAL_METHODS = {
+    "on_hover_text", "on_hover_text_at_pointer", "on_disabled_hover_text", "on_hover_ui", "on_hover_ui_at_pointer",
+    "on_disabled_hover_ui", "on_hover_cursor", "highlight", "labelled_by", "widget_info", "request_focus",
+    "scroll_to_me", "context_menu", "interact", "surrender_focus",
+}
+# Chained Response methods that read a click/change bool (still discarded when the statement ends with `;`).
+EGUI_READ_METHODS = {
+    "clicked", "changed", "secondary_clicked", "double_clicked", "triple_clicked", "middle_clicked",
+    "clicked_by", "gained_focus", "lost_focus", "drag_started", "dragged", "hovered",
+}
+DISCARD_LET_RE = re.compile(r'^(?:let\s+_\w*\s*(?::[^=]+)?=|_\s*=)$')
+
+
+def _split_top_args(call_body: str) -> List[str]:
+    """Split ``(a, b, c)`` into top-level argument strings."""
+    args: List[str] = []
+    depth = 0
+    in_str = False
+    cur: List[str] = []
+    i = 1
+    n = len(call_body) - 1
+    while i < n:
+        ch = call_body[i]
+        if in_str:
+            cur.append(ch)
+            if ch == "\\" and i + 1 < n:
+                cur.append(call_body[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+            cur.append(ch)
+        elif ch in "([{":
+            depth += 1
+            cur.append(ch)
+        elif ch in ")]}":
+            depth -= 1
+            cur.append(ch)
+        elif ch == "," and depth == 0:
+            args.append("".join(cur).strip())
+            cur = []
+        else:
+            cur.append(ch)
+        i += 1
+    tail = "".join(cur).strip()
+    if tail:
+        args.append(tail)
+    return args
+
+
+def _parse_call_chain(text: str, idx: int) -> tuple[List[str], int]:
+    """Parse ``.method(...)`` links following ``idx``; return method names and the index after the chain."""
+    methods: List[str] = []
+    n = len(text)
+    while True:
+        j = idx
+        while j < n and text[j].isspace():
+            j += 1
+        if j >= n or text[j] != ".":
+            break
+        j += 1
+        while j < n and text[j].isspace():
+            j += 1
+        k = j
+        while k < n and (text[k].isalnum() or text[k] == "_"):
+            k += 1
+        if k == j:
+            break
+        name = text[j:k]
+        p = k
+        while p < n and text[p].isspace():
+            p += 1
+        if p >= n or text[p] != "(":
+            break
+        close = _find_matching_paren(text, p)
+        if close == -1:
+            break
+        methods.append(name)
+        idx = close + 1
+    return methods, idx
+
+
+def _is_ui_receiver(name: str) -> bool:
+    low = name.lower()
+    return low == "ui" or low.startswith("ui_") or low.endswith("_ui") or bool(re.fullmatch(r"ui\d+", low))
+
+
+def _scan_egui_calls(cleaned: str, rel: str) -> Dict[str, Any]:
+    """Classify standard egui interactive control calls as handled / unwired / disabled / bound-by-reference."""
+    out: Dict[str, Any] = {"unwired": [], "handled": [], "disabled": [], "starts": set()}
+    # `ui.menu_button(label, |ui| { ... })` expands a submenu through its closure; only an empty body is dead.
+    for m in MENU_BUTTON_RE.finditer(cleaned):
+        if not _is_ui_receiver(m.group(1)):
+            continue
+        paren_open = m.end() - 1
+        paren_close = _find_matching_paren(cleaned, paren_open)
+        if paren_close == -1:
+            continue
+        call_body = cleaned[paren_open:paren_close + 1]
+        args = _split_top_args(call_body)
+        closure = args[-1] if args else ""
+        cm = re.fullmatch(r'(?:move\s*)?\|[^|]*\|\s*(.*)', closure, re.S)
+        body = cm.group(1).strip() if cm else ""
+        line_no = cleaned.count("\n", 0, m.start()) + 1
+        line_start = cleaned.rfind("\n", 0, m.start()) + 1
+        sm = re.search(r'"([^"]*)"', call_body)
+        label = sm.group(1) if sm else ""
+        base = {"file": rel, "line": line_no, "kind": "button", "key": label or f"menu_button@{rel}:{line_no}",
+                "label": label, "source": "egui", "egui_call": "menu_button"}
+        if cm and re.fullmatch(r'\{\s*\}', body):
+            snippet = " ".join(cleaned[line_start:paren_close + 2].split())[:180]
+            out["unwired"].append({**base, "reason": "empty_handler", "snippet": snippet})
+        else:
+            out["handled"].append({**base, "reason": "submenu_closure"})
+    for m in EGUI_CALL_RE.finditer(cleaned):
+        if not _is_ui_receiver(m.group(1)):
+            continue
+        method = m.group(2)
+        paren_open = m.end() - 1
+        paren_close = _find_matching_paren(cleaned, paren_open)
+        if paren_close == -1:
+            continue
+        call_body = cleaned[paren_open:paren_close + 1]
+        args = _split_top_args(call_body)
+        disabled = False
+        if method in EGUI_METHOD_KIND:
+            kind, needs_response = EGUI_METHOD_KIND[method]
+        else:
+            wm = EGUI_WIDGET_RE.search(call_body)
+            if not wm:
+                continue  # `ui.add(Label/Slider/...)`: not a click-style control
+            kind, needs_response = EGUI_WIDGET_KIND[wm.group(1)]
+            if method == "add_enabled" and args and args[0].strip() == "false":
+                disabled = True
+            if re.search(r'\.enabled\(\s*false\s*\)|Sense::hover\(\)', call_body):
+                disabled = True
+        out["starts"].add(m.start())
+        bound = not needs_response  # signature takes `&mut` state (may be a reborrow/fn result), so it is wired by reference
+        line_no = cleaned.count("\n", 0, m.start()) + 1
+        line_start = cleaned.rfind("\n", 0, m.start()) + 1
+        sm = re.search(r'"([^"]*)"', call_body)
+        label = sm.group(1) if sm else ""
+        key = label or f"{method}@{rel}:{line_no}"
+        snippet = " ".join(cleaned[line_start:paren_close + 2].split())[:180]
+        base = {"file": rel, "line": line_no, "kind": kind, "key": key, "label": label, "source": "egui", "egui_call": method}
+        if disabled:
+            out["disabled"].append({**base, "reason": "disabled_by_design", "snippet": snippet})
+            continue
+        if bound:
+            out["handled"].append({**base, "reason": "bound_by_reference"})
+            continue
+        methods, end_idx = _parse_call_chain(cleaned, paren_close + 1)
+        tail = cleaned[end_idx:].lstrip()
+        boundary = max(cleaned.rfind(c, 0, m.start()) for c in ";{}")
+        stmt_prefix = " ".join(cleaned[boundary + 1:m.start()].split())
+        known = EGUI_NEUTRAL_METHODS | EGUI_READ_METHODS
+        if stmt_prefix in ("if", "else if"):
+            if methods and tail.startswith("{") and tail[1:].lstrip().startswith("}") and all(x in known for x in methods):
+                out["unwired"].append({**base, "reason": "empty_handler", "snippet": snippet})
+            else:
+                out["handled"].append({**base, "reason": "condition"})
+            continue
+        statement_start = stmt_prefix == "" or bool(DISCARD_LET_RE.match(stmt_prefix))
+        if statement_start and tail.startswith(";") and all(x in known for x in methods):
+            out["unwired"].append({**base, "reason": "discarded_result", "snippet": snippet})
+        else:
+            out["handled"].append({**base, "reason": "consumed"})
+    return out
+
+
+def scan_ui_dir(source_dir: Path, include_controls: bool = False, exclude_dirs: List[str] | None = None,
+                include_egui: bool = False) -> Dict[str, Any]:
     unwired: List[Dict[str, Any]] = []
     handled: List[Dict[str, Any]] = []
+    disabled: List[Dict[str, Any]] = []
     if not source_dir.exists():
-        return {"unwired": unwired, "handled": handled}
+        return {"unwired": unwired, "handled": handled, "disabled": disabled}
     pat = ALL_CTRL_START_RE if include_controls else CALL_START_RE
     files = iter_rust_files(source_dir, exclude_dirs)
     for f in files:
@@ -196,7 +389,16 @@ def scan_ui_dir(source_dir: Path, include_controls: bool = False, exclude_dirs: 
         except OSError:
             continue
         cleaned = _clean_source(raw)
+        egui_starts: set = set()
+        if include_egui:
+            eg = _scan_egui_calls(cleaned, rel)
+            unwired.extend(eg["unwired"])
+            handled.extend(eg["handled"])
+            disabled.extend(eg["disabled"])
+            egui_starts = eg["starts"]
         for m in pat.finditer(cleaned):
+            if m.start() in egui_starts:
+                continue  # already classified by the egui scanner (avoid double counting `ui.button("..")`)
             kind = m.group(1)
             key = m.group(2)
             paren_open = cleaned.find("(", m.start())
@@ -236,7 +438,7 @@ def scan_ui_dir(source_dir: Path, include_controls: bool = False, exclude_dirs: 
                 unwired.append({"file": rel, "line": line_no, "kind": kind, "key": key, "label": label, "reason": "discarded_result", "snippet": snippet})
             else:
                 handled.append({"file": rel, "line": line_no, "kind": kind, "key": key})
-    return {"unwired": unwired, "handled": handled}
+    return {"unwired": unwired, "handled": handled, "disabled": disabled}
 
 
 def _group_key(control_key: str) -> str:
@@ -272,6 +474,7 @@ def main(argv: List[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Audit unwired/dead UI button calls in Rust UI code.")
     parser.add_argument("--source-dir", required=True, help="UI source directory or file to scan.")
     parser.add_argument("--include-controls", action="store_true", help="Also audit checkbox(), slider(), edit_h(), and radio() bindings in addition to button().")
+    parser.add_argument("--include-egui", action="store_true", help="Also audit standard egui::Ui controls (ui.button/small_button/checkbox/selectable_label/selectable_value/add(Button::new ..)); only explicitly discarded responses count as unwired. Default off keeps legacy counts unchanged.")
     parser.add_argument("--baseline", default="", help="Optional previous JSON report to compute closure delta.")
     parser.add_argument("--emit-action-plan", action="store_true", help="Include prefix-grouped unwired control action plan in the JSON report.")
     parser.add_argument("--fail-on-regression", action="store_true", help="Exit 1 if unwired button or control counts increase vs --baseline.")
@@ -283,7 +486,7 @@ def main(argv: List[str] | None = None) -> int:
         print("error: --fail-on-regression requires --baseline", file=sys.stderr)
         return 2
 
-    res = scan_ui_dir(Path(args.source_dir), include_controls=args.include_controls, exclude_dirs=args.exclude_dirs)
+    res = scan_ui_dir(Path(args.source_dir), include_controls=args.include_controls, exclude_dirs=args.exclude_dirs, include_egui=args.include_egui)
     unwired = res["unwired"]
     handled = res["handled"]
     by_file = Counter(item["file"] for item in unwired)
@@ -334,6 +537,25 @@ def main(argv: List[str] | None = None) -> int:
         rows.sort(key=lambda r: (r["group"], r["file"], r["line"]))
         return rows[:UNWIRED_ITEMS_LIMIT]
 
+    if args.include_egui:
+        egui_unwired = [it for it in unwired if it.get("source") == "egui"]
+        egui_handled = [it for it in handled if it.get("source") == "egui"]
+        egui_disabled = res.get("disabled", [])
+        report["include_egui"] = True
+        report["total_egui_unwired"] = len(egui_unwired)
+        report["total_egui_handled"] = len(egui_handled)
+        report["total_egui_bound_by_reference"] = sum(1 for it in egui_handled if it.get("reason") == "bound_by_reference")
+        report["total_egui_disabled_by_design"] = len(egui_disabled)
+        report["egui_unwired_by_reason"] = dict(sorted(Counter(it.get("reason", "") for it in egui_unwired).items()))
+        report["egui_unwired_by_call"] = dict(sorted(Counter(it.get("egui_call", "") for it in egui_unwired).items()))
+        report["egui_unwired_items"] = [
+            {k: it.get(k, "") for k in ("file", "line", "egui_call", "label", "reason")}
+            for it in sorted(egui_unwired, key=lambda x: (x["file"], x["line"]))
+        ][:UNWIRED_ITEMS_LIMIT]
+        report["egui_disabled_by_design_items"] = [
+            {k: it.get(k, "") for k in ("file", "line", "egui_call", "label")}
+            for it in sorted(egui_disabled, key=lambda x: (x["file"], x["line"]))
+        ][:UNWIRED_ITEMS_LIMIT]
     report["unwired_interactive_items"] = _item_rows(False)
     report["unwired_button_items"] = _item_rows(True)
     if len(rs_files) > 1:
