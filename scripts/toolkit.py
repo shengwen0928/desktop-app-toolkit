@@ -69,6 +69,7 @@ Routes a single command (`python toolkit.py <subcommand> ...`) across all evolve
   stub-closure-auditor -> Generic Unimplemented-Stub & Placeholder Closure Auditor (tracks stub reduction delta).
   dialog-binding-auditor -> Generic Unwired UI Control & Dead-Button Auditor (tracks live UI wiring closure).
   sysvar-parity-auditor -> Generic System-Variable / Config-Setting Parity Auditor (engine coverage + UI options wiring).
+  sysvar-spec-extractor -> Generic System-Variable Value-Spec Extractor (conservative range/enum/bitcode hints from a catalog).
   real-corpus-verifier -> Generic Real-Corpus Compatibility & Round-Trip Verifier (runs target CLI on real original-app files).
   alias-parity-auditor -> Generic Command-Alias Parity Auditor (.pgp/.json vs live CLI command catalog).
   parity-dashboard -> Generic Real-Target Parity Dashboard Aggregator (combines corpus/alias/sysvar/dialog/stub reports).
@@ -155,6 +156,7 @@ ROUTES = {
     "stub-closure-auditor": ("python_module", "rust_generators.stub_closure_auditor"),
     "dialog-binding-auditor": ("python_module", "rust_generators.dialog_binding_auditor"),
     "sysvar-parity-auditor": ("python_module", "rust_generators.sysvar_parity_auditor"),
+    "sysvar-spec-extractor": ("python_module", "rust_generators.sysvar_spec_extractor"),
     "real-corpus-verifier": ("python_module", "rust_generators.real_corpus_verifier"),
     "alias-parity-auditor": ("python_module", "rust_generators.alias_parity_auditor"),
     "parity-dashboard": ("python_module", "rust_generators.parity_dashboard"),
