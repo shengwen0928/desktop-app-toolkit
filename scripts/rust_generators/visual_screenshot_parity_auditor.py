@@ -142,19 +142,23 @@ def alignment_diagnostics(ref, cand, zones, max_shift_px: int) -> Dict[str, Any]
         return {}
     er = _gray_edges_np(np.asarray(ref, dtype="int16"))
     ec = _gray_edges_np(np.asarray(cand, dtype="int16"))
-    h = er.shape[0]
+    h, w = er.shape
     out: Dict[str, Any] = {}
     for name, (y0, y1) in zones.items():
         a, b = int(round(y0 * h)), int(round(y1 * h))
         if b <= a:
             continue
 
-        def sim(dy: int) -> Optional[float]:
-            # ref row y corresponds to candidate row y + dy; both stay inside the band
+        def sim(dy: int, dx: int = 0) -> Optional[float]:
+            # ref (y, x) corresponds to candidate (y + dy, x + dx); both stay inside the band
             lo, hi = max(a, a - dy), min(b, b - dy)
             if hi - lo < max(4, (b - a) // 2):
                 return None
-            r, c = er[lo:hi], ec[lo + dy:hi + dy]
+            x0, x1 = max(0, -dx), min(w, w - dx)
+            if x1 - x0 < w // 2:
+                return None
+            r = er[lo:hi, x0:x1]
+            c = ec[lo + dy:hi + dy, x0 + dx:x1 + dx]
             return _edge_similarity(0, 0, float((r * c).sum()), float((r * r).sum()), float((c * c).sum()))
 
         base = sim(0)
@@ -165,7 +169,13 @@ def alignment_diagnostics(ref, cand, zones, max_shift_px: int) -> Dict[str, Any]
             s = sim(dy)
             if s is not None and s > best + 1e-9:
                 best_dy, best = dy, s
+        best_dx = 0
+        for dx in range(-max_shift_px, max_shift_px + 1):
+            s = sim(best_dy, dx)
+            if s is not None and s > best + 1e-9:
+                best_dx, best = dx, s
         out[name] = {
+            "best_dx_px": best_dx,
             "best_dy_px": best_dy,
             "base_edge_similarity_pct": round(base, 4),
             "best_edge_similarity_pct": round(best, 4),
@@ -177,20 +187,37 @@ def alignment_diagnostics(ref, cand, zones, max_shift_px: int) -> Dict[str, Any]
 def alignment_suggestions(diag: Dict[str, Any]) -> List[Dict[str, Any]]:
     sugg = []
     for name, d in diag.items():
-        if d["best_dy_px"] != 0 and d["edge_gain_pct"] >= SHIFT_GAIN_THRESHOLD:
-            dy = d["best_dy_px"]
+        if (d["best_dy_px"] != 0 or d.get("best_dx_px", 0) != 0) and d["edge_gain_pct"] >= SHIFT_GAIN_THRESHOLD:
+            dy, dx = d["best_dy_px"], d.get("best_dx_px", 0)
+            parts = []
+            if dy:
+                parts.append(f"{abs(dy)}px {'up' if dy > 0 else 'down'}")
+            if dx:
+                parts.append(f"{abs(dx)}px {'left' if dx > 0 else 'right'}")
             sugg.append({
-                "zone": name, "best_dy_px": dy, "edge_gain_pct": d["edge_gain_pct"],
-                "recommendation": (f"Move {name} content {abs(dy)}px {'up' if dy > 0 else 'down'} "
-                                   f"(candidate is {abs(dy)}px {'lower' if dy > 0 else 'higher'} than reference); "
+                "zone": name, "best_dx_px": dx, "best_dy_px": dy, "edge_gain_pct": d["edge_gain_pct"],
+                "recommendation": (f"Move {name} content " + " and ".join(parts) +
+                                   f" (candidate offset dx={dx:+d}, dy={dy:+d} vs reference); "
                                    f"edge similarity {d['base_edge_similarity_pct']} -> {d['best_edge_similarity_pct']}"),
             })
     sugg.sort(key=lambda x: x["edge_gain_pct"], reverse=True)
     return sugg
 
 
+SUB_BANDS: Dict[str, List[float]] = {
+    "titlebar": [0.00, 0.036],
+    "ribbon_tabs": [0.036, 0.062],
+    "ribbon_body": [0.062, 0.158],
+    "ribbon_labels": [0.158, 0.184],
+    "file_tabs": [0.184, 0.212],
+    "cmdline": [0.90, 0.96],
+    "statusbar": [0.96, 1.00],
+}
+
+
 def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
-          diff_png: Optional[str] = None, max_shift_px: int = 16) -> Dict[str, Any]:
+          diff_png: Optional[str] = None, max_shift_px: int = 16,
+          sub_bands: bool = False) -> Dict[str, Any]:
     if Image is None:
         raise RuntimeError("Pillow is required (pip install pillow)")
     ref = Image.open(ref_path).convert("RGB")
@@ -240,8 +267,10 @@ def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
     if diff_png:
         write_diff(ref, cand_cmp, diff_png)
     align = alignment_diagnostics(ref, cand_cmp, zones, max_shift_px)
+    sub_zones = alignment_diagnostics(ref, cand_cmp, SUB_BANDS, max_shift_px) if sub_bands else {}
     return {
         "max_shift_px": max_shift_px,
+        "sub_zones": sub_zones,
         "alignment_diagnostics": align,
         "alignment_suggestions": alignment_suggestions(align),
         "reference_png": Path(ref_path).name,
@@ -297,14 +326,21 @@ def to_markdown(r: Dict[str, Any]) -> str:
                  f"{sg['median_rgb_delta']} | {sg['mean_rgb_delta']} |")
     if not r.get("color_calibration_suggestions"):
         L.append("| (none) | | | | |")
-    L += ["", "## Vertical Alignment Shift Diagnostics", "",
-          "| Zone | Base Edge % | Best dy (px) | Shifted Edge % | Gain % |",
-          "|---|---|---|---|---|"]
-    for k, d in r.get("alignment_diagnostics", {}).items():
-        L.append(f"| {k} | {d['base_edge_similarity_pct']} | {d['best_dy_px']:+d} | "
-                 f"{d['best_edge_similarity_pct']} | {d['edge_gain_pct']} |")
+    hdr = ["| Zone | Base Edge % | Best dx (px) | Best dy (px) | Shifted Edge % | Gain % |",
+           "|---|---|---|---|---|---|"]
+
+    def rows(diag):
+        for k, d in diag.items():
+            L.append(f"| {k} | {d['base_edge_similarity_pct']} | {d.get('best_dx_px', 0):+d} | "
+                     f"{d['best_dy_px']:+d} | {d['best_edge_similarity_pct']} | {d['edge_gain_pct']} |")
+
+    L += ["", "## 2D Alignment Shift Diagnostics", ""] + hdr
+    rows(r.get("alignment_diagnostics", {}))
     if not r.get("alignment_diagnostics"):
-        L.append("| (disabled or numpy unavailable) | | | | |")
+        L.append("| (disabled or numpy unavailable) | | | | | |")
+    if r.get("sub_zones"):
+        L += ["", "## Fine-Grained Sub-Band Diagnostics", ""] + hdr
+        rows(r["sub_zones"])
     for sg in r.get("alignment_suggestions", []):
         L.append(f"- {sg['recommendation']}")
     L += ["", "Worst zones: " + ", ".join(f"{w['zone']} ({w['rgb_similarity_pct']})" for w in r["worst_zones"]), ""]
@@ -320,11 +356,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--output-md")
     p.add_argument("--output-diff-png")
     p.add_argument("--max-shift-px", type=int, default=16,
-                   help="max vertical shift searched per zone (0 disables)")
+                   help="max horizontal/vertical shift searched per zone (0 disables)")
+    p.add_argument("--sub-bands", action="store_true", default=False,
+                   help="also emit fine-grained desktop-CAD sub-band alignment diagnostics")
     a = p.parse_args(argv)
     try:
         report = audit(a.reference_png, a.candidate_png, a.zones_json, a.output_diff_png,
-                       max(0, a.max_shift_px))
+                       max(0, a.max_shift_px), a.sub_bands)
     except Exception as exc:  # noqa: BLE001
         print(f"error: {exc}", file=sys.stderr)
         return 2
