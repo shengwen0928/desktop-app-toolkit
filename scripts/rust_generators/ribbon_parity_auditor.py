@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+"""Generic Ribbon Parity Auditor (dashboard dimension 11).
+
+Portable (no hardcoded paths). Parses a Rust ribbon definition (``CuixTab`` /
+``CuixPanel`` / ``Node::Button|Split|Control``) and checks that every button command
+resolves to something the app can run:
+
+- engine command ids / aliases (``CommandSpec::new("id"``, ``id: "..."``, macro
+  invocations ``name!("id", ...)`` in files defining a CommandSpec macro, ``.alias(&[..])``,
+  ``aliases: &[..]``);
+- UI-only commands (``UI_COMMANDS`` tuples, first string of each entry);
+- extra dispatch literals from the body of ``fn known`` in ``--ribbon-dispatch-rs``;
+- system variable names from a sysvar audit JSON (case-insensitive).
+
+Optionally compares panel ids with an unpacked reference ``RibbonRoot.cui`` XML.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Set
+
+_STR = r'"((?:[^"\\]|\\.)*)"'
+_BUTTON_RE = re.compile(r"Node::Button\s*\{([^{}]*)\}")
+_CMD_RE = re.compile(r'\bcmd\s*:\s*' + _STR)
+_LABEL_RE = re.compile(r'\blabel\s*:\s*' + _STR)
+_ICON_RE = re.compile(r'\bicon\s*:\s*Some\(\s*' + _STR + r"\s*\)")
+_CONTROL_RE = re.compile(r"Node::Control\s*\{\s*kind\s*:\s*(?:\w+::)*(\w+)")
+_SPLIT_RE = re.compile(r"Node::Split\b")
+_TAB_RE = re.compile(r"\bCuixTab\s*\{")
+_PANEL_RE = re.compile(r"\bCuixPanel\s*\{")
+_ID_RE = re.compile(r'\bid\s*:\s*' + _STR)
+_TITLE_RE = re.compile(r'\btitle\s*:\s*' + _STR)
+
+_SPEC_NEW_RE = re.compile(r'CommandSpec::new\(\s*' + _STR)
+_ID_FIELD_RE = re.compile(r'\bid\s*:\s*' + _STR)
+_MACRO_DEF_RE = re.compile(r"macro_rules!\s*(\w+)\s*\{(.*?)\n\}", re.S)
+_ALIAS_RE = re.compile(r"(?:\.alias\(|\baliases\s*:)\s*&\s*\[([^\]]*)\]")
+_STR_RE = re.compile(_STR)
+_UI_ENTRY_RE = re.compile(r'^\s*\(\s*' + _STR, re.M)
+
+
+def read_text(p: Path) -> str:
+    return p.read_text(encoding="utf-8-sig", errors="replace")
+
+
+def strip_comments(src: str) -> str:
+    return re.sub(r"(?m)//[^\n]*$", "", src)
+
+
+def match_brace(src: str, open_idx: int) -> int:
+    """Index just past the ``}`` matching ``src[open_idx] == '{'`` (strings skipped)."""
+    depth, i, n = 0, open_idx, len(src)
+    while i < n:
+        c = src[i]
+        if c == '"':
+            i += 1
+            while i < n and src[i] != '"':
+                i += 2 if src[i] == "\\" else 1
+        elif c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return n
+
+
+def parse_ribbon(src: str) -> Dict[str, Any]:
+    src = strip_comments(src)
+    tabs: List[Dict[str, Any]] = []
+    for tm in _TAB_RE.finditer(src):
+        end = match_brace(src, tm.end() - 1)
+        body = src[tm.end():end]
+        panels = []
+        for pm in _PANEL_RE.finditer(body):
+            pend = match_brace(body, pm.end() - 1)
+            pbody = body[pm.end():pend]
+            head = pbody.split("main_rows", 1)[0]
+            pid = _ID_RE.search(head)
+            ttl = _TITLE_RE.search(head)
+            buttons, controls, splits = [], [], len(_SPLIT_RE.findall(pbody))
+            for bm in _BUTTON_RE.finditer(pbody):
+                b = bm.group(1)
+                c, l, ic = _CMD_RE.search(b), _LABEL_RE.search(b), _ICON_RE.search(b)
+                if c:
+                    buttons.append({"cmd": c.group(1), "label": l.group(1) if l else "",
+                                    "icon": ic.group(1) if ic else None})
+            for cm in _CONTROL_RE.finditer(pbody):
+                controls.append(cm.group(1))
+            panels.append({"id": pid.group(1) if pid else "", "title": ttl.group(1) if ttl else "",
+                           "buttons": buttons, "controls": controls, "splits": splits})
+        head = body.split("panels", 1)[0]
+        tid, ttl = _ID_RE.search(head), _TITLE_RE.search(head)
+        tabs.append({"id": tid.group(1) if tid else "", "title": ttl.group(1) if ttl else "",
+                     "panels": panels})
+    return {"tabs": tabs}
+
+
+def collect_engine_commands(root: Path) -> Dict[str, Set[str]]:
+    ids: Set[str] = set()
+    aliases: Set[str] = set()
+    for f in sorted(root.rglob("*.rs")):
+        try:
+            src = strip_comments(read_text(f))
+        except OSError:
+            continue
+        macros = [m.group(1) for m in _MACRO_DEF_RE.finditer(src) if "CommandSpec::new" in m.group(2)]
+        for m in _SPEC_NEW_RE.finditer(src):
+            ids.add(m.group(1).lower())
+        for m in _ID_FIELD_RE.finditer(src):
+            ids.add(m.group(1).lower())
+        for name in macros:
+            for m in re.finditer(r"\b" + re.escape(name) + r"!\(\s*" + _STR, src):
+                ids.add(m.group(1).lower())
+        for m in _ALIAS_RE.finditer(src):
+            aliases.update(s.group(1).lower() for s in _STR_RE.finditer(m.group(1)))
+    return {"ids": ids, "aliases": aliases}
+
+
+def collect_ui_commands(path: Path) -> Set[str]:
+    src = strip_comments(read_text(path))
+    m = re.search(r"\bUI_COMMANDS\b[^=]*=\s*&\[", src)
+    out: Set[str] = set()
+    if not m:
+        return out
+    start = m.end()
+    depth, i = 1, start
+    while i < len(src) and depth:
+        c = src[i]
+        if c == '"':
+            i += 1
+            while i < len(src) and src[i] != '"':
+                i += 2 if src[i] == "\\" else 1
+        elif c == "[":
+            depth += 1
+        elif c == "]":
+            depth -= 1
+        i += 1
+    for em in _UI_ENTRY_RE.finditer(src[start:i]):
+        out.add(em.group(1).lower())
+    return out
+
+
+def collect_known_literals(path: Path) -> Set[str]:
+    """String literals in the body of ``fn known`` (dispatch special cases)."""
+    src = strip_comments(read_text(path))
+    m = re.search(r"\bfn\s+known\s*\([^)]*\)[^{]*\{", src)
+    if not m:
+        return set()
+    end = match_brace(src, m.end() - 1)
+    return {s.group(1).lower() for s in _STR_RE.finditer(src[m.end():end])}
+
+
+def collect_sysvars(path: Path) -> Set[str]:
+    data = json.loads(read_text(path))
+    out: Set[str] = set()
+    for key in ("implemented_in_catalog", "options_wired_vars", "behavior_candidate_vars"):
+        v = data.get(key)
+        if isinstance(v, list):
+            out.update(str(x).lower() for x in v if isinstance(x, str))
+    return out
+
+
+def collect_cuix_panels(path: Path) -> Set[str]:
+    src = read_text(path)
+    return set(re.findall(r'<RibbonPanelSource\b[^>]*?\bUID="([^"]+)"', src))
+
+
+def audit(ribbon: Dict[str, Any], known: Set[str], sysvars: Set[str],
+          cuix_panels: Optional[Set[str]]) -> Dict[str, Any]:
+    by_cmd: Dict[str, Dict[str, Set[str]]] = {}
+    panels_n = buttons_n = controls_n = 0
+    icons: Set[str] = set()
+    for t in ribbon["tabs"]:
+        for p in t["panels"]:
+            panels_n += 1
+            controls_n += len(p["controls"])
+            for b in p["buttons"]:
+                buttons_n += 1
+                if b["icon"]:
+                    icons.add(b["icon"])
+                e = by_cmd.setdefault(b["cmd"], {"labels": set(), "panels": set()})
+                e["labels"].add(b["label"])
+                e["panels"].add(p["id"] or p["title"])
+    unresolved = []
+    for cmd in sorted(by_cmd):
+        low = cmd.lower()
+        if low in known or low in sysvars:
+            continue
+        unresolved.append({"cmd": cmd, "labels": sorted(by_cmd[cmd]["labels"]),
+                           "panels": sorted(by_cmd[cmd]["panels"])})
+    uniq = len(by_cmd)
+    resolved = uniq - len(unresolved)
+    summary: Dict[str, Any] = {
+        "tabs_count": len(ribbon["tabs"]), "panels_count": panels_n, "buttons_total": buttons_n,
+        "unique_commands_count": uniq, "controls_count": controls_n,
+        "icons_referenced_count": len(icons),
+        "commands_resolved_count": resolved, "commands_unresolved_count": len(unresolved),
+        "command_resolution_pct": round(100.0 * resolved / uniq, 2) if uniq else 100.0,
+    }
+    report: Dict[str, Any] = {"summary": summary, "unresolved_commands": unresolved}
+    if cuix_panels is not None:
+        rust_ids = [p["id"] for t in ribbon["tabs"] for p in t["panels"] if p["id"]]
+        unmatched = sorted({i for i in rust_ids if i not in cuix_panels})
+        matched = len(set(rust_ids)) - len(unmatched)
+        summary["cuix_panels_total"] = len(cuix_panels)
+        summary["cuix_panels_matched"] = matched
+        summary["panel_id_match_pct"] = (round(100.0 * matched / len(set(rust_ids)), 2)
+                                         if rust_ids else 0.0)
+        report["unmatched_rust_panel_ids"] = unmatched
+    report["tabs"] = [{"id": t["id"], "title": t["title"], "panels": [
+        {"id": p["id"], "title": p["title"], "buttons": len(p["buttons"]),
+         "controls": len(p["controls"])} for p in t["panels"]]} for t in ribbon["tabs"]]
+    return report
+
+
+def render_md(report: Dict[str, Any]) -> str:
+    lines = ["# Ribbon Parity Report", "", "| Metric | Value |", "|---|---|"]
+    lines += [f"| {k} | {v} |" for k, v in report["summary"].items()]
+    lines += ["", f"## Unresolved commands ({len(report['unresolved_commands'])})", ""]
+    for u in report["unresolved_commands"]:
+        lines.append(f"- `{u['cmd']}` — {', '.join(u['labels'])} ({', '.join(u['panels'])})")
+    if report.get("unmatched_rust_panel_ids"):
+        lines += ["", "## Panel ids not in reference XML", ""]
+        lines += [f"- `{i}`" for i in report["unmatched_rust_panel_ids"]]
+    return "\n".join(lines) + "\n"
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    ap = argparse.ArgumentParser(description="Generic Ribbon Parity Auditor.")
+    ap.add_argument("--ribbon-rs", required=True)
+    ap.add_argument("--engine-cmd-dir")
+    ap.add_argument("--ui-menus-rs")
+    ap.add_argument("--ribbon-dispatch-rs", help="File whose `fn known` lists extra dispatch literals.")
+    ap.add_argument("--sysvar-report")
+    ap.add_argument("--cuix-ribbon-xml")
+    ap.add_argument("--output-json", required=True)
+    ap.add_argument("--output-md")
+    a = ap.parse_args(argv)
+    try:
+        ribbon = parse_ribbon(read_text(Path(a.ribbon_rs)))
+        known: Set[str] = set()
+        if a.engine_cmd_dir:
+            e = collect_engine_commands(Path(a.engine_cmd_dir))
+            known |= e["ids"] | e["aliases"]
+        if a.ui_menus_rs:
+            known |= collect_ui_commands(Path(a.ui_menus_rs))
+        if a.ribbon_dispatch_rs:
+            known |= collect_known_literals(Path(a.ribbon_dispatch_rs))
+        sysvars = collect_sysvars(Path(a.sysvar_report)) if a.sysvar_report else set()
+        cuix = collect_cuix_panels(Path(a.cuix_ribbon_xml)) if a.cuix_ribbon_xml else None
+    except (OSError, ValueError) as ex:
+        print(f"error: {ex}", file=sys.stderr)
+        return 2
+    report = audit(ribbon, known, sysvars, cuix)
+    out = Path(a.output_json)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    if a.output_md:
+        Path(a.output_md).parent.mkdir(parents=True, exist_ok=True)
+        Path(a.output_md).write_text(render_md(report), encoding="utf-8")
+    print(json.dumps(report["summary"], indent=2, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

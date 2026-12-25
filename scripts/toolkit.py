@@ -163,6 +163,7 @@ ROUTES = {
     "alias-parity-auditor": ("python_module", "rust_generators.alias_parity_auditor"),
     "ui-layout-parity-auditor": ("python_module", "rust_generators.ui_layout_parity_auditor"),
     "theme-parity-auditor": ("python_module", "rust_generators.theme_parity_auditor"),
+    "ribbon-parity-auditor": ("python_module", "rust_generators.ribbon_parity_auditor"),
     "parity-dashboard": ("python_module", "rust_generators.parity_dashboard"),
     "pe-rsrc-dialog-batch": ("python_module", "rust_generators.pe_rsrc_dialog_batch"),
     "binary-asset-rust": ("python_module", "rust_generators.binary_asset_indexer"),

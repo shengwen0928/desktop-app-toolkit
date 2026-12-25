@@ -86,6 +86,16 @@ def main() -> int:
                      help="Rust theme source file scanned by theme-parity-auditor; its report feeds the dashboard (10th dimension).")
     six.add_argument("--theme-report", type=Path, default=None,
                      help="Pre-built theme-parity-auditor JSON report (used when --theme-source-file is not given).")
+    six.add_argument("--ribbon-rs", type=Path, default=None,
+                     help="Rust ribbon source file scanned by ribbon-parity-auditor; its report feeds the dashboard (11th dimension).")
+    six.add_argument("--ribbon-dispatch-rs", type=Path, default=None,
+                     help="Optional file whose `fn known` lists extra dispatch literals (ribbon-parity-auditor).")
+    six.add_argument("--cuix-ribbon-xml", type=Path, default=None,
+                     help="Optional CUIX ribbon XML forwarded to ribbon-parity-auditor.")
+    six.add_argument("--ribbon-engine-cmd-dir", type=Path, default=None,
+                     help="Optional engine command dir forwarded to ribbon-parity-auditor --engine-cmd-dir.")
+    six.add_argument("--ribbon-report", type=Path, default=None,
+                     help="Pre-built ribbon-parity-auditor JSON report (used when --ribbon-rs is not given).")
     six.add_argument("--layout-canvas-width", type=float, default=700.0)
     six.add_argument("--layout-canvas-height", type=float, default=560.0)
     six.add_argument("--report-prefix", default="",
@@ -264,6 +274,23 @@ def main() -> int:
         dash_args += ["--theme-report", str(theme_report)]
     elif args.theme_report is not None:
         dash_args += ["--theme-report", str(args.theme_report.resolve(strict=True))]
+
+    if args.ribbon_rs is not None and args.ribbon_report is None:
+        ribbon_report = rep / f"{pre}ribbon_parity.json"
+        ribbon_args = [
+            "--ribbon-rs", str(args.ribbon_rs.resolve(strict=True)),
+            "--output-json", str(ribbon_report),
+        ]
+        if args.ribbon_dispatch_rs is not None:
+            ribbon_args += ["--ribbon-dispatch-rs", str(args.ribbon_dispatch_rs.resolve(strict=True))]
+        if args.cuix_ribbon_xml is not None:
+            ribbon_args += ["--cuix-ribbon-xml", str(args.cuix_ribbon_xml.resolve(strict=True))]
+        if args.ribbon_engine_cmd_dir is not None:
+            ribbon_args += ["--engine-cmd-dir", str(args.ribbon_engine_cmd_dir.resolve(strict=True))]
+        _run_step(toolkit_py, "ribbon-parity-auditor", ribbon_args)
+        dash_args += ["--ribbon-report", str(ribbon_report)]
+    elif args.ribbon_report is not None:
+        dash_args += ["--ribbon-report", str(args.ribbon_report.resolve(strict=True))]
 
     if len(dash_args) > 2 or args.baseline_dashboard is not None:
         dash_args += ["--output-json", str(rep / f"{pre}parity_dashboard.json"),
