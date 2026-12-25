@@ -418,6 +418,78 @@ def build_unresolved_action_plan(unresolved: List[Dict[str, str]]) -> Dict[str, 
     return summary
 
 
+_DOMAIN_RULES: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
+    ("cloud_collab", _PREFIX_CLOUD_MACROS + ("A360", "TRUSTEDDWG", "SHAREDVIEW", "COLLAB", "SIGN", "MOBILE", "PUSHTO", "MARKUP", "SEQUENCEPLAY")),
+    ("plotting_publish", (
+        "PLOT", "PUBLISH", "PAGESETUP", "PREVIEW", "EXPORT", "ETRANSMIT", "ARCHIVE", "BATCHPLOT",
+        "3DPRINT", "PLOTSTYLE", "PLOTTERMANAGER", "STYLESMANAGER", "LAYOUT", "MVIEW", "MSPACE", "PSPACE", "VPORTS",
+    )),
+    ("3d_surface_mesh", _PREFIX_3D_RENDER + (
+        "EXTRUDE", "REVOLVE", "SWEEP", "LOFT", "BOX", "CONE", "CYLINDER", "SPHERE", "TORUS", "WEDGE", "PYRAMID",
+        "POLYSOLID", "HELIX", "THICKEN", "UNION", "SUBTRACT", "INTERSECT", "SHELL", "IMPRINT", "SEPARATE",
+        "SMOOTH", "REFINE", "CREASE", "UNCREASE", "SURFACE", "NURBS", "PLANESURF", "PROJECTGEOMETRY",
+    )),
+    ("blocks_xref", _PREFIX_DYNAMIC_BLOCKS + (
+        "BLOCK", "WBLOCK", "INSERT", "MINSERT", "XREF", "XATTACH", "XBIND", "XCLIP", "XOPEN", "REFEDIT", "REFCLOSE",
+        "REFSET", "ATT", "-ATT", "ATTDEF", "ATTEDIT", "ATTDISP", "ATTIPEDIT", "ATTREDEF", "ATTEXT", "BATT",
+        "CLIPIT", "EATTEDIT", "EATTEXT", "DATAEXTRACTION", "DATALINK", "FIELD", "UPDATEFIELD", "DESIGNCENTER",
+        "ADCENTER", "ADCCLOSE", "COORDINATIONMODEL", "POINTCLOUD", "ATTACH", "IMAGE", "PDFATTACH", "UNDERLAY", "DGNATTACH", "DWFATTACH", "OLE",
+    )),
+    ("view_nav_camera", (
+        "VIEW", "VPOINT", "ZOOM", "PAN", "3DORBIT", "ORBIT", "DVIEW", "PLAN", "REGEN", "REDRAW", "NAVVCUBE",
+        "NAVBAR", "STEERINGWHEEL", "SHOWMOTION", "VIEWGO", "VIEWPLAY", "VSCURRENT", "SCENE", "GRAPHSCR", "TEXTSCR",
+        "UCS", "UCSMAN", "DDUCS", "SNAP", "GRID", "OSNAP", "ORTHO", "POLAR", "DSETTINGS", "DSETTING", "ISOPLANE",
+        "NAVS", "NEWSHOT", "EDITSHOT", "DSVIEWER", "QVDRAWING", "QVLAYOUT", "CLEANSCREEN", "FULLSCREEN", "WORKSPACE", "WSSAVE", "WSSETTINGS", "TOOLBAR", "MENU", "RIBBON", "TASKBAR",
+    )),
+    ("drafting_ui", _PREFIX_DRAFTING_UI + (
+        "LINE", "CIRCLE", "ARC", "ELLIPSE", "POLYGON", "RECTANG", "DONUT", "POINT", "DIVIDE", "MEASURE", "SKETCH",
+        "MOVE", "COPY", "ERASE", "UNDO", "REDO", "OOPS", "GROUP", "CHPROP", "CHANGE", "LIST", "ID", "DIST", "AREA",
+        "MASSPROP", "CAL", "SETVAR", "SAVE", "OPEN", "NEW", "QNEW", "CLOSE", "QUIT", "EXIT", "RENAME", "LTSCALE",
+        "TOLERANCE", "LEADER", "QLEADER", "SPELL", "FIND", "DRAWORDER", "TEXTTOFRONT", "DIMSTYLE", "TABLESTYLE",
+        "MLSTYLE", "MLEADERSTYLE", "QDIM", "TOOLPALETTE", "COMMANDLINE", "PROPERTIES", "PROPS", "OPM", "CUSTOMIZE",
+        "ALIASEDIT", "PARAMETERS", "GEOMCONSTRAINT", "DIMCONSTRAINT", "AUTOCONSTRAINT", "DELCONSTRAINT",
+        "CONSTRAINT", "SHOWPALETTE", "HIDEPALETTE", "ALL", "SETBYLAYER", "SCALELISTEDIT", "ANNO", "ADDSELECTED",
+        "COPYCLIP", "CUTCLIP", "PASTECLIP", "PASTE", "COPYBASE", "COPYHIST", "COPYLINK", "PASTESPEC", "PASTEBLOCK",
+        "PASTEORIG", "ALIGNSPACE", "BREAKLINE", "SUPERHATCH", "HATCHEDIT", "REVERSE", "OSNAPCOORD", "INSERTOBJ",
+        "SNAPANG", "DDEDIT", "TEXTEDIT", "TXT", "STATUS", "TIME", "DBLIST", "HELP", "BASE", "DRAWINGRECOVERY",
+        "GEOMETRYCLEANUP", "GEOMETRYERRORREVIEW", "GRAPHICSCONFIG", "PARTIALOPEN", "CTABLESTYLE", "QUICKCUI",
+    )),
+)
+
+
+def classify_unresolved_domain(target: str) -> str:
+    """Map an unresolved target to a generic functional domain (first matching prefix rule wins)."""
+    t = target.lstrip("-_'").upper()
+    if not t:
+        return "other"
+    for domain, prefixes in _DOMAIN_RULES:
+        if t.startswith(tuple(p.lstrip("-") for p in prefixes)):
+            return domain
+    return "other"
+
+
+def build_unresolved_by_domain(unresolved: List[Dict[str, str]], max_targets: int = 10) -> Dict[str, Any]:
+    """Group unresolved aliases by functional domain, largest first.
+
+    `count` = distinct unresolved targets; `alias_count` = alias rows (kept for the dashboard);
+    `targets` = up to ``max_targets`` de-duplicated targets (sorted).
+    """
+    targets_by_dom: Dict[str, Set[str]] = {}
+    aliases_by_dom: Dict[str, int] = {}
+    for row in unresolved:
+        target = str(row.get("target", "")).upper()
+        if not target:
+            continue
+        dom = classify_unresolved_domain(target)
+        targets_by_dom.setdefault(dom, set()).add(target)
+        aliases_by_dom[dom] = aliases_by_dom.get(dom, 0) + 1
+    out: Dict[str, Any] = {}
+    for dom in sorted(targets_by_dom, key=lambda k: (-len(targets_by_dom[k]), k)):
+        tg = sorted(targets_by_dom[dom])
+        out[dom] = {"count": len(tg), "alias_count": aliases_by_dom[dom], "targets": tg[:max_targets]}
+    return out
+
+
 def build_multi_alias_targets(unresolved: List[Dict[str, str]], min_aliases: int = 2) -> List[Dict[str, Any]]:
     """Unresolved canonical targets that unlock at least ``min_aliases`` aliases (best ROI first)."""
     groups: Dict[str, List[str]] = {}
@@ -497,8 +569,9 @@ def audit_aliases(
         "unresolved_sample": unresolved[:40],
         "multi_alias_targets": build_multi_alias_targets(unresolved),
     }
+    report["unresolved_by_domain"] = build_unresolved_by_domain(unresolved)
     if emit_action_plan:
-        report["unresolved_by_domain"] = build_unresolved_action_plan(unresolved)
+        report["unresolved_action_plan"] = build_unresolved_action_plan(unresolved)
     if baseline_path is not None:
         base = load_baseline(baseline_path)
         delta: Dict[str, Any] = {
