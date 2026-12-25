@@ -11,6 +11,14 @@ unpacked desktop application + target Rust workspace:
   5. `algo-behavior-lifter` (when `--code-ir-src-dir` is provided)
   6. `rust-parity-injector --verify-clippy`
   7. `parity-oracle-verifier`
+
+Optional 6-dimension stage (every flag optional; omitted flags skip that stage):
+  8. `icon-parity-sync`      (`--icon-target-dir` + `--icon-unpacked-dir`)
+  9. `alias-parity-auditor`  (`--alias-file` + `--commands-json`/`--cli-cmd`)
+ 10. `stub-closure-auditor`  (`--stub-source-dir`)
+ 11. `parity-dashboard`      (aggregates the above plus any pre-built
+                              `--sysvar-report/--dialog-report/--corpus-report`;
+                              `--baseline-dashboard --fail-on-regression` is the gate)
 """
 
 from __future__ import annotations
@@ -39,7 +47,29 @@ def main() -> int:
     parser.add_argument("--locale", default="zh_tw")
     parser.add_argument("--code-ir-src-dir", type=Path, default=None)
     parser.add_argument("--workspace-manifest", type=Path, default=None)
+    parser.add_argument("--skip-clippy", action="store_true",
+                        help="Do not pass --verify-clippy to rust-parity-injector (bridge crate is not a workspace member).")
+    six = parser.add_argument_group("6-dimension orchestration (all optional)")
+    six.add_argument("--icon-target-dir", type=Path, default=None)
+    six.add_argument("--icon-unpacked-dir", type=Path, default=None)
+    six.add_argument("--icon-source-dir", type=Path, nargs="*", default=[])
+    six.add_argument("--icon-workers", type=int, default=1)
+    six.add_argument("--alias-file", type=Path, default=None)
+    six.add_argument("--commands-json", type=Path, default=None)
+    six.add_argument("--cli-cmd", default=None)
+    six.add_argument("--ui-commands-src", type=Path, nargs="*", default=[])
+    six.add_argument("--sysvars-src", type=Path, nargs="*", default=[])
+    six.add_argument("--stub-source-dir", type=Path, default=None)
+    six.add_argument("--stub-exclude-dirs", nargs="*", default=[])
+    six.add_argument("--sysvar-report", type=Path, default=None)
+    six.add_argument("--dialog-report", type=Path, default=None)
+    six.add_argument("--corpus-report", type=Path, default=None)
+    six.add_argument("--app-name", default="Target App")
+    six.add_argument("--baseline-dashboard", type=Path, default=None)
+    six.add_argument("--fail-on-regression", action="store_true")
     args = parser.parse_args()
+    if args.fail_on_regression and args.baseline_dashboard is None:
+        parser.error("--fail-on-regression requires --baseline-dashboard")
 
     toolkit_py = Path(__file__).resolve().parent / "toolkit.py"
     unpacked = args.unpacked_root.resolve(strict=True)
@@ -111,8 +141,61 @@ def main() -> int:
         "--bridge-crate", str(bridge),
         "--output-plan", str(rep / "rust_parity_injection_plan.json"),
         "--emit-runtime-store",
-        "--verify-clippy",
+        *([] if args.skip_clippy else ["--verify-clippy"]),
     ])
+
+    dash_args: list[str] = ["--app-name", args.app_name]
+    if args.icon_target_dir is not None and args.icon_unpacked_dir is not None:
+        icon_report = rep / "icon_parity_audit.json"
+        icon_args = [
+            "--target-icons-dir", str(args.icon_target_dir.resolve(strict=True)),
+            "--unpacked-icons-dir", str(args.icon_unpacked_dir.resolve(strict=True)),
+            "--workers", str(max(1, args.icon_workers)),
+            "--report", str(icon_report),
+        ]
+        if args.icon_source_dir:
+            icon_args += ["--source-dirs", *[str(d.resolve(strict=True)) for d in args.icon_source_dir]]
+        _run_step(toolkit_py, "icon-parity-sync", icon_args)
+        dash_args += ["--icon-report", str(icon_report)]
+
+    if args.alias_file is not None and (args.commands_json is not None or args.cli_cmd):
+        alias_report = rep / "alias_parity.json"
+        alias_args = ["--alias-file", str(args.alias_file.resolve(strict=True))]
+        if args.commands_json is not None:
+            alias_args += ["--commands-json", str(args.commands_json.resolve(strict=True))]
+        else:
+            alias_args += ["--cli-cmd", args.cli_cmd]
+        if args.ui_commands_src:
+            alias_args += ["--ui-commands-src", *[str(d.resolve(strict=True)) for d in args.ui_commands_src]]
+        if args.sysvars_src:
+            alias_args += ["--sysvars-src", *[str(d.resolve(strict=True)) for d in args.sysvars_src]]
+        alias_args += ["--output-report", str(alias_report)]
+        _run_step(toolkit_py, "alias-parity-auditor", alias_args)
+        dash_args += ["--alias-report", str(alias_report)]
+
+    if args.stub_source_dir is not None:
+        stub_report = rep / "stub_closure.json"
+        stub_args = ["--source-dir", str(args.stub_source_dir.resolve(strict=True))]
+        if args.stub_exclude_dirs:
+            stub_args += ["--exclude-dirs", *args.stub_exclude_dirs]
+        stub_args += ["--output-report", str(stub_report)]
+        _run_step(toolkit_py, "stub-closure-auditor", stub_args)
+        dash_args += ["--stub-report", str(stub_report)]
+
+    for flag, val in (("--sysvar-report", args.sysvar_report),
+                      ("--dialog-report", args.dialog_report),
+                      ("--corpus-report", args.corpus_report)):
+        if val is not None:
+            dash_args += [flag, str(val.resolve(strict=True))]
+
+    if len(dash_args) > 2 or args.baseline_dashboard is not None:
+        dash_args += ["--output-json", str(rep / "parity_dashboard.json"),
+                      "--output-md", str(rep / "parity_dashboard.md")]
+        if args.baseline_dashboard is not None:
+            dash_args += ["--baseline-dashboard", str(args.baseline_dashboard.resolve(strict=True))]
+        if args.fail_on_regression:
+            dash_args.append("--fail-on-regression")
+        _run_step(toolkit_py, "parity-dashboard", dash_args)
     print("=== [parity-pipeline] COMPLETE ===", flush=True)
     return 0
 
