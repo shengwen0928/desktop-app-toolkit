@@ -276,6 +276,16 @@ def main(argv: List[str] | None = None) -> int:
             print(f"error: baseline JSON missing 'total_unwired_controls' required with --include-controls: {bp}", file=sys.stderr)
             return 2
 
+        b_combo = bdata.get("total_unwired_combos")
+        if b_combo is not None:
+            if not isinstance(b_combo, int) or isinstance(b_combo, bool) or b_combo < 0:
+                print(f"error: baseline 'total_unwired_combos' must be a non-negative integer: {bp}", file=sys.stderr)
+                return 2
+            report["baseline_unwired_combos"] = b_combo
+            report["closed_combos_since_baseline"] = b_combo - len(unwired_combos)
+            if len(unwired_combos) > b_combo:
+                regressions.append(f"total_unwired_combos increased from {b_combo} to {len(unwired_combos)}")
+
         if regressions:
             report["regressions"] = regressions
 
