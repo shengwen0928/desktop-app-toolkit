@@ -282,6 +282,61 @@ def compute_json_drift(
     return drift
 
 
+DRIFT_EXAMPLE_MAX_CHARS = 200
+DRIFT_EXAMPLES_PER_KEY = 3
+
+
+def _compact_value(value: Any, max_chars: int = DRIFT_EXAMPLE_MAX_CHARS) -> Any:
+    """Return value as-is when its JSON form is short, otherwise a truncated JSON string."""
+    try:
+        text = json.dumps(value, ensure_ascii=False, default=str, sort_keys=True)
+    except (TypeError, ValueError):
+        text = str(value)
+    if len(text) <= max_chars:
+        return value
+    return text[:max_chars] + f"...(+{len(text) - max_chars} chars)"
+
+
+def _drift_example(key: str, drift_val: Any, entry: Dict[str, Any]) -> Dict[str, Any]:
+    """Build a concise before/after example for one drifted key of one file."""
+    before_all = entry.get("inspect_json") or {}
+    after_all = entry.get("reopen_json") or {}
+    if isinstance(drift_val, dict) and ("removed" in drift_val or "added" in drift_val):
+        # List drift: show the set difference instead of the whole list.
+        def _short_list(items: List[Any], keep: int = 5) -> List[Any]:
+            shown = [_compact_value(x, 60) for x in items[:keep]]
+            return shown + [f"...(+{len(items) - keep} more)"] if len(items) > keep else shown
+
+        before: Any = {"count": drift_val.get("before_count"), "only_in_before": _short_list(drift_val.get("removed", []))}
+        after: Any = {"count": drift_val.get("after_count"), "only_in_after": _short_list(drift_val.get("added", []))}
+        if drift_val.get("order_only_change"):
+            before["order_only_change"] = after["order_only_change"] = True
+        if drift_val.get("sample_changes"):
+            before["changed_count"] = after["changed_count"] = drift_val.get("changed_count")
+            before["sample_changes"] = after["sample_changes"] = drift_val["sample_changes"][:2]
+    else:
+        before, after = before_all.get(key), after_all.get(key)
+        if isinstance(before, dict) and isinstance(after, dict) and isinstance(drift_val, dict):
+            # Dict drift: only the differing sub-keys.
+            before = {sk: d.get("before") for sk, d in drift_val.items() if isinstance(d, dict)}
+            after = {sk: d.get("after") for sk, d in drift_val.items() if isinstance(d, dict)}
+    return {"file": entry["file"], "before": _compact_value(before), "after": _compact_value(after)}
+
+
+def collect_drift_examples(results: List[Dict[str, Any]], limit: int = DRIFT_EXAMPLES_PER_KEY) -> Dict[str, List[Dict[str, Any]]]:
+    """For each drifted key, keep the first ``limit`` files' compact before/after examples."""
+    examples: Dict[str, List[Dict[str, Any]]] = {}
+    for r in results:
+        drift = r.get("roundtrip_drift")
+        if not drift:
+            continue
+        for k in sorted(drift):
+            bucket = examples.setdefault(k, [])
+            if len(bucket) < limit:
+                bucket.append(_drift_example(k, drift[k], r))
+    return dict(sorted(examples.items()))
+
+
 def _is_link_unsupported_error(exc: OSError) -> bool:
     if exc.errno in (errno.EXDEV, errno.EPERM, errno.EACCES, errno.ENOTSUP, errno.EOPNOTSUPP):
         return True
@@ -482,6 +537,7 @@ def verify_corpus(
         "roundtrip_unverified": roundtrip_unverified,
         "mirror_copy_fallbacks": mirror_copy_fallbacks,
         "drift_key_breakdown": dict(sorted(drift_key_counts.items(), key=lambda kv: (-kv[1], kv[0]))),
+        "drift_examples_by_key": collect_drift_examples(results),
         "failure_breakdown": dict(sorted(failure_counts.items())),
         "failures": [r for r in results if not r["inspect_ok"] or (roundtrip_cmd and r.get("inspect_ok") and not (r.get("roundtrip_ok") and r.get("reopen_ok")))],
         "drifted_samples": drifted_samples[:10],
