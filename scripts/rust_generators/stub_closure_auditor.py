@@ -200,6 +200,20 @@ def main(argv: List[str] | None = None) -> int:
         "top_files": [{"file": k, "count": v} for k, v in by_file.most_common(30)],
         "findings": findings,
     }
+    # Additive detail sections (always emitted; existing keys unchanged).
+    report["stubs_by_file"] = [
+        {"file": k, "count": v} for k, v in sorted(by_file.items(), key=lambda kv: (-kv[1], kv[0]))
+    ]
+    report["stubs"] = [
+        {
+            "file": item["file"],
+            "line": item["line"],
+            "kind": item["kind"],
+            "command_or_fn": item["function"],
+            "message": item["snippet"][:120],
+        }
+        for item in findings
+    ]
     if args.emit_action_plan:
         report["stubs_by_module"] = build_action_plan(findings)
 

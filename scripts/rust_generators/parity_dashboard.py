@@ -203,6 +203,14 @@ def _extract_dialogs(data: Dict[str, Any]) -> Dict[str, Any]:
                 raise ValueError(f"dialog.unwired_by_group.{grp} must be an object")
             groups[str(grp)] = _require_int(info, "control_count", f"dialog.unwired_by_group.{grp}")
         out["unwired_by_group"] = groups
+    if "unwired_interactive_by_group" in data and data["unwired_interactive_by_group"] is not None:
+        uig = _require_dict(data, "unwired_interactive_by_group", label)
+        igroups: Dict[str, int] = {}
+        for grp, info in uig.items():
+            if not isinstance(info, dict):
+                raise ValueError(f"dialog.unwired_interactive_by_group.{grp} must be an object")
+            igroups[str(grp)] = _require_int(info, "interactive_control_count", f"dialog.unwired_interactive_by_group.{grp}")
+        out["unwired_interactive_by_group"] = igroups
     return out
 
 
@@ -342,7 +350,12 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
         by_kind_cell = _escape_md_cell(json.dumps(st["by_kind"], ensure_ascii=False))
         lines.append(f"| Engine Stubs | {st['total_stubs']} remaining | {by_kind_cell} |")
     action_lines: List[str] = []
-    if "dialog_bindings" in sec and sec["dialog_bindings"].get("unwired_by_group"):
+    if "dialog_bindings" in sec and sec["dialog_bindings"].get("unwired_interactive_by_group"):
+        top_ig = sorted(sec["dialog_bindings"]["unwired_interactive_by_group"].items(), key=lambda kv: (-kv[1], kv[0]))[:5]
+        action_lines.append(
+            "- **Top unwired interactive dialog groups**: " + ", ".join(f"`{_escape_md_cell(k)}` ({v})" for k, v in top_ig)
+        )
+    elif "dialog_bindings" in sec and sec["dialog_bindings"].get("unwired_by_group"):
         top_groups = sorted(sec["dialog_bindings"]["unwired_by_group"].items(), key=lambda kv: (-kv[1], kv[0]))[:5]
         action_lines.append(
             "- **Top unwired dialog groups**: " + ", ".join(f"`{_escape_md_cell(k)}` ({v})" for k, v in top_groups)

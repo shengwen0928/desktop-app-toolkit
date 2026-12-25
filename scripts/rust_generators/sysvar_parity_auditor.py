@@ -298,6 +298,47 @@ def load_catalog(catalog_path: Path) -> List[str]:
     return sorted(names)
 
 
+_META_FIELDS: Tuple[str, ...] = ("data_type", "storage", "default_value")
+_RUST_STR = r'"((?:[^"\\]|\\.)*)"'
+CATALOG_RUST_ENTRY_RE = re.compile(
+    r'\bname\s*:\s*' + _RUST_STR
+    + r''.join(rf'(?:\s*,\s*{f}\s*:\s*{_RUST_STR})?' for f in _META_FIELDS)
+)
+
+
+def _unescape_rust_str(val: str) -> str:
+    return val.replace("\\\\", "\x00").replace('\\"', '"').replace("\x00", "\\")
+
+
+def load_catalog_metadata(catalog_path: Path) -> Dict[str, Dict[str, str]]:
+    """Best-effort ``{NAME: {data_type, storage, default_value}}`` from a catalog (JSON or Rust)."""
+    text = catalog_path.read_text(encoding="utf-8", errors="replace")
+    meta: Dict[str, Dict[str, str]] = {}
+    if catalog_path.suffix.lower() == ".json":
+        data = json.loads(text)
+        items: Any = data
+        if isinstance(data, dict):
+            for key in ("variables", "sysvars", "entries", "items"):
+                if isinstance(data.get(key), list):
+                    items = data[key]
+                    break
+        if isinstance(items, list):
+            for item in items:
+                if isinstance(item, dict) and isinstance(item.get("name"), str) and item["name"].strip():
+                    meta[item["name"].strip().upper()] = {
+                        f: str(item.get(f, "")) for f in _META_FIELDS
+                    }
+        return meta
+    clean = strip_cfg_test_blocks(strip_rust_comments(text))
+    for m in CATALOG_RUST_ENTRY_RE.finditer(clean):
+        name = m.group(1).strip()
+        if name:
+            meta[name.upper()] = {
+                f: _unescape_rust_str(m.group(i + 2) or "") for i, f in enumerate(_META_FIELDS)
+            }
+    return meta
+
+
 def iter_source_files(root: Path, extensions: Set[str], exclude_dirs: Set[str]) -> List[Path]:
     if root.is_file():
         return [root]
@@ -512,6 +553,46 @@ def build_missing_action_plan(missing: List[str]) -> Dict[str, Any]:
     return plan
 
 
+_STORAGE_PRIORITY = {"drawing": 0, "registry": 1, "not saved": 3}
+_TYPE_PRIORITY = {"integer": 0, "switch": 0, "real": 1, "string": 2}
+
+
+def build_top_missing_by_domain(
+    missing: List[str],
+    meta: Dict[str, Dict[str, str]],
+    limit: int = 15,
+) -> Dict[str, List[Dict[str, str]]]:
+    """Per domain, the ``limit`` most actionable missing sysvars.
+
+    Ranking: persisted storage (Drawing, Registry) before session-only, simple scalar types before
+    strings, then alphabetical, so the next implementation batch is deterministic.
+    """
+    buckets: Dict[str, List[str]] = {}
+    for var in missing:
+        buckets.setdefault(classify_missing_sysvar(var), []).append(var)
+
+    def rank(var: str) -> Tuple[int, int, str]:
+        m = meta.get(var, {})
+        return (
+            _STORAGE_PRIORITY.get(m.get("storage", "").strip().lower(), 2),
+            _TYPE_PRIORITY.get(m.get("data_type", "").strip().lower(), 3),
+            var,
+        )
+
+    out: Dict[str, List[Dict[str, str]]] = {}
+    for dom in sorted(buckets, key=lambda k: (-len(buckets[k]), k)):
+        out[dom] = [
+            {
+                "name": v,
+                "data_type": meta.get(v, {}).get("data_type", ""),
+                "storage": meta.get(v, {}).get("storage", ""),
+                "default_value": meta.get(v, {}).get("default_value", ""),
+            }
+            for v in sorted(buckets[dom], key=rank)[:limit]
+        ]
+    return out
+
+
 def audit(
     source_paths: List[Path],
     catalog_path: Optional[Path] = None,
@@ -578,6 +659,9 @@ def audit(
     }
     if emit_action_plan and missing:
         report["missing_by_domain"] = build_missing_action_plan(missing)
+        report["top_missing_by_domain"] = build_top_missing_by_domain(
+            missing, load_catalog_metadata(catalog_path) if catalog_path is not None else {}
+        )
 
     if behavior_scan_dirs:
         excl_patterns: Set[str] = set() if no_default_behavior_excludes else set(DEFAULT_BEHAVIOR_EXCLUDE_PATTERNS)

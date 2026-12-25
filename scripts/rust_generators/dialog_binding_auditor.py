@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 CALL_START_RE = re.compile(r'(?:[A-Za-z_][A-Za-z0-9_]*\.)?(button)\(\s*"([^"]+)"')
-ALL_CTRL_START_RE = re.compile(r'(?:[A-Za-z_][A-Za-z0-9_]*\.)?(button|checkbox|slider|edit_h|radio)\(\s*"([^"]+)"')
+ALL_CTRL_START_RE = re.compile(r'(?:[A-Za-z_][A-Za-z0-9_]*\.)?(button|checkbox|slider|edit_h|edit|radio)\(\s*"([^"]+)"')
 COMBO_START_RE = re.compile(r'(?:[A-Za-z_][A-Za-z0-9_]*\.)?(combo|combo_h)\(\s*"([^"]+)"')
 COMBO_READ_RE = re.compile(r'\.combos\.get\(\s*"([^"]+)"\s*\)')
 LABEL_RE = re.compile(r'tr\(\s*"([^"]+)"\s*\)|,\s*"([^"]+)"\s*,')
@@ -132,6 +132,9 @@ def scan_ui_dir(source_dir: Path, include_controls: bool = False) -> Dict[str, A
             line_start = cleaned.rfind("\n", 0, m.start()) + 1
             prefix = cleaned[line_start:m.start()].strip()
             call_body = cleaned[paren_open:paren_close + 1]
+            # Skip explicitly disabled edit fields (e.g. `cx.edit("...", ..., false)`).
+            if kind in ("edit", "edit_h") and re.search(r',\s*false\s*\)$', call_body):
+                continue
             tail = cleaned[paren_close + 1:].lstrip()
 
             m_lbl = LABEL_RE.search(call_body)
@@ -238,7 +241,17 @@ def main(argv: List[str] | None = None) -> int:
         "unwired_buttons": unwired,
     }
     if args.emit_action_plan:
-        report["unwired_by_group"] = build_action_plan(unwired)
+        plan = build_action_plan(unwired)
+        report["unwired_by_group"] = plan
+        interactive_groups = {
+            grp: info
+            for grp, info in sorted(
+                plan.items(),
+                key=lambda kv: (-kv[1].get("interactive_control_count", 0), kv[0]),
+            )
+            if info.get("interactive_control_count", 0) > 0
+        }
+        report["unwired_interactive_by_group"] = interactive_groups
 
     regressions: List[str] = []
     if args.baseline:
