@@ -318,20 +318,24 @@ def main(argv: List[str] | None = None) -> int:
         "by_file": dict(sorted(by_file.items())),
         "unwired_buttons": unwired,
     }
-    interactive_items = [
-        {
-            "file": it["file"],
-            "line": it["line"],
-            "group": _group_key(str(it.get("key", ""))),
-            "id": it.get("key", ""),
-            "kind": it.get("kind", ""),
-            "label": it.get("label", "") or "",
-        }
-        for it in unwired
-        if it.get("kind") != "button"
-    ]
-    interactive_items.sort(key=lambda r: (r["group"], r["file"], r["line"]))
-    report["unwired_interactive_items"] = interactive_items[:UNWIRED_ITEMS_LIMIT]
+    def _item_rows(want_button: bool) -> List[Dict[str, Any]]:
+        rows = [
+            {
+                "file": it["file"],
+                "line": it["line"],
+                "group": _group_key(str(it.get("key", ""))),
+                "id": it.get("key", ""),
+                "kind": it.get("kind", ""),
+                "label": it.get("label", "") or "",
+            }
+            for it in unwired
+            if (it.get("kind") == "button") == want_button
+        ]
+        rows.sort(key=lambda r: (r["group"], r["file"], r["line"]))
+        return rows[:UNWIRED_ITEMS_LIMIT]
+
+    report["unwired_interactive_items"] = _item_rows(False)
+    report["unwired_button_items"] = _item_rows(True)
     if len(rs_files) > 1:
         top: Dict[str, Dict[str, int]] = {}
         for item in unwired:

@@ -256,6 +256,19 @@ def _extract_dialogs(data: Dict[str, Any]) -> Dict[str, Any]:
                     "line": line if isinstance(line, int) and not isinstance(line, bool) else 0,
                 })
     out["unwired_interactive_sample"] = sample
+    ubi = data.get("unwired_button_items")
+    button_sample: List[Dict[str, Any]] = []
+    if isinstance(ubi, list):
+        for e in ubi[:5]:
+            if isinstance(e, dict) and isinstance(e.get("file"), str):
+                line = e.get("line")
+                button_sample.append({
+                    "id": str(e.get("id", "")),
+                    "group": str(e.get("group", "")),
+                    "file": e["file"],
+                    "line": line if isinstance(line, int) and not isinstance(line, bool) else 0,
+                })
+    out["unwired_button_sample"] = button_sample
     tf = data.get("top_files")
     if isinstance(tf, list):
         files = [
@@ -637,6 +650,18 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
             + ", ".join(
                 f"`{_escape_md_cell(s['id'])}` ({_escape_md_cell(s['kind'])}, {_escape_md_cell(s['file'])}:{s['line']})"
                 for s in sec["dialog_bindings"]["unwired_interactive_sample"]
+            )
+        )
+    if (
+        "dialog_bindings" in sec
+        and not sec["dialog_bindings"].get("unwired_interactive_sample")
+        and sec["dialog_bindings"].get("unwired_button_sample")
+    ):
+        action_lines.append(
+            "- **Next unwired buttons**: "
+            + ", ".join(
+                f"`{_escape_md_cell(s['id'])}` ({_escape_md_cell(s['group'])}, {_escape_md_cell(s['file'])}:{s['line']})"
+                for s in sec["dialog_bindings"]["unwired_button_sample"]
             )
         )
     if "dialog_bindings" in sec and len(sec["dialog_bindings"].get("top_files", [])) > 1:
