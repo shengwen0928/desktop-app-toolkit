@@ -41,6 +41,17 @@ STRICT_TABLE_ENTRY_RE = re.compile(
     r'(?:\(\s*"(?P<tuple>[A-Z0-9*_][A-Z0-9_]{1,})"\s*,|^\s*"(?P<array>[A-Z0-9*_][A-Z0-9_]{1,})"\s*,?\s*$)',
     re.MULTILINE,
 )
+# Strict-mode extras: a whole match arm `"A" | "B" | "C" =>` (optionally `if guard`) that starts a line,
+# and typed header accessors (`h.i64("X", d)`, `header.set_f64("X", v)`, `x.header.get("X")`).
+STRICT_ARM_RE = re.compile(
+    r'^[ \t]*(?P<chain>"[A-Z0-9*_][A-Z0-9_]{1,}"(?:\s*\|\s*"[A-Z0-9*_][A-Z0-9_]{1,}")*)\s*(?:if\b[^\n=]*)?=>',
+    re.MULTILINE,
+)
+STRICT_ARM_LIT_RE = re.compile(r'"([A-Z0-9*_][A-Z0-9_]{1,})"')
+STRICT_HEADER_ACCESS_RE = re.compile(
+    r'(?:\.(?:set_)?(?:f64|i64|str|point)\s*\(\s*"(?P<typed>[A-Z0-9*_][A-Z0-9_]{1,})"'
+    r'|\bheader\s*\.\s*(?:get|set)\s*\(\s*"(?P<hdr>[A-Z0-9*_][A-Z0-9_]{1,})")'
+)
 OPTIONS_SYSVAR_CALL_RE = re.compile(
     r'(?:setvar[^;\n]*?"name"\s*:\s*"(?P<setvar>[A-Z0-9*_][A-Z0-9_]{1,})"|'
     r'pending_set\s*\(\s*"(?P<pending>[A-Z0-9*_][A-Z0-9_]{1,})"|'
@@ -384,6 +395,12 @@ def scan_implemented_vars(
                         val = m.group("tuple") or m.group("array")
                         if val:
                             file_vars.add(val.upper())
+                for am in STRICT_ARM_RE.finditer(clean):
+                    file_vars.update(v.upper() for v in STRICT_ARM_LIT_RE.findall(am.group("chain")))
+                for hm in STRICT_HEADER_ACCESS_RE.finditer(clean):
+                    val = hm.group("typed") or hm.group("hdr")
+                    if val:
+                        file_vars.add(val.upper())
             else:
                 for m in TABLE_OR_MATCH_STR_RE.finditer(clean):
                     val = m.group("tuple") or m.group("match") or m.group("array")
