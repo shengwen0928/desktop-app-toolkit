@@ -594,6 +594,42 @@ def _extract_visual(data: Dict[str, Any]) -> Dict[str, Any]:
     else:
         out["worst_zone"] = "n/a"
         out["worst_zone_rgb_similarity_pct"] = out["rgb_similarity_pct"]
+
+    def _num(v: Any) -> Optional[float]:
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+    color_raw = data.get("color_calibration_suggestions")
+    color_list = color_raw if isinstance(color_raw, list) else []
+    color_top: List[Dict[str, Any]] = []
+    for s in color_list:
+        if not isinstance(s, dict):
+            continue
+        delta = _num(s.get("median_rgb_delta"))
+        if delta is None or not isinstance(s.get("zone"), str):
+            continue
+        color_top.append(
+            {
+                "zone": s["zone"],
+                "candidate_hex": str(s.get("candidate_hex", "")),
+                "reference_hex": str(s.get("reference_hex", "")),
+                "median_rgb_delta": delta,
+            }
+        )
+    out["color_calibration_count"] = len(color_list)
+    out["color_calibration_suggestions"] = color_top[:3]
+
+    align_raw = data.get("alignment_suggestions")
+    align_list = align_raw if isinstance(align_raw, list) else []
+    align_top: List[Dict[str, Any]] = []
+    for s in align_list:
+        if not isinstance(s, dict):
+            continue
+        dy, gain = _num(s.get("best_dy_px")), _num(s.get("edge_gain_pct"))
+        if dy is None or gain is None or not isinstance(s.get("zone"), str):
+            continue
+        align_top.append({"zone": s["zone"], "best_dy_px": int(dy), "edge_gain_pct": gain})
+    out["alignment_shift_count"] = len(align_list)
+    out["alignment_suggestions"] = align_top[:4]
     return out
 
 
@@ -924,6 +960,21 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
             f"(delta {100.0 - vp['worst_zone_rgb_similarity_pct']:.2f}%); overall RGB={vp['rgb_similarity_pct']:.2f}%, "
             f"pixel_tol={vp['pixel_match_within_tol_pct']:.2f}%"
         )
+    if "visual_parity" in sec:
+        vp = sec["visual_parity"]
+        big = [s for s in vp.get("color_calibration_suggestions", []) if s["median_rgb_delta"] >= 4.0]
+        if big:
+            shifts = ", ".join(
+                f"{_escape_md_cell(s['zone'])}: {_escape_md_cell(s['candidate_hex'])} -> {_escape_md_cell(s['reference_hex'])}"
+                for s in big
+            )
+            action_lines.append(f"- **Color calibration**: {vp.get('color_calibration_count', len(big))} zone(s) off; {shifts}")
+        aligns = vp.get("alignment_suggestions", [])
+        if aligns:
+            shifts = ", ".join(
+                f"{_escape_md_cell(s['zone'])} dy={s['best_dy_px']:+d}px ({s['edge_gain_pct']:+.2f}% edge)" for s in aligns
+            )
+            action_lines.append(f"- **Vertical alignment**: {vp.get('alignment_shift_count', len(aligns))} zone(s) shifted; {shifts}")
     if "menu_shortcut_parity" in sec and sec["menu_shortcut_parity"]["menu_commands_unresolved"] > 0:
         ms = sec["menu_shortcut_parity"]
         ks = ms.get("unresolved_commands_sample")
