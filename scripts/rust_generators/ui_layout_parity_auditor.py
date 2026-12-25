@@ -277,11 +277,39 @@ def audit(source_dir: Path, canvas_w: float, canvas_h: float, min_overlap: float
     }
 
 
+def _norm_tab(name: str) -> str:
+    """Normalize a tab id so ``modeling_3d`` and ``modeling3d`` compare equal."""
+    return re.sub(r"[^a-z0-9]", "", name.split("::")[-1].lower())
+
+
+def compare_reference_spec(report: Dict[str, Any], spec: Dict[str, Any]) -> None:
+    """Add reference-spec tab coverage fields to ``report['summary']`` in place."""
+    expected = [str(t) for t in spec.get("expected_tabs", []) or []]
+    min_ctrls = int(spec.get("min_controls_per_tab", 0) or 0)
+    counts: Dict[str, int] = {}
+    for key, info in report["by_tab"].items():
+        n = _norm_tab(key)
+        counts[n] = counts.get(n, 0) + info["controls"]
+    missing = [t for t in expected if _norm_tab(t) not in counts]
+    under = [t for t in expected if _norm_tab(t) in counts and counts[_norm_tab(t)] < min_ctrls]
+    matched = len(expected) - len(missing)
+    s = report["summary"]
+    s["reference_spec_matched"] = bool(expected) and not missing and not under
+    s["expected_tabs_count"] = len(expected)
+    s["matched_tabs_count"] = matched
+    s["missing_tabs"] = missing
+    s["underpopulated_tabs"] = under
+    s["min_controls_per_tab"] = min_ctrls
+    s["tab_coverage_pct"] = round(100.0 * matched / len(expected), 2) if expected else 100.0
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(description="Generic UI Layout Geometry Parity Auditor.")
     p.add_argument("--source-dir", required=True, help="Directory of UI dialog sources to scan (recursive *.rs).")
-    p.add_argument("--canvas-width", type=float, default=700.0)
-    p.add_argument("--canvas-height", type=float, default=540.0)
+    p.add_argument("--canvas-width", type=float, default=None, help="Canvas width (default 700, or reference spec canvas).")
+    p.add_argument("--canvas-height", type=float, default=None, help="Canvas height (default 540, or reference spec canvas).")
+    p.add_argument("--reference-spec", default=None,
+                   help="Optional JSON spec: canvas, expected_tabs, min_controls_per_tab.")
     p.add_argument("--min-overlap-area", type=float, default=16.0, help="Ignore overlaps smaller than this area (px^2).")
     p.add_argument("--output-report", required=True, help="Path of the JSON report to write.")
     args = p.parse_args(argv)
@@ -290,7 +318,22 @@ def main(argv: Optional[List[str]] = None) -> int:
     if not src.is_dir():
         print(f"error: --source-dir is not a directory: {src}", file=sys.stderr)
         return 2
-    report = audit(src, args.canvas_width, args.canvas_height, args.min_overlap_area)
+    spec: Optional[Dict[str, Any]] = None
+    if args.reference_spec:
+        try:
+            spec = json.loads(Path(args.reference_spec).read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError) as e:
+            print(f"error: cannot read --reference-spec: {e}", file=sys.stderr)
+            return 2
+        if not isinstance(spec, dict):
+            print("error: --reference-spec must be a JSON object", file=sys.stderr)
+            return 2
+    canvas = (spec or {}).get("canvas") or {}
+    cw = args.canvas_width if args.canvas_width is not None else float(canvas.get("width", 700.0))
+    ch = args.canvas_height if args.canvas_height is not None else float(canvas.get("height", 540.0))
+    report = audit(src, cw, ch, args.min_overlap_area)
+    if spec is not None:
+        compare_reference_spec(report, spec)
     out = Path(args.output_report)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
