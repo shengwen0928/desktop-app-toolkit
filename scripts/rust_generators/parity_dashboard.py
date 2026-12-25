@@ -293,6 +293,41 @@ def _extract_dialogs(data: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def _extract_full_ui_dialogs(data: Dict[str, Any]) -> Dict[str, Any]:
+    """Whole-UI (egui) binding totals from `dialog_binding_auditor --include-egui`."""
+    label = "full_ui_dialog"
+    handled = _require_int(data, "total_handled_controls", label)
+    unwired = _require_int(data, "total_unwired_controls", label)
+    total = handled + unwired
+    out: Dict[str, Any] = {
+        "handled_controls": handled,
+        "unwired_controls": unwired,
+        "total_controls": total,
+        "wired_pct": round((handled / total) * 100.0, 2) if total else 0.0,
+        "disabled_by_design_count": _opt_int(data, "total_egui_disabled_by_design", label),
+    }
+    sample: List[Dict[str, Any]] = []
+    for key in ("unwired_interactive_items", "unwired_button_items", "egui_unwired_items"):
+        items = data.get(key)
+        if not isinstance(items, list):
+            continue
+        for it in items:
+            if not isinstance(it, dict) or "file" not in it or "line" not in it:
+                continue
+            ent = {
+                "file": str(it["file"]),
+                "line": int(it["line"]),
+                "kind": str(it.get("kind", it.get("egui_call", "control"))),
+                "label": str(it.get("label", it.get("id", ""))),
+            }
+            if all((e["file"], e["line"]) != (ent["file"], ent["line"]) for e in sample):
+                sample.append(ent)
+        if sample:
+            break
+    out["unwired_sample"] = sample[:5]
+    return out
+
+
 def _extract_stubs_partial(data: Dict[str, Any]) -> Dict[str, Any]:
     """Wave 18: honest partial-implementation stats (optional, backward compatible)."""
     pc = data.get("partial_impl_count")
@@ -427,6 +462,7 @@ _BASELINE_RULES = (
     ("system_variables", "implemented_in_catalog_count", "down_bad"),
     ("dialog_bindings", "unwired_controls", "up_bad"),
     ("dialog_bindings", "unwired_combos", "up_bad"),
+    ("full_ui_dialog_bindings", "unwired_controls", "up_bad"),
     ("engine_stubs", "total_stubs", "up_bad"),
     ("icon_parity", "missing_referenced_count", "up_bad"),
     ("icon_parity", "dimension_mismatches_count", "up_bad"),
@@ -465,6 +501,7 @@ def build_dashboard(
     icon_report: Optional[Path] = None,
     baseline_dashboard: Optional[Path] = None,
     i18n_report: Optional[Path] = None,
+    full_ui_dialog_report: Optional[Path] = None,
 ) -> Dict[str, Any]:
     sections: Dict[str, Any] = {}
     regressions: List[str] = []
@@ -484,6 +521,10 @@ def build_dashboard(
         d = _load_json_object(dialog_report, "dialog")
         sections["dialog_bindings"] = _extract_dialogs(d)
         regressions.extend(_collect_regressions(d, "dialog_bindings"))
+    if full_ui_dialog_report is not None:
+        d = _load_json_object(full_ui_dialog_report, "full_ui_dialog")
+        sections["full_ui_dialog_bindings"] = _extract_full_ui_dialogs(d)
+        regressions.extend(_collect_regressions(d, "full_ui_dialog_bindings"))
     if stub_report is not None:
         d = _load_json_object(stub_report, "stub")
         sections["engine_stubs"] = _extract_stubs(d)
@@ -595,6 +636,12 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
             f"| Dialog Controls | {d['handled_controls']}/{d['total_controls']} ({d['wired_pct']}%) | "
             f"{inter_s}buttons={d['handled_buttons']}/{d['handled_buttons'] + d['unwired_buttons']}{combo_s}, unwired_controls={d['unwired_controls']}{delta_s} |"
         )
+    if "full_ui_dialog_bindings" in sec:
+        f = sec["full_ui_dialog_bindings"]
+        lines.append(
+            f"| Full UI Controls (egui) | {f['handled_controls']}/{f['total_controls']} ({f['wired_pct']}%) | "
+            f"disabled_by_design={f['disabled_by_design_count']}, unwired={f['unwired_controls']} |"
+        )
     if "engine_stubs" in sec:
         st = sec["engine_stubs"]
         by_kind_cell = _escape_md_cell(json.dumps(st["by_kind"], ensure_ascii=False))
@@ -688,6 +735,16 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
                 for e in sec["dialog_bindings"]["top_files"][:5]
             )
         )
+    if "full_ui_dialog_bindings" in sec and sec["full_ui_dialog_bindings"]["unwired_controls"] > 0:
+        fs = sec["full_ui_dialog_bindings"].get("unwired_sample", [])
+        if fs:
+            action_lines.append(
+                "- **Next unwired full-UI controls**: "
+                + ", ".join(
+                    f"`{_escape_md_cell(s['file'])}:{s['line']}` ({_escape_md_cell(s['kind'])}: {_escape_md_cell(s['label'])})"
+                    for s in fs
+                )
+            )
     if "command_aliases" in sec and sec["command_aliases"].get("unresolved_by_domain"):
         top_domains = sorted(sec["command_aliases"]["unresolved_by_domain"].items(), key=lambda kv: (-kv[1], kv[0]))[:5]
         top_t = sec["command_aliases"].get("unresolved_top_targets", {})
@@ -729,6 +786,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--alias-report", default="", help="JSON report from alias-parity-auditor.")
     parser.add_argument("--sysvar-report", default="", help="JSON report from sysvar-parity-auditor.")
     parser.add_argument("--dialog-report", default="", help="JSON report from dialog-binding-auditor.")
+    parser.add_argument("--full-ui-dialog-report", default=None, help="Optional dialog-binding-auditor --include-egui JSON covering the whole UI codebase.")
     parser.add_argument("--stub-report", default="", help="JSON report from stub-closure-auditor.")
     parser.add_argument("--icon-report", default="", help="Optional JSON report from icon-parity-sync (6th dimension).")
     parser.add_argument("--i18n-report", default="", help="Optional JSON report from asset-i18n-sync --audit-ui-dir (7th dimension).")
@@ -749,6 +807,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             icon_report=Path(args.icon_report) if args.icon_report else None,
             baseline_dashboard=Path(args.baseline_dashboard) if args.baseline_dashboard else None,
             i18n_report=Path(args.i18n_report) if args.i18n_report else None,
+            full_ui_dialog_report=Path(args.full_ui_dialog_report) if args.full_ui_dialog_report else None,
         )
     except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
