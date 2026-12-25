@@ -315,6 +315,8 @@ def verify_corpus(
     roundtrip_attempted = 0
     roundtrip_lossless = 0
     roundtrip_drifted_files = 0
+    roundtrip_order_only_drifted = 0
+    roundtrip_substantive_drifted = 0
     roundtrip_unverified = 0
 
     mirror_copy_fallbacks = 0
@@ -386,7 +388,16 @@ def verify_corpus(
                             drift = compute_json_drift(entry["inspect_json"], re_json, eff_ignore, float_rtol=float_rtol)
                             if drift:
                                 roundtrip_drifted_files += 1
+                                is_order_only = all(
+                                    isinstance(v, dict) and v.get("order_only_change") is True
+                                    for v in drift.values()
+                                )
+                                if is_order_only:
+                                    roundtrip_order_only_drifted += 1
+                                else:
+                                    roundtrip_substantive_drifted += 1
                                 entry["roundtrip_drift"] = drift
+                                entry["roundtrip_order_only"] = is_order_only
                                 for dk in drift:
                                     drift_key_counts[dk] += 1
                             else:
@@ -418,6 +429,8 @@ def verify_corpus(
         "roundtrip_passed": roundtrip_passed,
         "roundtrip_lossless": roundtrip_lossless,
         "roundtrip_drifted_files": roundtrip_drifted_files,
+        "roundtrip_order_only_drifted": roundtrip_order_only_drifted,
+        "roundtrip_substantive_drifted": roundtrip_substantive_drifted,
         "roundtrip_unverified": roundtrip_unverified,
         "mirror_copy_fallbacks": mirror_copy_fallbacks,
         "drift_key_breakdown": dict(sorted(drift_key_counts.items(), key=lambda kv: (-kv[1], kv[0]))),
