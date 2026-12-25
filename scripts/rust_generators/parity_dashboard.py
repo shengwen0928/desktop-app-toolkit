@@ -206,6 +206,20 @@ def _extract_sysvars(data: Dict[str, Any]) -> Dict[str, Any]:
                     samples[str(dom)] = names
         if samples:
             out["missing_sample_names"] = samples
+    for key in ("missing_by_storage", "missing_by_data_type"):
+        raw = data.get(key)
+        counts: Dict[str, int] = {}
+        if isinstance(raw, dict):
+            for k, v in raw.items():
+                if isinstance(v, (int, float)) and not isinstance(v, bool):
+                    counts[str(k)] = int(v)
+        out[key] = counts
+    nm = data.get("next_missing_drawing_vars")
+    out["next_missing_drawing_vars"] = (
+        [str(i["name"]) for i in nm if isinstance(i, dict) and isinstance(i.get("name"), str)]
+        if isinstance(nm, list)
+        else []
+    )
     return out
 
 
@@ -763,6 +777,11 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
                 return f"`{_escape_md_cell(k)}` ({v}: {', '.join(_escape_md_cell(x) for x in names)})"
             return f"`{_escape_md_cell(k)}` ({v})"
         action_lines.append("- **Top missing sysvar domains**: " + ", ".join(_fmt_sys(k, v) for k, v in top_sys))
+    if "system_variables" in sec and sec["system_variables"].get("missing_by_storage"):
+        by_storage = sorted(sec["system_variables"]["missing_by_storage"].items(), key=lambda kv: (-kv[1], kv[0]))
+        parts = [f"{_escape_md_cell(k)} ({v})" for k, v in by_storage if v > 0]
+        if parts:
+            action_lines.append("- **Missing sysvars by storage**: " + ", ".join(parts))
     if "command_aliases" in sec and sec["command_aliases"].get("multi_alias_targets"):
         action_lines.append(
             "- **Top multi-alias targets**: "
