@@ -167,9 +167,40 @@ def collect_sysvars(path: Path) -> Set[str]:
     return out
 
 
-def collect_cuix_panels(path: Path) -> Set[str]:
-    src = read_text(path)
-    return set(re.findall(r'<RibbonPanelSource\b[^>]*?\bUID="([^"]+)"', src))
+_CUIX_PANEL_RES = (
+    re.compile(r'<RibbonPanelSource\b[^>]*?\sUID="([^"]+)"'),
+    re.compile(r'<RibbonPanelSource\b[^>]*?\sElementID="([^"]+)"'),
+)
+
+
+def _expand_cuix_paths(paths: List[Path]) -> List[Path]:
+    """Files stay as given; directories are scanned recursively for *.cui XML."""
+    out: List[Path] = []
+    for p in paths:
+        if p.is_dir():
+            out += sorted(f for f in p.rglob("*.cui") if f.is_file())
+        else:
+            out.append(p)
+    return out
+
+
+def collect_cuix_panels(paths: Any) -> Set[str]:
+    """Panel ids from one path or many (files and/or directories) of CUI ribbon XML."""
+    plist = [paths] if isinstance(paths, (str, Path)) else list(paths)
+    ids: Set[str] = set()
+    for f in _expand_cuix_paths([Path(x) for x in plist]):
+        try:
+            src = read_text(f)
+        except OSError:
+            continue
+        for rx in _CUIX_PANEL_RES:
+            ids.update(rx.findall(src))
+    return ids
+
+
+def is_indicator_only(cmd: str) -> bool:
+    """`*.varies` entries are read-only mixed-state indicators, not executable commands."""
+    return cmd.lower().endswith(".varies")
 
 
 def audit(ribbon: Dict[str, Any], known: Set[str], sysvars: Set[str],
@@ -189,22 +220,29 @@ def audit(ribbon: Dict[str, Any], known: Set[str], sysvars: Set[str],
                 e["labels"].add(b["label"])
                 e["panels"].add(p["id"] or p["title"])
     unresolved = []
+    indicators = []
     for cmd in sorted(by_cmd):
         low = cmd.lower()
+        if is_indicator_only(cmd):
+            indicators.append({"cmd": cmd, "labels": sorted(by_cmd[cmd]["labels"]),
+                               "panels": sorted(by_cmd[cmd]["panels"])})
+            continue
         if low in known or low in sysvars:
             continue
         unresolved.append({"cmd": cmd, "labels": sorted(by_cmd[cmd]["labels"]),
                            "panels": sorted(by_cmd[cmd]["panels"])})
-    uniq = len(by_cmd)
+    uniq = len(by_cmd) - len(indicators)  # executable commands only
     resolved = uniq - len(unresolved)
     summary: Dict[str, Any] = {
         "tabs_count": len(ribbon["tabs"]), "panels_count": panels_n, "buttons_total": buttons_n,
-        "unique_commands_count": uniq, "controls_count": controls_n,
+        "unique_commands_count": uniq, "indicator_only_count": len(indicators),
+        "controls_count": controls_n,
         "icons_referenced_count": len(icons),
         "commands_resolved_count": resolved, "commands_unresolved_count": len(unresolved),
         "command_resolution_pct": round(100.0 * resolved / uniq, 2) if uniq else 100.0,
     }
-    report: Dict[str, Any] = {"summary": summary, "unresolved_commands": unresolved}
+    report: Dict[str, Any] = {"summary": summary, "unresolved_commands": unresolved,
+                              "indicator_only_commands": indicators}
     if cuix_panels is not None:
         rust_ids = [p["id"] for t in ribbon["tabs"] for p in t["panels"] if p["id"]]
         unmatched = sorted({i for i in rust_ids if i not in cuix_panels})
@@ -226,6 +264,10 @@ def render_md(report: Dict[str, Any]) -> str:
     lines += ["", f"## Unresolved commands ({len(report['unresolved_commands'])})", ""]
     for u in report["unresolved_commands"]:
         lines.append(f"- `{u['cmd']}` — {', '.join(u['labels'])} ({', '.join(u['panels'])})")
+    if report.get("indicator_only_commands"):
+        lines += ["", f"## Indicator-only entries ({len(report['indicator_only_commands'])})", ""]
+        for u in report["indicator_only_commands"]:
+            lines.append(f"- `{u['cmd']}` — {', '.join(u['labels'])} ({', '.join(u['panels'])})")
     if report.get("unmatched_rust_panel_ids"):
         lines += ["", "## Panel ids not in reference XML", ""]
         lines += [f"- `{i}`" for i in report["unmatched_rust_panel_ids"]]
@@ -239,7 +281,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--ui-menus-rs")
     ap.add_argument("--ribbon-dispatch-rs", help="File whose `fn known` lists extra dispatch literals.")
     ap.add_argument("--sysvar-report")
-    ap.add_argument("--cuix-ribbon-xml")
+    ap.add_argument("--cuix-ribbon-xml", nargs="+",
+                    help="One or more CUI XML files or directories (scanned recursively).")
     ap.add_argument("--output-json", required=True)
     ap.add_argument("--output-md")
     a = ap.parse_args(argv)
@@ -254,7 +297,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         if a.ribbon_dispatch_rs:
             known |= collect_known_literals(Path(a.ribbon_dispatch_rs))
         sysvars = collect_sysvars(Path(a.sysvar_report)) if a.sysvar_report else set()
-        cuix = collect_cuix_panels(Path(a.cuix_ribbon_xml)) if a.cuix_ribbon_xml else None
+        cuix = collect_cuix_panels(a.cuix_ribbon_xml) if a.cuix_ribbon_xml else None
     except (OSError, ValueError) as ex:
         print(f"error: {ex}", file=sys.stderr)
         return 2

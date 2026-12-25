@@ -90,7 +90,7 @@ def main() -> int:
                      help="Rust ribbon source file scanned by ribbon-parity-auditor; its report feeds the dashboard (11th dimension).")
     six.add_argument("--ribbon-dispatch-rs", type=Path, default=None,
                      help="Optional file whose `fn known` lists extra dispatch literals (ribbon-parity-auditor).")
-    six.add_argument("--cuix-ribbon-xml", type=Path, default=None,
+    six.add_argument("--cuix-ribbon-xml", type=Path, nargs="+", default=None,
                      help="Optional CUIX ribbon XML forwarded to ribbon-parity-auditor.")
     six.add_argument("--ribbon-engine-cmd-dir", type=Path, default=None,
                      help="Optional engine command dir forwarded to ribbon-parity-auditor --engine-cmd-dir.")
@@ -284,7 +284,7 @@ def main() -> int:
         if args.ribbon_dispatch_rs is not None:
             ribbon_args += ["--ribbon-dispatch-rs", str(args.ribbon_dispatch_rs.resolve(strict=True))]
         if args.cuix_ribbon_xml is not None:
-            ribbon_args += ["--cuix-ribbon-xml", str(args.cuix_ribbon_xml.resolve(strict=True))]
+            ribbon_args += ["--cuix-ribbon-xml"] + [str(x.resolve(strict=True)) for x in args.cuix_ribbon_xml]
         if args.ribbon_engine_cmd_dir is not None:
             ribbon_args += ["--engine-cmd-dir", str(args.ribbon_engine_cmd_dir.resolve(strict=True))]
         _run_step(toolkit_py, "ribbon-parity-auditor", ribbon_args)
