@@ -113,6 +113,16 @@ def _extract_corpus(data: Dict[str, Any]) -> Dict[str, Any]:
         for key in ("xref_only_drifted_files", "true_data_drifted_files"):
             if data.get(key) is not None:
                 out[key] = _require_int(data, key, label)
+    if data.get("semantic_lossless_files") is not None:
+        out["semantic_lossless_files"] = _require_int(data, "semantic_lossless_files", label)
+        out["semantic_lossless_pct"] = (
+            _require_float(data, "semantic_lossless_pct", label)
+            if data.get("semantic_lossless_pct") is not None
+            else (round((out["semantic_lossless_files"] / rt_attempted) * 100.0, 2) if rt_attempted else 0.0)
+        )
+        for key in ("order_only_drifted_files", "read_notes_only_drifted_files"):
+            if data.get(key) is not None:
+                out[key] = _require_int(data, key, label)
     if "baseline_delta" in data and data["baseline_delta"] is not None:
         bd = _require_dict(data, "baseline_delta", label)
         out["delta_roundtrip_lossless"] = _require_int(bd, "delta_roundtrip_lossless", f"{label}.baseline_delta")
@@ -532,9 +542,15 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
             if "true_data_lossless" in c and c.get("xref_only_drifted_files", 0) > 0
             else ""
         )
+        sem_s = (
+            f", semantic_lossless={c['semantic_lossless_files']}/{c['roundtrip_attempted']} ({c['semantic_lossless_pct']}%)"
+            f" [order_only={c.get('order_only_drifted_files', 0)}, read_notes_only={c.get('read_notes_only_drifted_files', 0)}]"
+            if "semantic_lossless_files" in c
+            else ""
+        )
         lines.append(
             f"| Real File Corpus | {c['roundtrip_lossless']}/{c['roundtrip_attempted']} lossless ({c['roundtrip_lossless_pct']}%) | "
-            f"Inspect {c['inspect_passed']}/{c['total_files']} ({c['inspect_pass_pct']}%), drifted={c['roundtrip_drifted_files']}{split_s}{delta_s}{true_s} |"
+            f"Inspect {c['inspect_passed']}/{c['total_files']} ({c['inspect_pass_pct']}%), drifted={c['roundtrip_drifted_files']}{split_s}{delta_s}{true_s}{sem_s} |"
         )
     if "command_aliases" in sec:
         a = sec["command_aliases"]

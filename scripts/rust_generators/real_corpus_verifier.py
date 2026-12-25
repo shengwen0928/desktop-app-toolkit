@@ -325,6 +325,19 @@ def _is_xref_only_drift(before_info: Any, after_info: Any, drifted_keys: Any) ->
     return True
 
 
+def _is_read_notes_only_drift(drift: Any) -> bool:
+    """True when the only drifted key is ``readNotes`` going from >0 notes to 0 (read diagnostics vanish on re-read)."""
+    if not isinstance(drift, dict) or set(drift) != {"readNotes"}:
+        return False
+    val = drift["readNotes"]
+    if not isinstance(val, dict):
+        return False
+    before, after = val.get("before"), val.get("after")
+    if isinstance(before, bool) or isinstance(after, bool):
+        return False
+    return isinstance(before, (int, float)) and isinstance(after, (int, float)) and before > 0 and after == 0
+
+
 DRIFT_EXAMPLE_MAX_CHARS = 200
 DRIFT_EXAMPLES_PER_KEY = 3
 
@@ -439,6 +452,8 @@ def verify_corpus(
     roundtrip_substantive_drifted = 0
     roundtrip_unverified = 0
     xref_only_drifted_files = 0
+    order_only_drifted_files = 0
+    read_notes_only_drifted_files = 0
 
     mirror_copy_fallbacks = 0
     with tempfile.TemporaryDirectory() as tmp_dir:
@@ -526,8 +541,20 @@ def verify_corpus(
                                 entry["roundtrip_order_only"] = is_order_only
                                 xref_only = _is_xref_only_drift(entry["inspect_json"], re_json, drift.keys())
                                 entry["xref_only_drift"] = xref_only
+                                # Harmless categories are mutually exclusive (xref > order > read-notes);
+                                # strict lossless/drift counters above are untouched.
+                                order_only_cat = is_order_only and not xref_only
+                                read_notes_only = (
+                                    not xref_only and not is_order_only and _is_read_notes_only_drift(drift)
+                                )
+                                entry["order_only_drift"] = order_only_cat
+                                entry["read_notes_only_drift"] = read_notes_only
                                 if xref_only:
                                     st["xref_only_drifted_files"] += 1
+                                elif order_only_cat:
+                                    st["order_only_drifted_files"] += 1
+                                elif read_notes_only:
+                                    st["read_notes_only_drifted_files"] += 1
                                 for dk in drift:
                                     drift_key_counts[dk] += 1
                             else:
@@ -563,7 +590,12 @@ def verify_corpus(
             roundtrip_substantive_drifted += st["roundtrip_substantive_drifted"]
             roundtrip_unverified += st["roundtrip_unverified"]
             xref_only_drifted_files += st["xref_only_drifted_files"]
+            order_only_drifted_files += st["order_only_drifted_files"]
+            read_notes_only_drifted_files += st["read_notes_only_drifted_files"]
 
+    semantic_lossless_files = (
+        roundtrip_lossless + xref_only_drifted_files + order_only_drifted_files + read_notes_only_drifted_files
+    )
     total = len(files)
     drifted_samples = [
         {"file": r["file"], "roundtrip_drift": r["roundtrip_drift"]}
@@ -585,9 +617,13 @@ def verify_corpus(
         "roundtrip_substantive_drifted": roundtrip_substantive_drifted,
         "roundtrip_unverified": roundtrip_unverified,
         "xref_only_drifted_files": xref_only_drifted_files,
-        "true_data_drifted_files": roundtrip_drifted_files - xref_only_drifted_files,
+        "true_data_drifted_files": roundtrip_drifted_files - xref_only_drifted_files - order_only_drifted_files - read_notes_only_drifted_files,
         "true_data_lossless": roundtrip_lossless + xref_only_drifted_files,
         "true_data_lossless_pct": round(((roundtrip_lossless + xref_only_drifted_files) / roundtrip_attempted) * 100.0, 2) if roundtrip_attempted else 0.0,
+        "order_only_drifted_files": order_only_drifted_files,
+        "read_notes_only_drifted_files": read_notes_only_drifted_files,
+        "semantic_lossless_files": semantic_lossless_files,
+        "semantic_lossless_pct": round((semantic_lossless_files / roundtrip_attempted) * 100.0, 2) if roundtrip_attempted else 0.0,
         "mirror_copy_fallbacks": mirror_copy_fallbacks,
         "drift_key_breakdown": dict(sorted(drift_key_counts.items(), key=lambda kv: (-kv[1], kv[0]))),
         "drift_examples_by_key": collect_drift_examples(results),
