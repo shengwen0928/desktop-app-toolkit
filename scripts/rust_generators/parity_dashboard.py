@@ -232,6 +232,17 @@ def _extract_dialogs(data: Dict[str, Any]) -> Dict[str, Any]:
                 raise ValueError(f"dialog.unwired_interactive_by_group.{grp} must be an object")
             igroups[str(grp)] = _require_int(info, "interactive_control_count", f"dialog.unwired_interactive_by_group.{grp}")
         out["unwired_interactive_by_group"] = igroups
+    tf = data.get("top_files")
+    if isinstance(tf, list):
+        files = [
+            {"file": str(e["file"]), "unwired_controls": e["unwired_controls"]}
+            for e in tf
+            if isinstance(e, dict) and isinstance(e.get("file"), str)
+            and isinstance(e.get("unwired_controls"), int) and not isinstance(e.get("unwired_controls"), bool)
+            and e["unwired_controls"] > 0
+        ]
+        if files:
+            out["top_files"] = files[:10]
     return out
 
 
@@ -326,6 +337,39 @@ def _collect_regressions(data: Dict[str, Any], label: str) -> List[str]:
     return [f"[{label}] {x}" for x in regs]
 
 
+#: (section, key, direction): "down_bad" = value must not decrease, "up_bad" = must not increase.
+_BASELINE_RULES = (
+    ("command_aliases", "resolved_count", "down_bad"),
+    ("system_variables", "implemented_in_catalog_count", "down_bad"),
+    ("dialog_bindings", "unwired_controls", "up_bad"),
+    ("dialog_bindings", "unwired_combos", "up_bad"),
+    ("engine_stubs", "total_stubs", "up_bad"),
+    ("icon_parity", "missing_referenced_count", "up_bad"),
+    ("icon_parity", "dimension_mismatches_count", "up_bad"),
+    ("real_corpus", "roundtrip_lossless", "down_bad"),
+)
+
+
+def _compare_to_baseline(sections: Dict[str, Any], baseline: Dict[str, Any]) -> List[str]:
+    """Compare every dimension present in both dashboards; return regression messages."""
+    base_sections = baseline.get("sections")
+    if not isinstance(base_sections, dict):
+        raise ValueError("baseline dashboard missing 'sections' object")
+    found: List[str] = []
+    for sec, key, direction in _BASELINE_RULES:
+        new_sec, old_sec = sections.get(sec), base_sections.get(sec)
+        if not isinstance(new_sec, dict) or not isinstance(old_sec, dict):
+            continue
+        new_v, old_v = new_sec.get(key), old_sec.get(key)
+        if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in (new_v, old_v)):
+            continue
+        if direction == "down_bad" and new_v < old_v:
+            found.append(f"[baseline] {sec}.{key} decreased from {old_v} to {new_v}")
+        elif direction == "up_bad" and new_v > old_v:
+            found.append(f"[baseline] {sec}.{key} increased from {old_v} to {new_v}")
+    return found
+
+
 def build_dashboard(
     corpus_report: Optional[Path] = None,
     alias_report: Optional[Path] = None,
@@ -334,6 +378,7 @@ def build_dashboard(
     stub_report: Optional[Path] = None,
     app_name: str = "Target App",
     icon_report: Optional[Path] = None,
+    baseline_dashboard: Optional[Path] = None,
 ) -> Dict[str, Any]:
     sections: Dict[str, Any] = {}
     regressions: List[str] = []
@@ -368,7 +413,11 @@ def build_dashboard(
         "dimensions_reported": len(sections),
         "sections": sections,
     }
-    if regressions:
+    if baseline_dashboard is not None:
+        base = _load_json_object(baseline_dashboard, "baseline dashboard")
+        regressions.extend(_compare_to_baseline(sections, base))
+        out["regressions"] = regressions
+    elif regressions:
         out["regressions"] = regressions
     return out
 
@@ -495,6 +544,14 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
         action_lines.append(
             "- **Top unwired dialog groups**: " + ", ".join(f"`{_escape_md_cell(k)}` ({v})" for k, v in top_groups)
         )
+    if "dialog_bindings" in sec and len(sec["dialog_bindings"].get("top_files", [])) > 1:
+        action_lines.append(
+            "- **Top unwired UI files**: "
+            + ", ".join(
+                f"`{_escape_md_cell(e['file'])}` ({e['unwired_controls']})"
+                for e in sec["dialog_bindings"]["top_files"][:5]
+            )
+        )
     if "command_aliases" in sec and sec["command_aliases"].get("unresolved_by_domain"):
         top_domains = sorted(sec["command_aliases"]["unresolved_by_domain"].items(), key=lambda kv: (-kv[1], kv[0]))[:5]
         top_t = sec["command_aliases"].get("unresolved_top_targets", {})
@@ -538,7 +595,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--dialog-report", default="", help="JSON report from dialog-binding-auditor.")
     parser.add_argument("--stub-report", default="", help="JSON report from stub-closure-auditor.")
     parser.add_argument("--icon-report", default="", help="Optional JSON report from icon-parity-sync (6th dimension).")
-    parser.add_argument("--fail-on-regression", action="store_true", help="Exit 1 if any input report contains regressions.")
+    parser.add_argument("--baseline-dashboard", default="", help="Optional previous dashboard JSON; compare all shared dimensions and record regressions.")
+    parser.add_argument("--fail-on-regression", action="store_true", help="Exit 1 if any input report or baseline comparison contains regressions.")
     parser.add_argument("--output-json", default="", help="Optional output JSON dashboard path.")
     parser.add_argument("--output-md", default="", help="Optional output Markdown scorecard path.")
     args = parser.parse_args(argv)
@@ -552,6 +610,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             stub_report=Path(args.stub_report) if args.stub_report else None,
             app_name=args.app_name,
             icon_report=Path(args.icon_report) if args.icon_report else None,
+            baseline_dashboard=Path(args.baseline_dashboard) if args.baseline_dashboard else None,
         )
     except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)

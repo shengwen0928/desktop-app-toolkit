@@ -103,13 +103,89 @@ def _find_matching_paren(text: str, open_idx: int) -> int:
     return -1
 
 
-def scan_ui_dir(source_dir: Path, include_controls: bool = False) -> Dict[str, Any]:
+CFG_TEST_RE = re.compile(r'#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]')
+DEFAULT_EXCLUDE_DIRS = ["tests"]
+
+
+def _blank_preserving_newlines(text: str) -> str:
+    return "".join("\n" if c == "\n" else " " for c in text)
+
+
+def _strip_cfg_test_blocks(text: str) -> str:
+    """Blank out items annotated with ``#[cfg(test)]`` (keeps line numbers stable)."""
+    out = text
+    pos = 0
+    while True:
+        m = CFG_TEST_RE.search(out, pos)
+        if not m:
+            break
+        i = m.end()
+        n = len(out)
+        end = -1
+        in_str = False
+        depth = 0
+        while i < n:
+            ch = out[i]
+            if in_str:
+                if ch == "\\":
+                    i += 2
+                    continue
+                if ch == '"':
+                    in_str = False
+            elif ch == '"':
+                in_str = True
+            elif ch == "'" and i + 2 < n and out[i + 2] == "'" and out[i + 1] != "\\":
+                i += 3
+                continue
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    end = i + 1
+                    break
+            elif ch == ";" and depth == 0:
+                end = i + 1
+                break
+            i += 1
+        if end == -1:
+            end = n
+        out = out[:m.start()] + _blank_preserving_newlines(out[m.start():end]) + out[end:]
+        pos = end
+    return out
+
+
+def _is_test_file(path: Path) -> bool:
+    return path.name == "tests.rs" or path.name.endswith("_tests.rs")
+
+
+def iter_rust_files(source_dir: Path, exclude_dirs: List[str] | None = None) -> List[Path]:
+    """List ``*.rs`` files under ``source_dir`` skipping excluded dirs and test files."""
+    if source_dir.is_file():
+        return [source_dir]
+    excl = {d.strip().lower() for d in (DEFAULT_EXCLUDE_DIRS if exclude_dirs is None else exclude_dirs) if d.strip()}
+    result: List[Path] = []
+    for f in sorted(source_dir.rglob("*.rs")):
+        if not f.is_file() or _is_test_file(f):
+            continue
+        parts = f.relative_to(source_dir).parts[:-1]
+        if any(p.lower() in excl for p in parts):
+            continue
+        result.append(f)
+    return result
+
+
+def _clean_source(raw: str) -> str:
+    return _strip_cfg_test_blocks(_strip_rust_comments(raw))
+
+
+def scan_ui_dir(source_dir: Path, include_controls: bool = False, exclude_dirs: List[str] | None = None) -> Dict[str, Any]:
     unwired: List[Dict[str, Any]] = []
     handled: List[Dict[str, Any]] = []
     if not source_dir.exists():
         return {"unwired": unwired, "handled": handled}
     pat = ALL_CTRL_START_RE if include_controls else CALL_START_RE
-    files = [source_dir] if source_dir.is_file() else sorted(source_dir.rglob("*.rs"))
+    files = iter_rust_files(source_dir, exclude_dirs)
     for f in files:
         if not f.is_file():
             continue
@@ -118,7 +194,7 @@ def scan_ui_dir(source_dir: Path, include_controls: bool = False) -> Dict[str, A
             raw = f.read_text(encoding="utf-8", errors="ignore")
         except OSError:
             continue
-        cleaned = _strip_rust_comments(raw)
+        cleaned = _clean_source(raw)
         for m in pat.finditer(cleaned):
             kind = m.group(1)
             key = m.group(2)
@@ -199,13 +275,14 @@ def main(argv: List[str] | None = None) -> int:
     parser.add_argument("--emit-action-plan", action="store_true", help="Include prefix-grouped unwired control action plan in the JSON report.")
     parser.add_argument("--fail-on-regression", action="store_true", help="Exit 1 if unwired button or control counts increase vs --baseline.")
     parser.add_argument("--output-report", default="", help="Optional JSON report output path.")
+    parser.add_argument("--exclude-dirs", nargs="*", default=list(DEFAULT_EXCLUDE_DIRS), help="Directory names to skip while scanning (default: tests). Test files (tests.rs, *_tests.rs) and #[cfg(test)] blocks are always skipped.")
     args = parser.parse_args(argv)
 
     if args.fail_on_regression and not args.baseline:
         print("error: --fail-on-regression requires --baseline", file=sys.stderr)
         return 2
 
-    res = scan_ui_dir(Path(args.source_dir), include_controls=args.include_controls)
+    res = scan_ui_dir(Path(args.source_dir), include_controls=args.include_controls, exclude_dirs=args.exclude_dirs)
     unwired = res["unwired"]
     handled = res["handled"]
     by_file = Counter(item["file"] for item in unwired)
@@ -214,11 +291,11 @@ def main(argv: List[str] | None = None) -> int:
 
     # Also cross-check combo() / combo_h() keys against .combos.get("key") consumers in source_dir.
     src_root = Path(args.source_dir)
-    rs_files = [src_root] if src_root.is_file() else sorted(src_root.rglob("*.rs"))
+    rs_files = iter_rust_files(src_root, args.exclude_dirs) if src_root.exists() else []
     combo_declared: Dict[str, str] = {}
     combo_consumed: set[str] = set()
     for rf in rs_files:
-        txt = _strip_rust_comments(rf.read_text(encoding="utf-8", errors="ignore"))
+        txt = _clean_source(rf.read_text(encoding="utf-8", errors="ignore"))
         rel = rf.name if src_root.is_file() else str(rf.relative_to(src_root)).replace("\\", "/")
         for m in COMBO_START_RE.finditer(txt):
             combo_declared.setdefault(m.group(2), rel)
@@ -240,6 +317,19 @@ def main(argv: List[str] | None = None) -> int:
         "by_file": dict(sorted(by_file.items())),
         "unwired_buttons": unwired,
     }
+    if len(rs_files) > 1:
+        top: Dict[str, Dict[str, int]] = {}
+        for item in unwired:
+            rec = top.setdefault(item["file"], {"unwired_controls": 0, "unwired_interactive": 0, "unwired_buttons": 0})
+            rec["unwired_controls"] += 1
+            if item.get("kind") == "button":
+                rec["unwired_buttons"] += 1
+            else:
+                rec["unwired_interactive"] += 1
+        report["top_files"] = [
+            {"file": fname, **rec}
+            for fname, rec in sorted(top.items(), key=lambda kv: (-kv[1]["unwired_controls"], kv[0]))
+        ]
     if args.emit_action_plan:
         plan = build_action_plan(unwired)
         report["unwired_by_group"] = plan
