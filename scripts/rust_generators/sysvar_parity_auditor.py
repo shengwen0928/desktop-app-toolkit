@@ -580,11 +580,14 @@ def audit(
             delta["delta_options_wired"] = d_opt
             if d_opt < 0:
                 regressions.append(f"options_wired_count dropped from {base['options_wired_count']} to {report['options_wired_count']}")
-        if "behavior_candidate_count" in base and "behavior_candidate_count" in report:
-            d_beh = report["behavior_candidate_count"] - base["behavior_candidate_count"]
-            delta["delta_behavior_candidates"] = d_beh
-            if d_beh < 0:
-                regressions.append(f"behavior_candidate_count dropped from {base['behavior_candidate_count']} to {report['behavior_candidate_count']}")
+        if "behavior_candidate_count" in base:
+            if "behavior_candidate_count" in report:
+                d_beh = report["behavior_candidate_count"] - base["behavior_candidate_count"]
+                delta["delta_behavior_candidates"] = d_beh
+                if d_beh < 0:
+                    regressions.append(f"behavior_candidate_count dropped from {base['behavior_candidate_count']} to {report['behavior_candidate_count']}")
+            else:
+                delta["behavior_comparison_skipped"] = True
         report["baseline_delta"] = delta
         if regressions:
             report["regressions"] = regressions
@@ -669,6 +672,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     print(text)
     if args.min_coverage_pct >= 0.0 and report["coverage_pct"] < args.min_coverage_pct:
         return 1
+    if args.fail_on_regression and report.get("baseline_delta", {}).get("behavior_comparison_skipped"):
+        print("error: baseline includes behavior_candidate_count; pass --behavior-scan-dirs with --fail-on-regression", file=sys.stderr)
+        return 2
     if args.fail_on_regression and report.get("regressions"):
         return 1
     return 0

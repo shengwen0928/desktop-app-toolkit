@@ -472,11 +472,18 @@ def audit_aliases(
         delta: Dict[str, Any] = {
             "delta_resolved": resolved_total - base["resolved_count"],
         }
+        regressions: List[str] = []
+        if delta["delta_resolved"] < 0:
+            regressions.append(f"resolved_count dropped from {base['resolved_count']} to {resolved_total}")
         if "unresolved_count" in base:
             delta["delta_unresolved"] = len(unresolved) - base["unresolved_count"]
         if "near_miss_count" in base:
             delta["delta_near_miss"] = len(near_misses) - base["near_miss_count"]
+            if delta["delta_near_miss"] > 0:
+                regressions.append(f"near_miss_count increased from {base['near_miss_count']} to {len(near_misses)}")
         report["baseline_delta"] = delta
+        if regressions:
+            report["regressions"] = regressions
     return report
 
 
@@ -491,9 +498,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--baseline", default="", help="Optional baseline JSON report for delta tracking.")
     parser.add_argument("--emit-action-plan", action="store_true", help="Group unresolved targets by engineering domain to prioritize next implementation rounds.")
     parser.add_argument("--fail-on-near-miss", action="store_true", help="Exit 1 if any dash-prefix near-miss aliases remain.")
+    parser.add_argument("--fail-on-regression", action="store_true", help="Exit 1 if resolved_count drops or near_miss_count increases vs --baseline.")
     parser.add_argument("--min-resolution-pct", type=float, default=-1.0, help="Exit 1 if resolution_pct is below this threshold.")
     parser.add_argument("--output-report", default="", help="Optional JSON report output path.")
     args = parser.parse_args(argv)
+
+    if args.fail_on_regression and not args.baseline:
+        print("error: --fail-on-regression requires --baseline", file=sys.stderr)
+        return 2
 
     alias_path = Path(args.alias_file)
     if not alias_path.is_file():
@@ -532,6 +544,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.fail_on_near_miss and report["near_miss_count"] > 0:
         return 1
     if args.min_resolution_pct >= 0.0 and report["resolution_pct"] < args.min_resolution_pct:
+        return 1
+    if args.fail_on_regression and report.get("regressions"):
         return 1
     return 0
 
