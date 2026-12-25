@@ -256,7 +256,23 @@ def _rust_row(item: Dict[str, Any]) -> "tuple[Optional[str], str]":
     return row, f"storage={item['storage']}; {summ}"
 
 
-def emit_rust_snippet(items: List[Dict[str, Any]], path: Path) -> "tuple[int, int]":
+_STR_NO_DEFAULT = {"", "varies", "none"}
+
+
+def _rust_string_row(item: Dict[str, Any]) -> "tuple[Optional[str], str]":
+    """String variable row with an explicit default; None when the default is not a concrete string."""
+    raw = item["default_value"].strip()
+    if raw == '""':
+        val = ""
+    elif raw.lower() in _STR_NO_DEFAULT:
+        return None, f"string default not concrete: {item['default_value']!r}"
+    else:
+        val = raw[1:-1] if len(raw) >= 2 and raw[0] == raw[-1] == '"' else raw
+    esc = val.replace("\\", "\\\\").replace('"', '\\"')
+    return f'("{item["name"]}", Kind::Name, Def::Str("{esc}")),', f"storage={item['storage']}; string default"
+
+
+def emit_rust_snippet(items: List[Dict[str, Any]], path: Path, include_strings: bool = False) -> "tuple[int, int]":
     rows: List[str] = []
     skipped: List[str] = []
     ignored = 0
@@ -264,10 +280,16 @@ def emit_rust_snippet(items: List[Dict[str, Any]], path: Path) -> "tuple[int, in
         if it["is_obsolete"] or it["is_read_only"]:
             ignored += 1
             continue
-        if it["range_hint"] is None and it["data_type"].strip().lower() != "switch":
+        if include_strings and it["data_type"].strip().lower() == "string":
+            row, note = _rust_string_row(it)
+            if row is None:
+                ignored += 1
+                continue
+        elif it["range_hint"] is None and it["data_type"].strip().lower() != "switch":
             ignored += 1
             continue
-        row, note = _rust_row(it)
+        else:
+            row, note = _rust_row(it)
         if row is None:
             skipped.append(f"//   {it['name']}: {note}")
         else:
@@ -294,15 +316,32 @@ def emit_rust_snippet(items: List[Dict[str, Any]], path: Path) -> "tuple[int, in
 
 _HEADER_REF_RES = (
     re.compile(r'"([A-Z][A-Z0-9_]*)"'),
-    re.compile(r"\bheader\.([A-Za-z_][A-Za-z0-9_]*)"),
+    re.compile(r"\bheader\.([A-Za-z_][A-Za-z0-9_]*)(?!\s*\()(?![A-Za-z0-9_])"),
 )
+_HEADER_USE_RE = re.compile(r"\bheader\.")
+_SCAN_SKIP_NAMES = {"catalog.rs", "table.rs", "session_profile.rs", "sysvars.rs", "command_parity.rs", "tests.rs"}
+
+
+def _is_scan_excluded(f: Path) -> bool:
+    """Test files and the system-variable definition tables are not consumers."""
+    posix = "/" + f.as_posix().lower().lstrip("/")
+    return (
+        f.name.lower() in _SCAN_SKIP_NAMES
+        or f.name.lower().endswith("_tests.rs")
+        or "/tests/" in posix
+        or "parity_generated" in f.parts
+    )
 
 
 def scan_header_refs(root: Path) -> Dict[str, List[str]]:
-    """Map UPPERCASE name -> ['relpath:line', ...] for names used via header.* or "NAME" literals."""
+    """Map UPPERCASE name -> ['relpath:line', ...] for real consumption points.
+
+    A quoted "NAME" counts only when its line (or the line before, for wrapped calls)
+    contains ``header.``; ``header.field`` accesses count by field name.
+    """
     refs: Dict[str, List[str]] = {}
     for f in sorted(root.rglob("*.rs")):
-        if f.name == "catalog.rs" or "parity_generated" in f.parts or f.stem == "parity_generated":
+        if _is_scan_excluded(f.relative_to(root)):
             continue
         try:
             lines = f.read_text(encoding="utf-8-sig", errors="replace").splitlines()
@@ -310,6 +349,8 @@ def scan_header_refs(root: Path) -> Dict[str, List[str]]:
             continue
         rel = f.relative_to(root).as_posix()
         for no, line in enumerate(lines, 1):
+            if not (_HEADER_USE_RE.search(line) or (no > 1 and _HEADER_USE_RE.search(lines[no - 2]))):
+                continue
             for rx in _HEADER_REF_RES:
                 for m in rx.finditer(line):
                     lst = refs.setdefault(m.group(1).upper(), [])
@@ -337,7 +378,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--limit", type=int, default=0, help="Maximum number of output entries (0 = unlimited).")
     p.add_argument("--excerpt-length", type=int, default=240, help="Max characters of description_excerpt.")
     p.add_argument("--emit-rust-snippet", default=None, help="Optional path: write a Rust static-table snippet for entries with unambiguous ranges and defaults.")
-    p.add_argument("--header-scan-dir", default="", help="Optional: scan this codebase's .rs files (excluding catalog.rs and parity_generated) for header./\"NAME\" uses; tags entries with existing_code_refs.")
+    p.add_argument("--header-scan-dir", default="", help="Optional: scan this codebase's .rs files (excluding tests and variable-definition tables such as catalog.rs/table.rs/session_profile.rs/sysvars.rs/command_parity.rs) for real header.* consumption of a variable; tags entries with existing_code_refs.")
+    p.add_argument("--include-strings", action="store_true", help="With --emit-rust-snippet, also emit Kind::Name rows for non-obsolete, non-read-only String variables with a concrete default (default off).")
     p.add_argument("--output-report", required=True, help="Path to write the structured JSON report.")
     args = p.parse_args(argv)
 
@@ -397,7 +439,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "entries": matched,
     }
     if args.emit_rust_snippet:
-        emitted, skipped_n = emit_rust_snippet(matched, Path(args.emit_rust_snippet))
+        emitted, skipped_n = emit_rust_snippet(matched, Path(args.emit_rust_snippet), args.include_strings)
         report["summary"]["rust_snippet_emitted"] = emitted
         report["summary"]["rust_snippet_skipped"] = skipped_n
     out = Path(args.output_report)
