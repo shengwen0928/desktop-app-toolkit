@@ -545,6 +545,33 @@ def _extract_ribbon(data: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def _extract_menu_shortcut(data: Dict[str, Any]) -> Dict[str, Any]:
+    """Menu command-resolution and accelerator metrics from a ``menu-shortcut-parity-auditor`` report."""
+    label = "menu_shortcut"
+    out: Dict[str, Any] = {
+        k: _require_int(data, k, label)
+        for k in (
+            "menu_invocation_sites", "menu_commands_total", "menu_commands_resolved",
+            "menu_commands_unresolved", "own_shortcuts_total",
+            "accelerators_total", "accelerators_matched",
+        )
+    }
+    out["menu_command_resolution_pct"] = _require_float(data, "menu_command_resolution_pct", label)
+    out["accelerator_match_pct"] = _require_float(data, "accelerator_match_pct", label)
+    conflicts = data.get("own_shortcut_conflicts")
+    out["own_shortcut_conflicts_count"] = len(conflicts) if isinstance(conflicts, dict) else 0
+    sample: List[str] = []
+    unresolved = data.get("unresolved_commands")
+    if isinstance(unresolved, list):
+        for item in unresolved[:10]:
+            if isinstance(item, dict) and isinstance(item.get("id"), str):
+                sample.append(item["id"])
+            elif isinstance(item, str):
+                sample.append(item)
+    out["unresolved_commands_sample"] = sample
+    return out
+
+
 def _collect_regressions(data: Dict[str, Any], label: str) -> List[str]:
     regs = data.get("regressions")
     if regs is None:
@@ -572,6 +599,9 @@ _BASELINE_RULES = (
     ("theme_parity", "theme_symmetry_pct", "down_bad"),
     ("ribbon_parity", "command_resolution_pct", "down_bad"),
     ("ribbon_parity", "commands_unresolved_count", "up_bad"),
+    ("menu_shortcut_parity", "menu_command_resolution_pct", "down_bad"),
+    ("menu_shortcut_parity", "menu_commands_unresolved", "up_bad"),
+    ("menu_shortcut_parity", "accelerator_match_pct", "down_bad"),
 )
 
 
@@ -609,6 +639,7 @@ def build_dashboard(
     layout_report: Optional[Path] = None,
     theme_report: Optional[Path] = None,
     ribbon_report: Optional[Path] = None,
+    menu_shortcut_report: Optional[Path] = None,
 ) -> Dict[str, Any]:
     sections: Dict[str, Any] = {}
     regressions: List[str] = []
@@ -656,8 +687,12 @@ def build_dashboard(
         d = _load_json_object(ribbon_report, "ribbon")
         sections["ribbon_parity"] = _extract_ribbon(d)
         regressions.extend(_collect_regressions(d, "ribbon_parity"))
+    if menu_shortcut_report is not None:
+        d = _load_json_object(menu_shortcut_report, "menu_shortcut")
+        sections["menu_shortcut_parity"] = _extract_menu_shortcut(d)
+        regressions.extend(_collect_regressions(d, "menu_shortcut_parity"))
     if not sections:
-        raise ValueError("At least one report input (--corpus-report, --alias-report, --sysvar-report, --dialog-report, --stub-report, --icon-report, --i18n-report, --layout-report, --theme-report, or --ribbon-report) is required")
+        raise ValueError("At least one report input (--corpus-report, --alias-report, --sysvar-report, --dialog-report, --stub-report, --icon-report, --i18n-report, --layout-report, --theme-report, --ribbon-report, or --menu-shortcut-report) is required")
     out: Dict[str, Any] = {
         "app_name": app_name,
         "dimensions_reported": len(sections),
@@ -819,7 +854,27 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
             f"| tabs={rb['tabs_count']}, panels={rb['panels_count']}, buttons={rb['buttons_total']}, "
             f"cuix_panel_match={rb['cuix_panels_matched']}/{rb['panels_count']} ({rb['panel_id_match_pct']}%) |"
         )
+    if "menu_shortcut_parity" in sec:
+        ms = sec["menu_shortcut_parity"]
+        lines.append(
+            f"| Menus & Shortcuts | {ms['menu_commands_resolved']}/{ms['menu_commands_total']} menu cmds ({ms['menu_command_resolution_pct']}%) "
+            f"| accelerators={ms['accelerators_matched']}/{ms['accelerators_total']} ({ms['accelerator_match_pct']}%), "
+            f"unresolved={ms['menu_commands_unresolved']} |"
+        )
     action_lines: List[str] = []
+    if "menu_shortcut_parity" in sec and sec["menu_shortcut_parity"]["menu_commands_unresolved"] > 0:
+        ms = sec["menu_shortcut_parity"]
+        ks = ms.get("unresolved_commands_sample")
+        action_lines.append(
+            f"- **Unresolved menu commands**: {ms['menu_commands_unresolved']}"
+            + (f" (e.g. {', '.join(f'`{_escape_md_cell(x)}`' for x in ks)})" if ks else "")
+        )
+    if "menu_shortcut_parity" in sec and sec["menu_shortcut_parity"]["accelerator_match_pct"] < 100.0:
+        ms = sec["menu_shortcut_parity"]
+        action_lines.append(
+            f"- **Missing AutoCAD accelerators**: {ms['accelerators_total'] - ms['accelerators_matched']} "
+            f"of {ms['accelerators_total']} not bound ({ms['accelerator_match_pct']}% matched)"
+        )
     if "ribbon_parity" in sec and sec["ribbon_parity"]["commands_unresolved_count"] > 0:
         rb = sec["ribbon_parity"]
         ks = rb.get("unresolved_commands_sample")
@@ -962,6 +1017,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--layout-report", default=None, help="Optional JSON report from ui-layout-parity-auditor (9th dimension).")
     parser.add_argument("--theme-report", default=None, help="Optional JSON report from theme-parity-auditor (10th dimension).")
     parser.add_argument("--ribbon-report", default=None, help="Optional JSON report from ribbon-parity-auditor (11th dimension).")
+    parser.add_argument("--menu-shortcut-report", default=None, help="Optional JSON report from menu-shortcut-parity-auditor (12th dimension).")
     parser.add_argument("--stub-report", default="", help="JSON report from stub-closure-auditor.")
     parser.add_argument("--icon-report", default="", help="Optional JSON report from icon-parity-sync (6th dimension).")
     parser.add_argument("--i18n-report", default="", help="Optional JSON report from asset-i18n-sync --audit-ui-dir (7th dimension).")
@@ -986,6 +1042,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             layout_report=Path(args.layout_report) if args.layout_report else None,
             theme_report=Path(args.theme_report) if args.theme_report else None,
             ribbon_report=Path(args.ribbon_report) if args.ribbon_report else None,
+            menu_shortcut_report=Path(args.menu_shortcut_report) if args.menu_shortcut_report else None,
         )
     except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)

@@ -96,6 +96,14 @@ def main() -> int:
                      help="Optional engine command dir forwarded to ribbon-parity-auditor --engine-cmd-dir.")
     six.add_argument("--ribbon-report", type=Path, default=None,
                      help="Pre-built ribbon-parity-auditor JSON report (used when --ribbon-rs is not given).")
+    six.add_argument("--menu-files", type=Path, nargs="+", default=None,
+                     help="Rust menu / context-menu / shortcut-menu files scanned by menu-shortcut-parity-auditor (12th dimension).")
+    six.add_argument("--menu-engine-cmd-dir", type=Path, default=None,
+                     help="Engine command dir for menu-shortcut-parity-auditor (defaults to --ribbon-engine-cmd-dir).")
+    six.add_argument("--accelerator-xml", type=Path, default=None,
+                     help="Optional reference AcceleratorRoot.cui XML forwarded to menu-shortcut-parity-auditor.")
+    six.add_argument("--menu-shortcut-report", type=Path, default=None,
+                     help="Pre-built menu-shortcut-parity-auditor JSON report (used when --menu-files is not given).")
     six.add_argument("--layout-canvas-width", type=float, default=700.0)
     six.add_argument("--layout-canvas-height", type=float, default=560.0)
     six.add_argument("--report-prefix", default="",
@@ -291,6 +299,23 @@ def main() -> int:
         dash_args += ["--ribbon-report", str(ribbon_report)]
     elif args.ribbon_report is not None:
         dash_args += ["--ribbon-report", str(args.ribbon_report.resolve(strict=True))]
+
+    if args.menu_files is not None and args.menu_shortcut_report is None:
+        engine_dir = args.menu_engine_cmd_dir or args.ribbon_engine_cmd_dir
+        if engine_dir is None:
+            parser.error("--menu-files requires --menu-engine-cmd-dir (or --ribbon-engine-cmd-dir)")
+        menu_report = rep / f"{pre}menu_shortcut_parity.json"
+        menu_args = (
+            ["--menu-files"] + [str(x.resolve(strict=True)) for x in args.menu_files]
+            + ["--engine-cmd-dir", str(engine_dir.resolve(strict=True)),
+               "--output-json", str(menu_report)]
+        )
+        if args.accelerator_xml is not None:
+            menu_args += ["--accelerator-xml", str(args.accelerator_xml.resolve(strict=True))]
+        _run_step(toolkit_py, "menu-shortcut-parity-auditor", menu_args)
+        dash_args += ["--menu-shortcut-report", str(menu_report)]
+    elif args.menu_shortcut_report is not None:
+        dash_args += ["--menu-shortcut-report", str(args.menu_shortcut_report.resolve(strict=True))]
 
     if len(dash_args) > 2 or args.baseline_dashboard is not None:
         dash_args += ["--output-json", str(rep / f"{pre}parity_dashboard.json"),
