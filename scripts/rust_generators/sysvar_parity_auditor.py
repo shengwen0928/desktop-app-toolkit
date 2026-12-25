@@ -34,7 +34,10 @@ TABLE_OR_MATCH_STR_RE = re.compile(
     re.MULTILINE,
 )
 STRICT_TABLE_BLOCK_RE = re.compile(
-    r"const\s+(?:SESSION_VARS|HEADER|SETTINGS|DOLLAR_VARS|READ_ONLY)\s*:[^=]+=\s*&\[(?P<body>.*?)\]\s*;",
+    # Named tables, plus any `[pub[(..)]] const <X>VAR[S]<Y>: &[&str | (&str, ..)] = &[ ... ];` (e.g. `pub const DIMVARS`).
+    r"(?:const\s+(?:SESSION_VARS|HEADER|SETTINGS|DOLLAR_VARS|READ_ONLY)\s*:[^=]+=\s*&\[|"
+    r"(?:pub(?:\([^)]*\))?\s+)?const\s+[A-Z0-9_]*VARS?[A-Z0-9_]*\s*:\s*&\s*\[[^=;]+=\s*&\[)"
+    r"(?P<body>.*?)\]\s*;",
     re.DOTALL,
 )
 STRICT_TABLE_ENTRY_RE = re.compile(

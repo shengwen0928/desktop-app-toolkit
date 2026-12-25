@@ -282,6 +282,49 @@ def compute_json_drift(
     return drift
 
 
+XREF_SYMBOL_KEYS = ("blocks", "dimStyles", "textStyles", "linetypes", "layers")
+XREF_ALLOWED_DRIFT_KEYS = frozenset(XREF_SYMBOL_KEYS) | {"extents"}
+XREF_SEPARATOR = "|"
+
+
+def _symbol_name(item: Any) -> str:
+    if isinstance(item, dict):
+        return str(item.get("name", ""))
+    return str(item)
+
+
+def _is_xref_only_drift(before_info: Any, after_info: Any, drifted_keys: Any) -> bool:
+    """True when drift is solely xref-dependent symbols (``xref|name``) plus companion extents change.
+
+    DXF omits xref-dependent symbols from the host file, so they vanish on save without the
+    external file. Any local symbol (no ``|``) lost/added/changed means a true data drift.
+    """
+    keys = set(drifted_keys or ())
+    if not keys or not keys <= XREF_ALLOWED_DRIFT_KEYS or not (keys & set(XREF_SYMBOL_KEYS)):
+        return False
+    if not isinstance(before_info, dict) or not isinstance(after_info, dict):
+        return False
+    for key in keys & set(XREF_SYMBOL_KEYS):
+        bv, av = before_info.get(key), after_info.get(key)
+        if not isinstance(bv, list) or not isinstance(av, list):
+            return False
+        b_counts = Counter(_symbol_name(x) for x in bv)
+        a_counts = Counter(_symbol_name(x) for x in av)
+        diff = list((b_counts - a_counts).elements()) + list((a_counts - b_counts).elements())
+        if any(XREF_SEPARATOR not in n for n in diff):
+            return False
+        # Local (non-xref) symbols must be fully identical, including their content and order.
+        b_local = [x for x in bv if XREF_SEPARATOR not in _symbol_name(x)]
+        a_local = [x for x in av if XREF_SEPARATOR not in _symbol_name(x)]
+        if b_local != a_local:
+            return False
+        if not diff:
+            # Symbol key drifted but not through xref-only symbols (e.g. xref entry changed in place).
+            if bv == av:
+                return False
+    return True
+
+
 DRIFT_EXAMPLE_MAX_CHARS = 200
 DRIFT_EXAMPLES_PER_KEY = 3
 
@@ -395,6 +438,7 @@ def verify_corpus(
     roundtrip_order_only_drifted = 0
     roundtrip_substantive_drifted = 0
     roundtrip_unverified = 0
+    xref_only_drifted_files = 0
 
     mirror_copy_fallbacks = 0
     with tempfile.TemporaryDirectory() as tmp_dir:
@@ -480,6 +524,10 @@ def verify_corpus(
                                     st["roundtrip_substantive_drifted"] += 1
                                 entry["roundtrip_drift"] = drift
                                 entry["roundtrip_order_only"] = is_order_only
+                                xref_only = _is_xref_only_drift(entry["inspect_json"], re_json, drift.keys())
+                                entry["xref_only_drift"] = xref_only
+                                if xref_only:
+                                    st["xref_only_drifted_files"] += 1
                                 for dk in drift:
                                     drift_key_counts[dk] += 1
                             else:
@@ -514,6 +562,7 @@ def verify_corpus(
             roundtrip_order_only_drifted += st["roundtrip_order_only_drifted"]
             roundtrip_substantive_drifted += st["roundtrip_substantive_drifted"]
             roundtrip_unverified += st["roundtrip_unverified"]
+            xref_only_drifted_files += st["xref_only_drifted_files"]
 
     total = len(files)
     drifted_samples = [
@@ -535,6 +584,10 @@ def verify_corpus(
         "roundtrip_order_only_drifted": roundtrip_order_only_drifted,
         "roundtrip_substantive_drifted": roundtrip_substantive_drifted,
         "roundtrip_unverified": roundtrip_unverified,
+        "xref_only_drifted_files": xref_only_drifted_files,
+        "true_data_drifted_files": roundtrip_drifted_files - xref_only_drifted_files,
+        "true_data_lossless": roundtrip_lossless + xref_only_drifted_files,
+        "true_data_lossless_pct": round(((roundtrip_lossless + xref_only_drifted_files) / roundtrip_attempted) * 100.0, 2) if roundtrip_attempted else 0.0,
         "mirror_copy_fallbacks": mirror_copy_fallbacks,
         "drift_key_breakdown": dict(sorted(drift_key_counts.items(), key=lambda kv: (-kv[1], kv[0]))),
         "drift_examples_by_key": collect_drift_examples(results),
