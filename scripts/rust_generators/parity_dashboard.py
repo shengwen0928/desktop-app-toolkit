@@ -186,6 +186,15 @@ def _extract_stubs(data: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _collect_regressions(data: Dict[str, Any], label: str) -> List[str]:
+    regs = data.get("regressions")
+    if regs is None:
+        return []
+    if not isinstance(regs, list) or not all(isinstance(x, str) for x in regs):
+        raise ValueError(f"{label} report field 'regressions' must be a list of strings")
+    return [f"[{label}] {x}" for x in regs]
+
+
 def build_dashboard(
     corpus_report: Optional[Path] = None,
     alias_report: Optional[Path] = None,
@@ -195,32 +204,51 @@ def build_dashboard(
     app_name: str = "Target App",
 ) -> Dict[str, Any]:
     sections: Dict[str, Any] = {}
+    regressions: List[str] = []
     if corpus_report is not None:
-        sections["real_corpus"] = _extract_corpus(_load_json_object(corpus_report, "corpus"))
+        d = _load_json_object(corpus_report, "corpus")
+        sections["real_corpus"] = _extract_corpus(d)
+        regressions.extend(_collect_regressions(d, "real_corpus"))
     if alias_report is not None:
-        sections["command_aliases"] = _extract_aliases(_load_json_object(alias_report, "alias"))
+        d = _load_json_object(alias_report, "alias")
+        sections["command_aliases"] = _extract_aliases(d)
+        regressions.extend(_collect_regressions(d, "command_aliases"))
     if sysvar_report is not None:
-        sections["system_variables"] = _extract_sysvars(_load_json_object(sysvar_report, "sysvar"))
+        d = _load_json_object(sysvar_report, "sysvar")
+        sections["system_variables"] = _extract_sysvars(d)
+        regressions.extend(_collect_regressions(d, "system_variables"))
     if dialog_report is not None:
-        sections["dialog_bindings"] = _extract_dialogs(_load_json_object(dialog_report, "dialog"))
+        d = _load_json_object(dialog_report, "dialog")
+        sections["dialog_bindings"] = _extract_dialogs(d)
+        regressions.extend(_collect_regressions(d, "dialog_bindings"))
     if stub_report is not None:
-        sections["engine_stubs"] = _extract_stubs(_load_json_object(stub_report, "stub"))
+        d = _load_json_object(stub_report, "stub")
+        sections["engine_stubs"] = _extract_stubs(d)
+        regressions.extend(_collect_regressions(d, "engine_stubs"))
     if not sections:
         raise ValueError("At least one report input (--corpus-report, --alias-report, --sysvar-report, --dialog-report, or --stub-report) is required")
-    return {
+    out: Dict[str, Any] = {
         "app_name": app_name,
         "dimensions_reported": len(sections),
         "sections": sections,
     }
+    if regressions:
+        out["regressions"] = regressions
+    return out
 
 
 def render_markdown(dashboard: Dict[str, Any]) -> str:
     lines: List[str] = [
         f"# {_escape_md_heading(dashboard['app_name'])} — Real-Target Parity Dashboard",
         "",
+    ]
+    if dashboard.get("regressions"):
+        lines.append("> **REGRESSION DETECTED**: " + "; ".join(_escape_md_cell(r) for r in dashboard["regressions"]))
+        lines.append("")
+    lines.extend([
         "| Dimension | Key Metric | Details |",
         "|---|---|---|",
-    ]
+    ])
     sec = dashboard["sections"]
     if "real_corpus" in sec:
         c = sec["real_corpus"]
@@ -294,6 +322,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--sysvar-report", default="", help="JSON report from sysvar-parity-auditor.")
     parser.add_argument("--dialog-report", default="", help="JSON report from dialog-binding-auditor.")
     parser.add_argument("--stub-report", default="", help="JSON report from stub-closure-auditor.")
+    parser.add_argument("--fail-on-regression", action="store_true", help="Exit 1 if any input report contains regressions.")
     parser.add_argument("--output-json", default="", help="Optional output JSON dashboard path.")
     parser.add_argument("--output-md", default="", help="Optional output Markdown scorecard path.")
     args = parser.parse_args(argv)
@@ -321,6 +350,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(render_markdown(dash), encoding="utf-8")
     print(json_text)
+    if args.fail_on_regression and dash.get("regressions"):
+        return 1
     return 0
 
 
