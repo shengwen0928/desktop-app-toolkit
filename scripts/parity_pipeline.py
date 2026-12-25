@@ -16,6 +16,8 @@ Optional 6-dimension stage (every flag optional; omitted flags skip that stage):
   8. `icon-parity-sync`      (`--icon-target-dir` + `--icon-unpacked-dir`)
   9. `alias-parity-auditor`  (`--alias-file` + `--commands-json`/`--cli-cmd`)
  10. `stub-closure-auditor`  (`--stub-source-dir`)
+      7th dimension (UI localization): `asset-i18n-sync --audit-ui-dir`
+                              (`--i18n-ui-dir` + `--i18n-tsv`, or pre-built `--i18n-report`)
  11. `parity-dashboard`      (aggregates the above plus any pre-built
                               `--sysvar-report/--dialog-report/--corpus-report`;
                               `--baseline-dashboard --fail-on-regression` is the gate)
@@ -64,12 +66,22 @@ def main() -> int:
     six.add_argument("--sysvar-report", type=Path, default=None)
     six.add_argument("--dialog-report", type=Path, default=None)
     six.add_argument("--corpus-report", type=Path, default=None)
+    six.add_argument("--i18n-ui-dir", type=Path, default=None,
+                     help="7th dimension: UI source dir scanned by asset-i18n-sync --audit-ui-dir (needs --i18n-tsv).")
+    six.add_argument("--i18n-tsv", type=Path, default=None,
+                     help="7th dimension: target-locale TSV translation file (needs --i18n-ui-dir).")
+    six.add_argument("--i18n-report", type=Path, default=None,
+                     help="7th dimension: pre-built i18n JSON report; skips running asset-i18n-sync.")
+    six.add_argument("--report-prefix", default="",
+                     help="Optional filename prefix for the i18n report and dashboard outputs.")
     six.add_argument("--app-name", default="Target App")
     six.add_argument("--baseline-dashboard", type=Path, default=None)
     six.add_argument("--fail-on-regression", action="store_true")
     args = parser.parse_args()
     if args.fail_on_regression and args.baseline_dashboard is None:
         parser.error("--fail-on-regression requires --baseline-dashboard")
+    if args.i18n_report is None and (args.i18n_ui_dir is None) != (args.i18n_tsv is None):
+        parser.error("--i18n-ui-dir and --i18n-tsv must be given together")
 
     toolkit_py = Path(__file__).resolve().parent / "toolkit.py"
     unpacked = args.unpacked_root.resolve(strict=True)
@@ -188,9 +200,22 @@ def main() -> int:
         if val is not None:
             dash_args += [flag, str(val.resolve(strict=True))]
 
+    pre = f"{args.report_prefix}_" if args.report_prefix else ""
+    if args.i18n_report is not None:
+        dash_args += ["--i18n-report", str(args.i18n_report.resolve(strict=True))]
+    elif args.i18n_ui_dir is not None and args.i18n_tsv is not None:
+        i18n_report = rep / f"{pre}i18n.json"
+        _run_step(toolkit_py, "asset-i18n-sync", [
+            "--audit-ui-dir", str(args.i18n_ui_dir.resolve(strict=True)),
+            "--tsv", str(args.i18n_tsv.resolve(strict=True)),
+            "--locale", args.locale,
+            "--output-report", str(i18n_report),
+        ])
+        dash_args += ["--i18n-report", str(i18n_report)]
+
     if len(dash_args) > 2 or args.baseline_dashboard is not None:
-        dash_args += ["--output-json", str(rep / "parity_dashboard.json"),
-                      "--output-md", str(rep / "parity_dashboard.md")]
+        dash_args += ["--output-json", str(rep / f"{pre}parity_dashboard.json"),
+                      "--output-md", str(rep / f"{pre}parity_dashboard.md")]
         if args.baseline_dashboard is not None:
             dash_args += ["--baseline-dashboard", str(args.baseline_dashboard.resolve(strict=True))]
         if args.fail_on_regression:

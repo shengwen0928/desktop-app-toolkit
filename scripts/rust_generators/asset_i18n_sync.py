@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -109,15 +110,139 @@ def emit_i18n_glossary_rs(
         "sha256": sha256_bytes(content),
     }
 
+_STR_LIT = r'"((?:[^"\\]|\\.)*)"'
+_UI_KEY_RES = (
+    re.compile(r"\btl!\(\s*" + _STR_LIT),
+    re.compile(r"\bi18n::t\(\s*" + _STR_LIT),
+    # `tr("src")` and `tr(language, "src")` (two-argument form).
+    re.compile(r"(?<![\w:.])(?:[\w:]+::)?tr\(\s*(?:[^,\"()]*,\s*)?" + _STR_LIT),
+)
+_CFG_TEST_RE = re.compile(r"#\[cfg\(test\)\]")
+_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "\\": "\\", '"': '"', "'": "'", "0": "\0"}
+
+
+def _unescape_rust(lit: str) -> str:
+    return re.sub(r"\\(.)", lambda m: _ESCAPES.get(m.group(1), m.group(0)), lit)
+
+
+def _skip_item_end(src: str, i: int) -> int:
+    """Return the index just past the item that starts at `i` (brace/semicolon delimited)."""
+    n = len(src)
+    depth = 0
+    while i < n:
+        c = src[i]
+        if c == '"':
+            i += 1
+            while i < n and src[i] != '"':
+                i += 2 if src[i] == "\\" else 1
+        elif src.startswith("//", i):
+            while i < n and src[i] != "\n":
+                i += 1
+            continue
+        elif c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth <= 0:
+                return i + 1
+        elif c == ";" and depth == 0:
+            return i + 1
+        i += 1
+    return n
+
+
+def strip_cfg_test_blocks(src: str) -> str:
+    out: list[str] = []
+    pos = 0
+    for m in _CFG_TEST_RE.finditer(src):
+        if m.start() < pos:
+            continue
+        out.append(src[pos : m.start()])
+        pos = _skip_item_end(src, m.end())
+    out.append(src[pos:])
+    return "".join(out)
+
+
+def is_test_path(path: Path) -> bool:
+    name = path.name
+    return name == "tests.rs" or name.endswith("_tests.rs") or "tests" in path.parts
+
+
+def collect_ui_keys(ui_dir: Path) -> dict[str, set[str]]:
+    """Map each translation key used by `tr`/`tl!`/`i18n::t` to the files using it."""
+    keys: dict[str, set[str]] = {}
+    for rs in sorted(ui_dir.rglob("*.rs")):
+        rel_parts = rs.relative_to(ui_dir)
+        if is_test_path(rel_parts):
+            continue
+        text = strip_cfg_test_blocks(rs.read_text(encoding="utf-8-sig", errors="replace"))
+        rel = rel_parts.as_posix()
+        for rx in _UI_KEY_RES:
+            for m in rx.finditer(text):
+                key = _unescape_rust(m.group(1))
+                if key.strip():
+                    keys.setdefault(key, set()).add(rel)
+    return keys
+
+
+def load_tsv_keys(tsv_path: Path) -> set[str]:
+    """Source keys of a TSV: column 2 of `context<TAB>source<TAB>translation`, or column 1 of `key<TAB>translation`."""
+    found: set[str] = set()
+    for line in tsv_path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        parts = line.split("\t")
+        if len(parts) >= 3:
+            found.add(parts[1])
+        elif len(parts) == 2:
+            found.add(parts[0])
+    return found
+
+
+def audit_ui_keys(ui_dir: Path, tsv_path: Path) -> dict[str, Any]:
+    used = collect_ui_keys(ui_dir)
+    have = load_tsv_keys(tsv_path)
+    missing = sorted(k for k in used if k not in have)
+    total = len(used)
+    missing_by_file: dict[str, list[str]] = {}
+    for k in missing:
+        for f in sorted(used[k]):
+            missing_by_file.setdefault(f, []).append(k)
+    return {
+        "schema": "toolkit-asset-i18n-ui-audit-v1",
+        "ui_dir": ui_dir.name,
+        "tsv": tsv_path.name,
+        "total_ui_keys": total,
+        "translated_keys": total - len(missing),
+        "missing_keys_count": len(missing),
+        "coverage_pct": round(100.0 * (total - len(missing)) / total, 2) if total else 100.0,
+        "missing_keys_sample": missing[:50],
+        "missing_by_file": dict(sorted(missing_by_file.items())),
+    }
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--unpacked-root", type=Path, required=True)
-    parser.add_argument("--target-tsv-dir", type=Path, required=True)
+    parser.add_argument("--unpacked-root", type=Path, default=None)
+    parser.add_argument("--target-tsv-dir", type=Path, default=None)
+    parser.add_argument("--audit-ui-dir", type=Path, default=None)
+    parser.add_argument("--tsv", type=Path, default=None)
     parser.add_argument("--locale", default="zh_tw")
     parser.add_argument("--output-report", type=Path, required=True)
     parser.add_argument("--emit-rust", type=Path, default=None)
     args = parser.parse_args()
+
+    if args.audit_ui_dir is not None:
+        if args.tsv is None:
+            parser.error("--audit-ui-dir requires --tsv")
+        audit = audit_ui_keys(args.audit_ui_dir.resolve(strict=True), args.tsv.resolve(strict=True))
+        args.output_report.parent.mkdir(parents=True, exist_ok=True)
+        args.output_report.write_text(json.dumps(audit, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        print(json.dumps({k: v for k, v in audit.items() if k not in ("missing_keys_sample", "missing_by_file")}, indent=2, ensure_ascii=False))
+        return 0
+
+    if args.unpacked_root is None or args.target_tsv_dir is None:
+        parser.error("--unpacked-root and --target-tsv-dir are required unless --audit-ui-dir is used")
 
     tsv_dir = args.target_tsv_dir.resolve(strict=True)
     target_tsv = tsv_dir / f"{args.locale}.tsv"
