@@ -613,6 +613,38 @@ def build_top_missing_by_domain(
     return out
 
 
+def _meta_or_unknown(meta: Dict[str, Dict[str, str]], var: str, field: str) -> str:
+    return (meta.get(var, {}).get(field, "") or "").strip() or "unknown"
+
+
+def _count_desc(values: List[str]) -> Dict[str, int]:
+    counts: Dict[str, int] = {}
+    for v in values:
+        counts[v] = counts.get(v, 0) + 1
+    return dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
+
+
+def build_missing_metadata_breakdown(
+    missing: List[str],
+    meta: Dict[str, Dict[str, str]],
+    drawing_limit: int = 30,
+) -> Dict[str, Any]:
+    """Group missing catalog vars by storage / data_type (``unknown`` when the catalog lacks them)."""
+    drawing = [v for v in sorted(missing) if _meta_or_unknown(meta, v, "storage").lower() == "drawing"]
+    return {
+        "missing_by_storage": _count_desc([_meta_or_unknown(meta, v, "storage") for v in missing]),
+        "missing_by_data_type": _count_desc([_meta_or_unknown(meta, v, "data_type") for v in missing]),
+        "next_missing_drawing_vars": [
+            {
+                "name": v,
+                "data_type": _meta_or_unknown(meta, v, "data_type"),
+                "default_value": meta.get(v, {}).get("default_value", ""),
+            }
+            for v in drawing[:drawing_limit]
+        ],
+    }
+
+
 def audit(
     source_paths: List[Path],
     catalog_path: Optional[Path] = None,
@@ -677,6 +709,8 @@ def audit(
         "missing_sample": missing[:sample_missing_limit],
         "extra_engine_vars_count": len(extra),
     }
+    if catalog_path is not None:
+        report.update(build_missing_metadata_breakdown(missing, load_catalog_metadata(catalog_path)))
     if emit_action_plan and missing:
         report["missing_by_domain"] = build_missing_action_plan(missing)
         report["top_missing_by_domain"] = build_top_missing_by_domain(
