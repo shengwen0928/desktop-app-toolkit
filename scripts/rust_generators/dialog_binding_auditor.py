@@ -176,9 +176,11 @@ def build_action_plan(unwired: List[Dict[str, Any]]) -> Dict[str, Any]:
     for grp in sorted(buckets, key=lambda k: (-len(buckets[k]), k)):
         items = buckets[grp]
         keys = sorted({str(it.get("key", "")) for it in items if it.get("key")})
+        btn_cnt = sum(1 for it in items if it.get("kind") == "button")
         plan[grp] = {
             "control_count": len(items),
-            "button_count": sum(1 for it in items if it.get("kind") == "button"),
+            "button_count": btn_cnt,
+            "interactive_control_count": len(items) - btn_cnt,
             "keys": keys,
         }
     return plan
@@ -210,6 +212,8 @@ def main(argv: List[str] | None = None) -> int:
         "total_handled_controls": len(handled),
         "total_unwired_buttons": unwired_buttons_count,
         "total_handled_buttons": handled_buttons_count,
+        "total_unwired_interactive_controls": len(unwired) - unwired_buttons_count,
+        "total_handled_interactive_controls": len(handled) - handled_buttons_count,
         "by_file": dict(sorted(by_file.items())),
         "unwired_buttons": unwired,
     }
