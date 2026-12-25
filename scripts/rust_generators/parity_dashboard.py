@@ -377,6 +377,10 @@ def _extract_stubs(data: Dict[str, Any]) -> Dict[str, Any]:
         if files:
             out["top_files"] = files
     out.update(_extract_stubs_partial(data))
+    for key in ("local_implementable_stubs_count", "external_service_stubs_count"):
+        v = data.get(key)
+        if isinstance(v, int) and not isinstance(v, bool):
+            out[key] = v
     return out
 
 
@@ -650,6 +654,7 @@ _BASELINE_RULES = (
     ("dialog_bindings", "unwired_combos", "up_bad"),
     ("full_ui_dialog_bindings", "unwired_controls", "up_bad"),
     ("engine_stubs", "total_stubs", "up_bad"),
+    ("engine_stubs", "local_implementable_stubs_count", "up_bad"),
     ("icon_parity", "missing_referenced_count", "up_bad"),
     ("icon_parity", "dimension_mismatches_count", "up_bad"),
     ("real_corpus", "roundtrip_lossless", "down_bad"),
@@ -882,6 +887,11 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
         by_kind_cell = _escape_md_cell(json.dumps(st["by_kind"], ensure_ascii=False))
         if st.get("partial_impl_count", 0) > 0:
             by_kind_cell += f", partial={st['partial_impl_count']}"
+        if "local_implementable_stubs_count" in st:
+            by_kind_cell += (
+                f", local={st['local_implementable_stubs_count']}"
+                f", external_service={st.get('external_service_stubs_count', 0)}"
+            )
         lines.append(f"| Engine Stubs | {st['total_stubs']} remaining | {by_kind_cell} |")
     if "icon_parity" in sec:
         ic = sec["icon_parity"]
