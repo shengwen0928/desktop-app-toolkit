@@ -97,6 +97,10 @@ def _extract_corpus(data: Dict[str, Any]) -> Dict[str, Any]:
         "roundtrip_lossless_pct": lossless_pct,
         "drift_key_breakdown": drift_breakdown,
     }
+    if "roundtrip_order_only_drifted" in data and data["roundtrip_order_only_drifted"] is not None:
+        out["roundtrip_order_only_drifted"] = _require_int(data, "roundtrip_order_only_drifted", label)
+    if "roundtrip_substantive_drifted" in data and data["roundtrip_substantive_drifted"] is not None:
+        out["roundtrip_substantive_drifted"] = _require_int(data, "roundtrip_substantive_drifted", label)
     if "baseline_delta" in data and data["baseline_delta"] is not None:
         bd = _require_dict(data, "baseline_delta", label)
         out["delta_roundtrip_lossless"] = _require_int(bd, "delta_roundtrip_lossless", f"{label}.baseline_delta")
@@ -144,6 +148,14 @@ def _extract_sysvars(data: Dict[str, Any]) -> Dict[str, Any]:
         out["behavior_candidate_count"] = _require_int(data, "behavior_candidate_count", label)
         out["behavior_candidate_pct"] = _require_float(data, "behavior_candidate_pct", label)
         out["no_consumer_detected_count"] = _require_int(data, "no_consumer_detected_count", label)
+    if "missing_by_domain" in data and data["missing_by_domain"] is not None:
+        mbd = _require_dict(data, "missing_by_domain", label)
+        domains: Dict[str, int] = {}
+        for dom, info in mbd.items():
+            if not isinstance(info, dict):
+                raise ValueError(f"sysvar.missing_by_domain.{dom} must be an object")
+            domains[str(dom)] = _require_int(info, "count", f"sysvar.missing_by_domain.{dom}")
+        out["missing_by_domain"] = domains
     return out
 
 
@@ -257,9 +269,14 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
             if "delta_roundtrip_lossless" in c and "delta_roundtrip_drifted_files" in c
             else ""
         )
+        split_s = (
+            f" (order_only={c['roundtrip_order_only_drifted']}, substantive={c['roundtrip_substantive_drifted']})"
+            if "roundtrip_order_only_drifted" in c and "roundtrip_substantive_drifted" in c
+            else ""
+        )
         lines.append(
             f"| Real File Corpus | {c['roundtrip_lossless']}/{c['roundtrip_attempted']} lossless ({c['roundtrip_lossless_pct']}%) | "
-            f"Inspect {c['inspect_passed']}/{c['total_files']} ({c['inspect_pass_pct']}%), drifted={c['roundtrip_drifted_files']}{delta_s} |"
+            f"Inspect {c['inspect_passed']}/{c['total_files']} ({c['inspect_pass_pct']}%), drifted={c['roundtrip_drifted_files']}{split_s}{delta_s} |"
         )
     if "command_aliases" in sec:
         a = sec["command_aliases"]
@@ -307,6 +324,11 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
         top_domains = sorted(sec["command_aliases"]["unresolved_by_domain"].items(), key=lambda kv: (-kv[1], kv[0]))[:5]
         action_lines.append(
             "- **Top unresolved alias domains**: " + ", ".join(f"`{_escape_md_cell(k)}` ({v})" for k, v in top_domains)
+        )
+    if "system_variables" in sec and sec["system_variables"].get("missing_by_domain"):
+        top_sys = sorted(sec["system_variables"]["missing_by_domain"].items(), key=lambda kv: (-kv[1], kv[0]))[:5]
+        action_lines.append(
+            "- **Top missing sysvar domains**: " + ", ".join(f"`{_escape_md_cell(k)}` ({v})" for k, v in top_sys)
         )
     if action_lines:
         lines.extend(["", "## Action Plan", ""] + action_lines)
