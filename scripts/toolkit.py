@@ -74,6 +74,7 @@ Routes a single command (`python toolkit.py <subcommand> ...`) across all evolve
   alias-parity-auditor -> Generic Command-Alias Parity Auditor (.pgp/.json vs live CLI command catalog).
   ui-layout-parity-auditor -> Generic UI Layout Geometry Parity Auditor (out-of-bounds / overlapping pixel-positioned controls).
   theme-parity-auditor -> Generic Theme Colour Parity & WCAG Contrast Auditor (dark/light token symmetry, text 4.5:1 / control 3.0:1).
+  menu-shortcut-parity-auditor -> Generic Menu / Context-Menu Command Resolution & Keyboard Accelerator Parity Auditor.
   parity-dashboard -> Generic Real-Target Parity Dashboard Aggregator (combines corpus/alias/sysvar/dialog/stub reports).
   pe-rsrc-dialog-batch -> Generic Parallel PE Dialog/DIALOGEX Batch Re-Extractor (full font, style, ex_style, help_id, DLU).
   binary-asset-rust -> Generic Auxiliary Binary & Script Asset (.qm/.woff2/.ttf/.js/.onnx/.mnr/.xls/.xmx) Rust Registry Generator.
@@ -164,6 +165,7 @@ ROUTES = {
     "ui-layout-parity-auditor": ("python_module", "rust_generators.ui_layout_parity_auditor"),
     "theme-parity-auditor": ("python_module", "rust_generators.theme_parity_auditor"),
     "ribbon-parity-auditor": ("python_module", "rust_generators.ribbon_parity_auditor"),
+    "menu-shortcut-parity-auditor": ("python_module", "rust_generators.menu_shortcut_parity_auditor"),
     "parity-dashboard": ("python_module", "rust_generators.parity_dashboard"),
     "pe-rsrc-dialog-batch": ("python_module", "rust_generators.pe_rsrc_dialog_batch"),
     "binary-asset-rust": ("python_module", "rust_generators.binary_asset_indexer"),

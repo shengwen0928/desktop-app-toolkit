@@ -28,9 +28,9 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 CATALOG_RUST_NAME_RE = re.compile(r'\bname\s*:\s*"([^"]+)"')
 TABLE_OR_MATCH_STR_RE = re.compile(
-    r'(?:\(\s*"(?P<tuple>[A-Z0-9*_][A-Z0-9_]{1,})"\s*,|'
-    r'"(?P<match>[A-Z0-9*_][A-Z0-9_]{1,})"\s*(?:\||=>)|'
-    r'^\s*"(?P<array>[A-Z0-9*_][A-Z0-9_]{1,})"\s*,?\s*$)',
+    r'(?:\(\s*"(?P<tuple>[A-Z0-9*_][A-Z0-9_-]{1,})"\s*,|'
+    r'"(?P<match>[A-Z0-9*_][A-Z0-9_-]{1,})"\s*(?:\||=>)|'
+    r'^\s*"(?P<array>[A-Z0-9*_][A-Z0-9_-]{1,})"\s*,?\s*$)',
     re.MULTILINE,
 )
 STRICT_TABLE_BLOCK_RE = re.compile(
@@ -41,25 +41,25 @@ STRICT_TABLE_BLOCK_RE = re.compile(
     re.DOTALL,
 )
 STRICT_TABLE_ENTRY_RE = re.compile(
-    r'(?:\(\s*"(?P<tuple>[A-Z0-9*_][A-Z0-9_]{1,})"\s*,|^\s*"(?P<array>[A-Z0-9*_][A-Z0-9_]{1,})"\s*,?\s*$)',
+    r'(?:\(\s*"(?P<tuple>[A-Z0-9*_][A-Z0-9_-]{1,})"\s*,|^\s*"(?P<array>[A-Z0-9*_][A-Z0-9_-]{1,})"\s*,?\s*$)',
     re.MULTILINE,
 )
 # Strict-mode extras: a whole match arm `"A" | "B" | "C" =>` (optionally `if guard`) that starts a line,
 # and typed header accessors (`h.i64("X", d)`, `header.set_f64("X", v)`, `x.header.get("X")`).
 STRICT_ARM_RE = re.compile(
-    r'^[ \t]*(?P<chain>"[A-Z0-9*_][A-Z0-9_]{1,}"(?:\s*\|\s*"[A-Z0-9*_][A-Z0-9_]{1,}")*)\s*(?:if\b[^\n=]*)?=>',
+    r'^[ \t]*(?P<chain>"[A-Z0-9*_][A-Z0-9_-]{1,}"(?:\s*\|\s*"[A-Z0-9*_][A-Z0-9_-]{1,}")*)\s*(?:if\b[^\n=]*)?=>',
     re.MULTILINE,
 )
-STRICT_ARM_LIT_RE = re.compile(r'"([A-Z0-9*_][A-Z0-9_]{1,})"')
+STRICT_ARM_LIT_RE = re.compile(r'"([A-Z0-9*_][A-Z0-9_-]{1,})"')
 STRICT_HEADER_ACCESS_RE = re.compile(
-    r'(?:\.(?:set_)?(?:f64|i64|str|point)\s*\(\s*"(?P<typed>[A-Z0-9*_][A-Z0-9_]{1,})"'
-    r'|\bheader\s*\.\s*(?:get|set)\s*\(\s*"(?P<hdr>[A-Z0-9*_][A-Z0-9_]{1,})")'
+    r'(?:\.(?:set_)?(?:f64|i64|str|point)\s*\(\s*"(?P<typed>[A-Z0-9*_][A-Z0-9_-]{1,})"'
+    r'|\bheader\s*\.\s*(?:get|set)\s*\(\s*"(?P<hdr>[A-Z0-9*_][A-Z0-9_-]{1,})")'
 )
 OPTIONS_SYSVAR_CALL_RE = re.compile(
-    r'(?:setvar[^;\n]*?"name"\s*:\s*"(?P<setvar>[A-Z0-9*_][A-Z0-9_]{1,})"|'
-    r'pending_set\s*\(\s*"(?P<pending>[A-Z0-9*_][A-Z0-9_]{1,})"|'
-    r'header\.(?:i64|f64|str|get)\s*\(\s*"(?P<header>[A-Z0-9*_][A-Z0-9_]{1,})"|'
-    r'getvar\s*\([^;\n]*?"(?P<getvar>[A-Z0-9*_][A-Z0-9_]{1,})")'
+    r'(?:setvar[^;\n]*?"name"\s*:\s*"(?P<setvar>[A-Z0-9*_][A-Z0-9_-]{1,})"|'
+    r'pending_set\s*\(\s*"(?P<pending>[A-Z0-9*_][A-Z0-9_-]{1,})"|'
+    r'header\.(?:i64|f64|str|get)\s*\(\s*"(?P<header>[A-Z0-9*_][A-Z0-9_-]{1,})"|'
+    r'getvar\s*\([^;\n]*?"(?P<getvar>[A-Z0-9*_][A-Z0-9_-]{1,})")'
 )
 # Match ONLY `#[cfg(test)]` or `#[cfg(all(..., test, ...))]` (never `not(test)` or `any(test, ...)`).
 CFG_TEST_RE = re.compile(
@@ -506,7 +506,7 @@ def scan_behavior_consumers(
     for low, var in lower_to_var.items():
         for prefix in ("exceeds_", "get_", "is_"):
             helper_to_var[prefix + low] = var
-    upper_lit_re = re.compile(r'"([A-Z0-9_]{2,40})"')
+    upper_lit_re = re.compile(r'"([A-Z0-9_-]{2,40})"')
     settings_ref_re = re.compile(r"\bsettings\.([a-z][a-z0-9_]{1,48})\b")
     setvar_prefix_re = re.compile(r'(?:"name"\s*:\s*|set_(?:i64|f64|str|var)\s*\(\s*)$')
     found: Set[str] = set()
