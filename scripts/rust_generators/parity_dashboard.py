@@ -488,6 +488,11 @@ def _extract_i18n(data: Dict[str, Any]) -> Dict[str, Any]:
         names = [str(x) for x in sample[:5] if isinstance(x, str)]
         if names:
             out["missing_keys_sample"] = names
+    # v2 auditor fields (optional; absent in legacy asset-i18n-sync reports).
+    for key in ("total_command_labels", "missing_command_labels_count", "duplicate_keys_count"):
+        v = data.get(key)
+        if isinstance(v, int) and not isinstance(v, bool):
+            out[key] = v
     return out
 
 
@@ -1314,9 +1319,16 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
         lines.append(f"| Icon Parity | {ic_key} | {ic_detail} |")
     if "i18n_parity" in sec:
         i18 = sec["i18n_parity"]
+        i18_notes = f"missing={i18['missing_keys_count']}"
+        if "total_command_labels" in i18:
+            i18_notes += f", cmd_labels={i18['total_command_labels']}"
+        if "missing_command_labels_count" in i18:
+            i18_notes += f", cmd_missing={i18['missing_command_labels_count']}"
+        if "duplicate_keys_count" in i18:
+            i18_notes += f", dups={i18['duplicate_keys_count']}"
         lines.append(
             f"| UI Localization | {i18['translated_keys']}/{i18['total_ui_keys']} ({i18['coverage_pct']}%) "
-            f"| missing={i18['missing_keys_count']} |"
+            f"| {i18_notes} |"
         )
     if "ui_layout_geometry" in sec:
         lg = sec["ui_layout_geometry"]
@@ -1561,12 +1573,12 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
     if action_lines:
         lines.extend(["", "## Action Plan", ""] + action_lines)
     vp_b = sec.get("visual_parity")
-    if isinstance(vp_b, dict) and vp_b.get("mode") == "batch" and vp_b.get("screens"):
-        lines.extend(["", "## Visual Parity Screens", "", "| screen | RGB % | pixel_tol % | edge % | size match |", "|---|---|---|---|---|"])
+    if isinstance(vp_b, dict) and vp_b.get("mode") == "batch" and len(vp_b.get("screens") or []) > 1:
+        lines.extend(["", "## Multi-Screen Visual Breakdown", "", "| screen | resolution_matched | rgb_similarity_pct | pixel_match_within_tol_pct | edge_similarity_pct |", "|---|---|---|---|---|"])
         for r in vp_b["screens"]:
             lines.append(
-                f"| {_escape_md_cell(r['name'])} | {r['rgb_similarity_pct']:.2f} | {r['pixel_match_within_tol_pct']:.2f} "
-                f"| {r['edge_similarity_pct']:.2f} | {'yes' if r['size_match'] else 'no'} |"
+                f"| {_escape_md_cell(r['name'])} | {'yes' if r['size_match'] else 'no'} | {r['rgb_similarity_pct']:.2f} "
+                f"| {r['pixel_match_within_tol_pct']:.2f} | {r['edge_similarity_pct']:.2f} |"
             )
     lines.append("")
     return "\n".join(lines)

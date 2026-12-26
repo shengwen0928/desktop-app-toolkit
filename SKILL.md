@@ -1762,3 +1762,8 @@ overlay 只繪製 `Connected=true` 且 `LastActivityAt > lastHumanInputAt` 的 A
 ## Wave 120
 
 `parity_pipeline.py` 的 i18n 階段整合 `i18n_parity_auditor.py`：新增選填 `--i18n-extra-source-dirs`（可重複或逗號分隔，額外掃描引擎/指令原始碼目錄的 label 與選單陣列）與 `--i18n-fail-on-duplicates`（TSV 有重複鍵時該步驟失敗）。任一旗標提供時改呼叫同目錄的 `rust_generators/i18n_parity_auditor.py`；皆未提供時維持原本 `asset-i18n-sync --audit-ui-dir` 行為，完全向後相容。
+
+
+## Wave 121
+
+`parity_dashboard.py` 的 Markdown 報告強化：i18n v2 報告（含 `total_command_labels`、`missing_command_labels_count`、`duplicate_keys_count`）會在 UI Localization 備註欄顯示 `cmd_labels=N, dups=N`；visual 為多畫面 batch（超過 1 個畫面）時，新增 `## Multi-Screen Visual Breakdown` 表格逐畫面列出 resolution_matched、rgb_similarity_pct、pixel_match_within_tol_pct、edge_similarity_pct。舊版報告缺少這些欄位時行為不變。
