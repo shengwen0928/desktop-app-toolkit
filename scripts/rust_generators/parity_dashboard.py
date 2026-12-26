@@ -687,7 +687,14 @@ def _extract_visual(data: Dict[str, Any]) -> Dict[str, Any]:
         dy, gain = _num(s.get("best_dy_px")), _num(s.get("edge_gain_pct"))
         if dy is None or gain is None or not isinstance(s.get("zone"), str):
             continue
-        align_top.append({"zone": s["zone"], "best_dy_px": int(dy), "edge_gain_pct": gain})
+        entry: Dict[str, Any] = {"zone": s["zone"], "best_dy_px": int(dy), "edge_gain_pct": gain}
+        dx = _num(s.get("best_dx_px"))
+        if dx is not None:
+            entry["best_dx_px"] = int(dx)
+        rgb_gain = _num(s.get("rgb_gain_pct"))
+        if rgb_gain is not None:
+            entry["rgb_gain_pct"] = rgb_gain
+        align_top.append(entry)
     out["alignment_shift_count"] = len(align_list)
     out["alignment_suggestions"] = align_top[:4]
     return out
@@ -1303,10 +1310,17 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
             action_lines.append(f"- **Color calibration**: {vp.get('color_calibration_count', len(big))} zone(s) off; {shifts}")
         aligns = vp.get("alignment_suggestions", [])
         if aligns:
-            shifts = ", ".join(
-                f"{_escape_md_cell(s['zone'])} dy={s['best_dy_px']:+d}px ({s['edge_gain_pct']:+.2f}% edge)" for s in aligns
-            )
-            action_lines.append(f"- **Vertical alignment**: {vp.get('alignment_shift_count', len(aligns))} zone(s) shifted; {shifts}")
+            def _align_bullet(s: Dict[str, Any]) -> str:
+                dx_part = f"dx={s['best_dx_px']:+d}px " if "best_dx_px" in s else ""
+                rgb_part = f", {s['rgb_gain_pct']:+.2f}% rgb" if "rgb_gain_pct" in s else ""
+                return (
+                    f"{_escape_md_cell(s['zone'])} {dx_part}dy={s['best_dy_px']:+d}px "
+                    f"({s['edge_gain_pct']:+.2f}% edge{rgb_part})"
+                )
+
+            shifts = ", ".join(_align_bullet(s) for s in aligns)
+            label = "Alignment" if any("best_dx_px" in s for s in aligns) else "Vertical alignment"
+            action_lines.append(f"- **{label}**: {vp.get('alignment_shift_count', len(aligns))} zone(s) shifted; {shifts}")
     if "menu_shortcut_parity" in sec and sec["menu_shortcut_parity"]["menu_commands_unresolved"] > 0:
         ms = sec["menu_shortcut_parity"]
         ks = ms.get("unresolved_commands_sample")

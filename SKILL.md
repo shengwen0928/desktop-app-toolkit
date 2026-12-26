@@ -553,7 +553,7 @@ python '<TOOLKIT_DIR>\scripts\toolkit.py' managed-decompile-batch `
 - `stub-closure-auditor --baseline-report`：輸出 `Closure Delta vs Baseline`（新關閉的佔位／partial 清單）。
 - `parity-pipeline --stub-baseline-report <json>`：搭配 `--stub-source-dir`，自動轉傳 `--baseline-report` 並寫出 `<reports-dir>/<prefix>_stubs.md`。
 
-## Wave 85–90：獨立視窗擷取、快捷鍵診斷、整體評分與增量管線
+## Wave 85–92：獨立視窗擷取、快捷鍵診斷、整體評分與增量管線
 
 - `a11y-tree-auditor --inputs-json <list.json>`：多畫面批次稽核，每個畫面各自產出 `a11y_health_pct` 與 `critical_defects`，並彙整成單一報告。
 - `live-ui-capture`：
@@ -564,6 +564,7 @@ python '<TOOLKIT_DIR>\scripts\toolkit.py' managed-decompile-batch `
   - 每筆快捷鍵記錄來源 `file:line`。
   - 新診斷表 `## Own Shortcut Conflicts`（自身重複綁定）與 `## Missing Reference Accelerators`（參考端有、目標端缺的加速鍵）。
   - 通用 `ui.<id>` / `<id>` 包裝對分類為 `own_shortcut_wrapper_pairs`，不再誤報為衝突。
+- `visual-parity-auditor --align-search-radius <N>`：對各區域做完整 2D `(dx, dy)` 對齊網格搜尋，建議輸出 `best_dx_px`、`best_dy_px`、`edge_gain_pct` 與 `rgb_gain_pct`；`parity-dashboard` 於 Action Plan 顯示如 `titlebar dx=+0px dy=-1px (+8.25% edge)`，缺少 `best_dx_px`／`rgb_gain_pct` 的舊報告維持原格式。
 - `stub-closure-auditor --baseline-report <prev.json>`：新增 `closed_hard_stubs`、`closed_honest_partials`（相對基線已關閉的清單與計數）。
 - `parity-dashboard`：
   - 有基線時自動輸出 `Improvements vs Baseline` 橫幅。
