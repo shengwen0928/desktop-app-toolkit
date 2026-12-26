@@ -700,6 +700,34 @@ def _extract_visual(data: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def _pick_main_screen(screens: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Pick the main (non-dialog) screen of a batch: explicit main/full_screen id, else first non-dialog."""
+    def _ident(x: Dict[str, Any]) -> str:
+        return str(x.get("screen_id", x.get("name", ""))).lower()
+
+    def _is_dialog(x: Dict[str, Any]) -> bool:
+        return "dialog" in str(x.get("preset", "")).lower() or "dialog" in _ident(x)
+
+    for x in screens:
+        if x.get("zones_mode") == "cad_main" or "full_screen" in _ident(x) or "main" in _ident(x):
+            return x
+    return next((x for x in screens if not _is_dialog(x)), screens[0])
+
+
+def _annotate_batch_main(out: Dict[str, Any], main: Dict[str, Any]) -> None:
+    """Record main-screen score and batch size so batch means are not mistaken for the main screen."""
+    ov = main.get("overall") if isinstance(main.get("overall"), dict) else main
+    v = ov.get("rgb_similarity_pct")
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        out["main_screen_score_pct"] = float(v)
+    for k in ("pixel_match_within_tol_pct", "edge_similarity_pct"):
+        w = ov.get(k)
+        if isinstance(w, (int, float)) and not isinstance(w, bool):
+            out["main_screen_" + k] = float(w)
+    out["main_screen_name"] = str(main.get("screen_id", main.get("name", "n/a")))
+    out["batch_screen_count"] = out.get("screen_count", 1)
+
+
 def _extract_visual_manifest_batch(data: Dict[str, Any]) -> Dict[str, Any]:
     """Flat ``--batch-manifest`` report (``screens_compared`` / ``per_screen``) -> batch section.
 
@@ -753,6 +781,7 @@ def _extract_visual_manifest_batch(data: Dict[str, Any]) -> Dict[str, Any]:
         {"name": n, **{k: float(x[k]) for k in keys}, "size_match": x.get("resolution_matched") is True}
         for n, x in zip(names, ok)
     ]
+    _annotate_batch_main(out, _pick_main_screen(ok))
     return out
 
 
@@ -786,6 +815,7 @@ def _extract_visual_batch(data: Dict[str, Any]) -> Dict[str, Any]:
             "size_match": bool(x.get("size_match", x.get("resolution_matched", False))),
         })
     out["screens"] = rows
+    _annotate_batch_main(out, primary)
     return out
 
 
@@ -852,8 +882,19 @@ def _compare_to_baseline(sections: Dict[str, Any], baseline: Dict[str, Any]) -> 
             found.append(f"[baseline] {sec}.{key} increased from {old_v} to {new_v}")
     new_v_sec, old_v_sec = sections.get("visual_parity"), base_sections.get("visual_parity")
     if isinstance(new_v_sec, dict) and isinstance(old_v_sec, dict):
+        new_n = new_v_sec.get("batch_screen_count", 1) if new_v_sec.get("mode") == "batch" else 1
+        old_n = old_v_sec.get("batch_screen_count", old_v_sec.get("screen_count", 1)) if old_v_sec.get("mode") == "batch" else 1
+        mode = None
+        if new_n != old_n:
+            mode = "batch_vs_single" if old_n == 1 else "batch_count_changed"
+            new_v_sec["comparison_mode"] = mode
+            new_v_sec["baseline_screen_count"] = old_n
         for key, tol in _VISUAL_TOLERANCES:
             nv, ov = new_v_sec.get(key), old_v_sec.get(key)
+            if mode is not None:
+                # Different screen counts: compare the main screen only, never the batch mean.
+                nv = new_v_sec.get("main_screen_" + key, new_v_sec.get("main_screen_score_pct") if key == "rgb_similarity_pct" else None)
+                ov = old_v_sec.get("main_screen_" + key, old_v_sec.get("main_screen_score_pct") if key == "rgb_similarity_pct" else ov if old_n == 1 else None)
             if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in (nv, ov)):
                 continue
             if ov - nv > tol:

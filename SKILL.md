@@ -1721,3 +1721,7 @@ overlay 只繪製 `Connected=true` 且 `LastActivityAt > lastHumanInputAt` 的 A
 ## Wave 111：次級 OS 視窗擷取
 
 - `live_ui_capture.py`（Wave 111）：`capture_os_window` 新增 `title_regex`（嚴格正規表示式，不分大小寫，無效時回報錯誤；優先於 `title_pattern`），可與主視窗在同一計畫穩定擷取次級／子對話框而不受在地化或動態標題後綴影響；`width`/`height` 改由已存 PNG 的 IHDR 讀取，確保 `build_screen_inventory()` 的 `size` 準確。
+
+## Wave 112：多畫面 batch 與單畫面 baseline 的公平比對
+
+- `parity_dashboard.py`（Wave 112）：batch 視覺報告的 `visual_parity` 新增 `main_screen_score_pct`（及 `main_screen_pixel_match_within_tol_pct`／`main_screen_edge_similarity_pct`、`main_screen_name`）與 `batch_screen_count`。與 baseline 的畫面數不同時，於該維度註記 `comparison_mode`（`batch_vs_single` 或 `batch_count_changed`）與 `baseline_screen_count`，回歸判定改以主畫面分數比對，不再把含對話框的 batch 平均誤判為單一主畫面回歸；實際平均分數仍如實顯示。
