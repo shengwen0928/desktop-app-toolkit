@@ -196,6 +196,8 @@ def main() -> int:
                      help="live_ui_capture manifest forwarded to visual-parity-auditor --capture-manifest (needs --visual-reference-map); writes <prefix>visual_capture_parity.json/.md and feeds the dashboard --visual-report.")
     six.add_argument("--visual-reference-map", type=Path, default=None,
                      help="Reference map JSON (screen_name -> reference PNG) forwarded to visual-parity-auditor --reference-map (needs --visual-capture-manifest).")
+    six.add_argument("--visual-emit-diff-dir", type=Path, default=None,
+                     help="Directory forwarded to visual-parity-auditor --emit-diff-dir; writes per-screen <screen>_diff.png heatmaps (batch modes only: --visual-batch-manifest or --visual-capture-manifest + --visual-reference-map).")
     six.add_argument("--visual-report", type=Path, default=None,
                      help="Pre-built visual-parity-auditor JSON report (used when --visual-ref-png/--visual-cand-png are not given).")
     six.add_argument("--a11y-input-json", type=Path, default=None,
@@ -399,6 +401,13 @@ def main() -> int:
         parser.error("--visual-capture-manifest is mutually exclusive with "
                      "--visual-batch-manifest/--visual-pairs-json/--visual-ref-png/--visual-cand-png")
 
+    if args.visual_emit_diff_dir is not None and (
+            args.visual_batch_manifest is None and args.visual_capture_manifest is None):
+        parser.error("--visual-emit-diff-dir requires --visual-batch-manifest "
+                     "or --visual-capture-manifest + --visual-reference-map")
+    diff_dir_args = (["--emit-diff-dir", str(args.visual_emit_diff_dir.resolve())]
+                     if args.visual_emit_diff_dir is not None else [])
+
     if args.visual_capture_manifest is not None and args.visual_report is None:
         visual_report = rep / f"{pre}visual_capture_parity.json"
         _run_step(toolkit_py, "visual-parity-auditor", [
@@ -406,7 +415,7 @@ def main() -> int:
             "--reference-map", str(args.visual_reference_map.resolve(strict=True)),
             "--output-json", str(visual_report),
             "--output-md", str(rep / f"{pre}visual_capture_parity.md"),
-        ])
+        ] + diff_dir_args)
         dash_args += ["--visual-report", str(visual_report)]
     elif args.visual_batch_manifest is not None and args.visual_report is None:
         if (args.visual_pairs_json is not None or args.visual_ref_png is not None
@@ -418,7 +427,7 @@ def main() -> int:
             "--batch-manifest", str(args.visual_batch_manifest.resolve(strict=True)),
             "--output-json", str(visual_report),
             "--output-md", str(rep / f"{pre}visual_batch_parity.md"),
-        ])
+        ] + diff_dir_args)
         dash_args += ["--visual-report", str(visual_report)]
     elif args.visual_pairs_json is not None and args.visual_report is None:
         if args.visual_ref_png is not None or args.visual_cand_png is not None:
