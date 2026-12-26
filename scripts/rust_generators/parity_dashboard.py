@@ -591,6 +591,16 @@ def _extract_ribbon(data: Dict[str, Any]) -> Dict[str, Any]:
         for i in (noops[:5] if isinstance(noops, list) else [])
         if isinstance(i, dict) and isinstance(i.get("cmd"), str)
     ]
+    # Optional (reports predating the silent-noop scan lack them).
+    sn = summ.get("silent_noop_risk_count", data.get("silent_noop_risk_count"))
+    if isinstance(sn, int) and not isinstance(sn, bool):
+        out["ribbon_silent_noop_risk_count"] = sn
+        risks = data.get("silent_noop_risks")
+        out["ribbon_silent_noop_risks"] = [
+            str(i["cmd"]) + (f" ({i['label']})" if i.get("label") else "")
+            for i in (risks[:5] if isinstance(risks, list) else [])
+            if isinstance(i, dict) and isinstance(i.get("cmd"), str)
+        ]
     return out
 
 
@@ -1361,6 +1371,9 @@ def _key_health_lines(dashboard: Dict[str, Any]) -> List[str]:
     ms = sec.get("menu_shortcut_parity") if isinstance(sec, dict) else None
     if isinstance(ms, dict) and ms.get("noop_invocations_count") is not None:
         out.append(f"- Menu/UI No-Op Placeholders: {ms['noop_invocations_count']}")
+    rp = sec.get("ribbon_parity") if isinstance(sec, dict) else None
+    if isinstance(rp, dict) and rp.get("ribbon_silent_noop_risk_count") is not None:
+        out.append(f"- Ribbon Silent-Noop Risks: {rp['ribbon_silent_noop_risk_count']}")
     return out
 
 
@@ -1679,6 +1692,14 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
         action_lines.append(
             f"- **Ribbon no-op placeholders**: {rb['ribbon_noop_count']} button(s) still wired to noop "
             f"(wired {rb.get('ribbon_wired_pct', 'n/a')}%)"
+            + (f" (e.g. {', '.join(f'`{_escape_md_cell(x)}`' for x in ks)})" if ks else "")
+        )
+    if "ribbon_parity" in sec and sec["ribbon_parity"].get("ribbon_silent_noop_risk_count", 0) > 0:
+        rb = sec["ribbon_parity"]
+        ks = rb.get("ribbon_silent_noop_risks")
+        action_lines.append(
+            f"- **Ribbon silent-noop risks**: {rb['ribbon_silent_noop_risk_count']} button(s) whose command has no "
+            f"interactive prompt or UI handler (click may run with defaults or do nothing)"
             + (f" (e.g. {', '.join(f'`{_escape_md_cell(x)}`' for x in ks)})" if ks else "")
         )
     if "theme_parity" in sec and sec["theme_parity"]["failing_pairs_count"] > 0:
