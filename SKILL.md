@@ -546,6 +546,13 @@ python '<TOOLKIT_DIR>\scripts\toolkit.py' managed-decompile-batch `
 - `parity_dashboard.py`：新增 Edge 相似度回歸防線（Edge 分數低於基線即視為回歸）、`input_reports` 清單（記錄各維度輸入報告來源）、`--inherit-from-baseline`（缺少的維度報告沿用基線值）、「Engine Backlog by Domain」迷你表。
 - `parity_pipeline.py`：新增 `--live-capture-plan`（先以 `live_ui_capture.py` 實機擷取，再餵入視覺與無障礙稽核）與 `--inherit-from-baseline`，端到端執行 14 維度。
 
+## Wave 81–84：基線進步總覽與穩定差量
+
+- `a11y-tree-auditor --inputs-json`：多畫面批次無障礙樹稽核。
+- `parity-dashboard`：新增 `Improvements vs Baseline` 進步總覽。
+- `stub-closure-auditor --baseline-report`：輸出 `Closure Delta vs Baseline`（新關閉的佔位／partial 清單）。
+- `parity-pipeline --stub-baseline-report <json>`：搭配 `--stub-source-dir`，自動轉傳 `--baseline-report` 並寫出 `<reports-dir>/<prefix>_stubs.md`。
+
 ## 已累積技術清單（持續擴充）
 | 技術模組 | 類型 | 位置 |
 |---|---|---|

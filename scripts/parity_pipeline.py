@@ -63,6 +63,8 @@ def main() -> int:
     six.add_argument("--sysvars-src", type=Path, nargs="*", default=[])
     six.add_argument("--stub-source-dir", type=Path, default=None)
     six.add_argument("--stub-exclude-dirs", nargs="*", default=[])
+    six.add_argument("--stub-baseline-report", type=Path, default=None,
+                     help="Previous stub_closure JSON; with --stub-source-dir, forwards --baseline-report and writes <reports-dir>/<prefix>_stubs.md (Closure Delta vs Baseline).")
     six.add_argument("--sysvar-report", type=Path, default=None)
     six.add_argument("--dialog-report", type=Path, default=None)
     six.add_argument("--corpus-report", type=Path, default=None)
@@ -252,6 +254,9 @@ def main() -> int:
         if args.stub_exclude_dirs:
             stub_args += ["--exclude-dirs", *args.stub_exclude_dirs]
         stub_args += ["--output-report", str(stub_report)]
+        if args.stub_baseline_report is not None:
+            stub_args += ["--baseline-report", str(args.stub_baseline_report.resolve(strict=True)),
+                          "--out-md", str(rep / f"{pre}stubs.md")]
         _run_step(toolkit_py, "stub-closure-auditor", stub_args)
         dash_args += ["--stub-report", str(stub_report)]
 
