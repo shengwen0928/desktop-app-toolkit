@@ -1385,6 +1385,9 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
             if probed:
                 aligned = sum(1 for d in probed if abs(d[0]) <= 1 and abs(d[1]) <= 1)
                 lines.append(f"- Primary button alignment (|dx|,|dy|<=1px): {aligned}/{len(probed)}")
+            if summary.get("layout_boxes_total_count", 0) > 0:
+                lines.append(f"- Layout box alignment (<=1px): "
+                             f"{summary['layout_boxes_aligned_count']}/{summary['layout_boxes_total_count']}")
             lines.append("")
             for s in sorted(shots, key=lambda x: x["rgb_similarity_pct"]):
                 fname = Path(s["diff_image"]).name
