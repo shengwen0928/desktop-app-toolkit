@@ -557,6 +557,10 @@ def probe_groupbox_rects(rgb_arr, min_len: int = 60, top_n: int = 8) -> List[Dic
     return rects[:top_n]
 
 
+LAYOUT_PAIR_MAX_DXY = 64  # max |dx|/|dy| (px) for a ref/cand box pair
+LAYOUT_PAIR_MAX_DWH = 48  # max |dw|/|dh| (px) for a ref/cand box pair
+
+
 def layout_box_probes(ref, cand) -> List[Dict[str, Any]]:
     """Pair each reference box with the nearest-centre candidate box of similar size (each used once)."""
     if np is None:
@@ -572,6 +576,10 @@ def layout_box_probes(ref, cand) -> List[Dict[str, Any]]:
             if i in used:
                 continue
             if abs(c["w"] - r["w"]) > max(24, 0.25 * r["w"]) or abs(c["h"] - r["h"]) > max(24, 0.25 * r["h"]):
+                continue
+            # Wave 157: reject pairs too far apart to be the same element.
+            if (abs(c["x"] - r["x"]) > LAYOUT_PAIR_MAX_DXY or abs(c["y"] - r["y"]) > LAYOUT_PAIR_MAX_DXY
+                    or abs(c["w"] - r["w"]) > LAYOUT_PAIR_MAX_DWH or abs(c["h"] - r["h"]) > LAYOUT_PAIR_MAX_DWH):
                 continue
             d = math.hypot(c["x"] + c["w"] / 2.0 - rcx, c["y"] + c["h"] / 2.0 - rcy)
             if best_d is None or d < best_d:
