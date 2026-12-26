@@ -239,6 +239,8 @@ def main() -> int:
                      help="Directory forwarded to visual-parity-auditor --emit-diff-dir; writes per-screen <screen>_diff.png heatmaps (batch modes only: --visual-batch-manifest or --visual-capture-manifest + --visual-reference-map).")
     six.add_argument("--visual-align-max-shift", type=int, default=None,
                      help="Positive int forwarded as --align-max-shift to every visual-parity-auditor run (capture-manifest, batch-manifest, pairs-json, single PNG pair); widens the 2D alignment search when shifts saturate.")
+    six.add_argument("--visual-probe-accent-rect", action="store_true", default=False,
+                     help="Forward --probe-accent-rect to every visual-parity-auditor run (capture-manifest, batch-manifest, pairs-json, single PNG pair); adds primary_button_probe (accent-colour button rect delta_xywh).")
     six.add_argument("--visual-report", type=Path, default=None,
                      help="Pre-built visual-parity-auditor JSON report (used when --visual-ref-png/--visual-cand-png are not given).")
     six.add_argument("--a11y-input-json", type=Path, default=None,
@@ -471,6 +473,8 @@ def main() -> int:
         parser.error("--visual-align-max-shift must be a positive integer")
     align_args = (["--align-max-shift", str(args.visual_align_max_shift)]
                   if args.visual_align_max_shift is not None else [])
+    if args.visual_probe_accent_rect:
+        align_args = align_args + ["--probe-accent-rect"]
 
     if args.visual_capture_manifest is not None and args.visual_report is None:
         visual_report = rep / f"{pre}visual_capture_parity.json"
