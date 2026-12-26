@@ -196,6 +196,75 @@ def find_element(elements: List[Any], needles: List[str],
     return None
 
 
+def union_bounds(elements: List[Any], needles: List[str]) -> Optional[tuple]:
+    """Union (x0, y0, x1, y1) of visible elements whose label/name contains any needle."""
+    needles = [n.casefold() for n in needles if n]
+    box: Optional[List[float]] = None
+    for el in elements:
+        if not isinstance(el, dict) or el.get("visible", True) is False:
+            continue
+        text = " ".join(str(el.get(k, "")) for k in ("label", "name")).casefold()
+        if needles and not any(n in text for n in needles):
+            continue
+        rect = element_rect(el)
+        if rect is None:
+            continue
+        x, y, w, h = rect
+        if box is None:
+            box = [x, y, x + w, y + h]
+        else:
+            box = [min(box[0], x), min(box[1], y), max(box[2], x + w), max(box[3], y + h)]
+    return tuple(box) if box else None
+
+
+def apply_crop(ch: Channel, step: Dict[str, Any], rec: Dict[str, Any], port: int,
+               a11y_res: Any) -> None:
+    """Crop the saved screenshot per crop_rect / crop_to_bounds_of; record size and box."""
+    src = rec.get("out_png")
+    if not src:
+        rec["crop_error"] = "crop requires out_png"
+        return
+    try:
+        from PIL import Image
+    except ImportError:
+        rec["crop_error"] = "Pillow not installed"
+        return
+    with Image.open(src) as img:
+        img.load()
+        iw, ih = img.size
+        if step.get("crop_rect"):
+            x, y, w, h = (float(v) for v in step["crop_rect"][:4])
+            box = [x, y, x + w, y + h]
+        else:
+            spec = step["crop_to_bounds_of"]
+            elements = element_list(a11y_res)
+            if not elements:
+                e_reply = ch.call(step.get("a11y_method", "ui.elements"),
+                                  step.get("a11y_params", {}),
+                                  timeout=float(step.get("timeout_sec", 60)))
+                if e_reply.get("ok"):
+                    elements = element_list(e_reply.get("result"))
+            ub = union_bounds(elements, [str(n) for n in spec.get("any_contains", [])])
+            if ub is None:
+                rec["crop_error"] = "no visible element matched crop_to_bounds_of"
+                return
+            pl, pt, pr, pb = (list(spec.get("pad", [0, 0, 0, 0])) + [0, 0, 0, 0])[:4]
+            scale = float(step.get("crop_scale", 1.0))
+            box = [ub[0] * scale - pl, ub[1] * scale - pt, ub[2] * scale + pr, ub[3] * scale + pb]
+        x0, y0 = max(0, int(box[0])), max(0, int(box[1]))
+        x1, y1 = min(iw, int(round(box[2]))), min(ih, int(round(box[3])))
+        if x1 <= x0 or y1 <= y0:
+            rec["crop_error"] = f"empty crop box {[x0, y0, x1, y1]} for image {iw}x{ih}"
+            return
+        cropped = img.crop((x0, y0, x1, y1))
+    dst = Path(expand(step["out_cropped_png"], port)) if step.get("out_cropped_png") else Path(src)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    cropped.save(dst, format="PNG")
+    rec["crop_box"] = [x0, y0, x1, y1]
+    rec["cropped_size"] = [x1 - x0, y1 - y0]
+    rec["out_cropped_png"] = str(dst)
+
+
 def run_step(ch: Channel, step: Dict[str, Any], port: int) -> Dict[str, Any]:
     action = step.get("action")
     rec: Dict[str, Any] = {"action": action}
@@ -290,6 +359,7 @@ def run_step(ch: Channel, step: Dict[str, Any], port: int) -> Dict[str, Any]:
                 rec.update(save_png(reply.get("result") or {}, out))
             else:
                 rec["error"] = reply.get("error")
+            a11y_res: Any = None
             if step.get("capture_a11y"):
                 a_reply = ch.call(step.get("a11y_method", "ui.elements"),
                                   step.get("a11y_params", {}),
@@ -297,6 +367,7 @@ def run_step(ch: Channel, step: Dict[str, Any], port: int) -> Dict[str, Any]:
                 rec["a11y_ok"] = bool(a_reply.get("ok"))
                 if rec["a11y_ok"]:
                     res = a_reply.get("result")
+                    a11y_res = res
                     rec["a11y_elements"] = count_elements(res)
                     if step.get("out_a11y_json"):
                         dst = Path(expand(step["out_a11y_json"], port))
@@ -306,6 +377,8 @@ def run_step(ch: Channel, step: Dict[str, Any], port: int) -> Dict[str, Any]:
                         rec["out_a11y_json"] = str(dst)
                 else:
                     rec["a11y_error"] = a_reply.get("error")
+            if rec.get("ok") and (step.get("crop_rect") or step.get("crop_to_bounds_of")):
+                apply_crop(ch, step, rec, port, a11y_res)
         else:
             rec["ok"] = False
             rec["error"] = f"unknown action: {action!r}"
