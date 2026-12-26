@@ -1713,3 +1713,7 @@ overlay 只繪製 `Connected=true` 且 `LastActivityAt > lastHumanInputAt` 的 A
 ## Wave 109：直接消費截圖清單
 
 - `visual_screenshot_parity_auditor.py`（Wave 109）：新增 `--capture-manifest <live_ui_capture manifest>` + `--reference-map <json>`（`screen_name` -> 參考 PNG 路徑，或 `{reference, zone_preset, zones, align_search_radius}`；相對路徑以 map 檔目錄解析），自動比對 `screen_inventory` 中名稱命中者並走與 `--batch-manifest` 相同的 `audit_manifest`／Markdown 流程；與 `--batch-manifest`/`--pairs-json`/`--reference-png`/`--candidate-png` 互斥，且必須搭配 `--reference-map`。
+
+## Wave 110：流水線串接截圖清單
+
+- `parity_pipeline.py`（Wave 110）：新增 `--visual-capture-manifest <manifest>` + `--visual-reference-map <json>`（未給 `--visual-report` 時）呼叫 `visual-parity-auditor --capture-manifest/--reference-map`，輸出 `<prefix>visual_capture_parity.json/.md` 並以其 JSON 餵給 dashboard `--visual-report`；兩旗標須成對，且與 `--visual-batch-manifest`/`--visual-pairs-json`/`--visual-ref-png`/`--visual-cand-png` 互斥；既有旗標與 `--inherit-from-baseline` 行為不變。
