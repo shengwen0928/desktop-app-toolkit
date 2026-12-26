@@ -217,14 +217,15 @@ SUB_BANDS: Dict[str, List[float]] = {
 
 def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
           diff_png: Optional[str] = None, max_shift_px: int = 16,
-          sub_bands: bool = False, crop_diff_zones_dir: Optional[str] = None) -> Dict[str, Any]:
+          sub_bands: bool = False, crop_diff_zones_dir: Optional[str] = None,
+          zones_override: Optional[Dict[str, List[float]]] = None) -> Dict[str, Any]:
     if Image is None:
         raise RuntimeError("Pillow is required (pip install pillow)")
     ref = Image.open(ref_path).convert("RGB")
     cand = Image.open(cand_path).convert("RGB")
     matched = ref.size == cand.size
     cand_cmp = cand if matched else cand.resize(ref.size, Image.Resampling.LANCZOS)
-    zones = load_zones(zones_path)
+    zones = zones_override if zones_override else load_zones(zones_path)
     backend = "numpy" if np is not None else "pillow"
     mad, match, edge, zr = (compute_np if np is not None else compute_pil)(ref, cand_cmp, zones)
     zones_out: Dict[str, Any] = {}
@@ -381,13 +382,108 @@ def to_markdown(r: Dict[str, Any]) -> str:
     return "\n".join(L)
 
 
+FULL_FRAME_ZONES: Dict[str, List[float]] = {"full_frame": [0.0, 1.0]}
+MAIN_WINDOW_MIN_W, MAIN_WINDOW_MIN_H = 1200, 700
+
+
+def _resolve_zone_mode(mode: str, ref_size: Tuple[int, int]) -> Tuple[str, Dict[str, List[float]]]:
+    mode = (mode or "auto").lower()
+    if mode == "auto":
+        big = ref_size[0] >= MAIN_WINDOW_MIN_W and ref_size[1] >= MAIN_WINDOW_MIN_H
+        mode = "cad_main" if big else "none"
+    if mode == "cad_main":
+        return mode, dict(DEFAULT_ZONES)
+    if mode == "none":
+        return mode, dict(FULL_FRAME_ZONES)
+    raise ValueError(f"unknown zones mode {mode!r} (expected auto, none or cad_main)")
+
+
+def load_pairs(path: str) -> List[Dict[str, Any]]:
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    items = raw.get("pairs") if isinstance(raw, dict) else raw
+    if not isinstance(items, list) or not items:
+        raise ValueError("pairs JSON must be a non-empty list or {\"pairs\": [...]}")
+    for i, it in enumerate(items):
+        if not isinstance(it, dict) or not it.get("reference") or not it.get("candidate"):
+            raise ValueError(f"pair #{i} needs 'reference' and 'candidate'")
+    return items
+
+
+def audit_batch(pairs_path: str, max_shift_px: int = 16, diff_dir: Optional[str] = None) -> Dict[str, Any]:
+    screens: List[Dict[str, Any]] = []
+    for i, it in enumerate(load_pairs(pairs_path)):
+        name = str(it.get("name") or f"screen_{i}")
+        with Image.open(it["reference"]) as im:
+            ref_size = im.size
+        mode, zones = _resolve_zone_mode(str(it.get("zones", "auto")), ref_size)
+        sub = bool(it.get("sub_bands", False)) and mode == "cad_main"
+        diff_png = str(Path(diff_dir) / f"{name}_diff.png") if diff_dir else None
+        rep = audit(it["reference"], it["candidate"], None, diff_png, max_shift_px, sub,
+                    zones_override=zones)
+        rep["name"] = name
+        rep["reference"] = it["reference"]
+        rep["candidate"] = it["candidate"]
+        rep["zones_mode"] = mode
+        rep["size_match"] = rep["resolution_matched"]
+        rep["resized"] = rep["resized_for_comparison"]
+        rep["overall"] = {
+            "rgb_similarity_pct": rep["rgb_similarity_pct"],
+            "pixel_match_within_tol_pct": rep["pixel_match_within_tol_pct"],
+            "edge_similarity_pct": rep["edge_similarity_pct"],
+            "mean_abs_rgb_diff": rep["mean_abs_rgb_diff"],
+        }
+        screens.append(rep)
+    rgb = [s["overall"]["rgb_similarity_pct"] for s in screens]
+    edge = [s["overall"]["edge_similarity_pct"] for s in screens]
+    worst = min(screens, key=lambda s: s["overall"]["rgb_similarity_pct"])
+    return {
+        "mode": "batch",
+        "summary": {
+            "screen_count": len(screens),
+            "mean_rgb_similarity_pct": round(sum(rgb) / len(rgb), 4),
+            "min_rgb_similarity_pct": round(min(rgb), 4),
+            "worst_screen": worst["name"],
+            "mean_edge_similarity_pct": round(sum(edge) / len(edge), 4),
+            "size_matched_count": sum(1 for s in screens if s["size_match"]),
+        },
+        "screens": screens,
+    }
+
+
+def batch_to_markdown(r: Dict[str, Any]) -> str:
+    s = r["summary"]
+    L = ["# Visual Parity Batch Audit", "",
+         f"- screens: {s['screen_count']}",
+         f"- mean_rgb_similarity_pct: {s['mean_rgb_similarity_pct']}",
+         f"- min_rgb_similarity_pct: {s['min_rgb_similarity_pct']} (worst: {s['worst_screen']})",
+         f"- mean_edge_similarity_pct: {s['mean_edge_similarity_pct']}",
+         f"- size_matched_count: {s['size_matched_count']}/{s['screen_count']}", "",
+         "| screen | zones | ref size | cand size | size match | resized | rgb % | match % | edge % | mad |",
+         "|---|---|---|---|---|---|---|---|---|---|"]
+    for sc in r["screens"]:
+        o = sc["overall"]
+        L.append(f"| {sc['name']} | {sc['zones_mode']} | {sc['reference_size']} | {sc['candidate_size']} | "
+                 f"{sc['size_match']} | {sc['resized']} | {o['rgb_similarity_pct']} | "
+                 f"{o['pixel_match_within_tol_pct']} | {o['edge_similarity_pct']} | {o['mean_abs_rgb_diff']} |")
+    for sc in r["screens"]:
+        if sc["zones_mode"] == "cad_main":
+            L += ["", f"## {sc['name']} zones", "", "| zone | rgb_sim % | match % | mad |", "|---|---|---|---|"]
+            for k, z in sc["zones"].items():
+                L.append(f"| {k} | {z['rgb_similarity_pct']} | {z['pixel_match_within_tol_pct']} | "
+                         f"{z['mean_abs_rgb_diff']} |")
+    L.append("")
+    return "\n".join(L)
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(description="Generic visual screenshot parity auditor.")
-    p.add_argument("--reference-png", required=True)
-    p.add_argument("--candidate-png", required=True)
+    p.add_argument("--reference-png", "--reference", dest="reference_png")
+    p.add_argument("--candidate-png", "--candidate", dest="candidate_png")
+    p.add_argument("--pairs-json",
+                   help="batch mode: list of {name, reference, candidate, zones: auto|none|cad_main, sub_bands}")
     p.add_argument("--zones-json")
-    p.add_argument("--output-json", required=True)
-    p.add_argument("--output-md")
+    p.add_argument("--output-json", "--out-json", dest="output_json", required=True)
+    p.add_argument("--output-md", "--out-md", dest="output_md")
     p.add_argument("--output-diff-png")
     p.add_argument("--max-shift-px", type=int, default=16,
                    help="max horizontal/vertical shift searched per zone (0 disables)")
@@ -396,16 +492,25 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--crop-diff-zones-dir",
                    help="export per-zone <zone>_strip.png (reference/candidate/4x diff, 2px #00ff88 separators)")
     a = p.parse_args(argv)
+    if a.pairs_json and (a.reference_png or a.candidate_png):
+        p.error("--pairs-json is mutually exclusive with --reference/--candidate")
+    if not a.pairs_json and not (a.reference_png and a.candidate_png):
+        p.error("provide --pairs-json or both --reference and --candidate")
     try:
-        report = audit(a.reference_png, a.candidate_png, a.zones_json, a.output_diff_png,
-                       max(0, a.max_shift_px), a.sub_bands, a.crop_diff_zones_dir)
+        if a.pairs_json:
+            if Image is None:
+                raise RuntimeError("Pillow is required (pip install pillow)")
+            report = audit_batch(a.pairs_json, max(0, a.max_shift_px))
+        else:
+            report = audit(a.reference_png, a.candidate_png, a.zones_json, a.output_diff_png,
+                           max(0, a.max_shift_px), a.sub_bands, a.crop_diff_zones_dir)
     except Exception as exc:  # noqa: BLE001
         print(f"error: {exc}", file=sys.stderr)
         return 2
     out = Path(a.output_json)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    md = to_markdown(report)
+    md = batch_to_markdown(report) if a.pairs_json else to_markdown(report)
     if a.output_md:
         Path(a.output_md).parent.mkdir(parents=True, exist_ok=True)
         Path(a.output_md).write_text(md, encoding="utf-8")
