@@ -176,14 +176,54 @@ _PARAMS_RE = re.compile(r"\.\s*params\s*\(\s*" + _STR)
 _IGNORES_PARAMS_RE = re.compile(r"\|\s*\w+\s*,\s*_\w*\s*\|")
 
 
+def _split_top_level(body: str) -> List[str]:
+    """Split a params doc on commas that sit outside any ``()``/``[]``/``{}`` nesting
+    (the outermost braces of the doc itself are stripped first)."""
+    body = body.strip()
+    if body.startswith("{") and body.rstrip().endswith("}"):
+        body = body.strip()[1:-1]
+    parts: List[str] = []
+    depth, cur = 0, []
+    for ch in body:
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        if ch == "," and depth == 0:
+            parts.append("".join(cur))
+            cur = []
+        else:
+            cur.append(ch)
+    parts.append("".join(cur))
+    return [p.strip() for p in parts if p.strip() and p.strip() != "..."]
+
+
+def _all_params_have_defaults(body: str) -> bool:
+    """True when a params doc documents at least one ``(default: ..)`` and every entry
+    is optional (``name?``), so a click with no input runs the documented default."""
+    if "(default" not in body.lower():
+        return False
+    entries = _split_top_level(body)
+    if not entries:
+        return False
+    for e in entries:
+        key = re.split(r"[\s:(]", e, maxsplit=1)[0]
+        if not key.endswith("?"):
+            return False
+    return True
+
+
 def _takes_no_input(spec_head: str, chain: str) -> bool:
-    """True when a command declares no input: `.params("")`, `.params("{}...")`, no
-    `.params(..)` at all, or a run closure that discards its params argument."""
+    """True when a command needs no input to act: `.params("")`, `.params("{}...")`, no
+    `.params(..)` at all, a run closure that discards its params argument, or a params
+    doc whose entries are all optional with a documented ``(default: ..)``."""
     pm = _PARAMS_RE.search(chain)
     if pm is None:
         return True
     body = pm.group(1).strip()
-    return not body or bool(re.match(r"\{\s*\}", body)) or bool(_IGNORES_PARAMS_RE.search(spec_head))
+    return (not body or bool(re.match(r"\{\s*\}", body))
+            or bool(_IGNORES_PARAMS_RE.search(spec_head))
+            or _all_params_have_defaults(body))
 
 
 def collect_interactive_commands(root: Path) -> Dict[str, Any]:
