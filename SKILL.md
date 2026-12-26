@@ -1747,3 +1747,8 @@ overlay 只繪製 `Connected=true` 且 `LastActivityAt > lastHumanInputAt` 的 A
 ## Wave 117
 
 `i18n_parity_auditor.py` 的 `--label-regex` 改為可重複傳入（`action="append"`）；未傳時預設兩組通用模式：`label: "..."` 欄位，以及建構子呼叫 `XxxSpec::new("id", "Label", ...)` 的第二個字串。新增選填 `--menu-array-regex`（預設 `.menu(&["Top", "Sub"])` 型態），擷取陣列內每個非空雙引號字串併入指令/選單待翻譯清單。JSON 報告新增 `label_regexes`（列表）與 `menu_array_regex`，舊欄位 `label_regex`（取第一組）與其餘欄位保持相容。
+
+
+## Wave 118
+
+`live_ui_capture.py` 的 `capture_os_window` 成功回傳在步驟指定 `"name"`（例如 `"options_dialog"`）時一併寫入 `name`，行為比照 `screenshot` 步驟。`build_screen_inventory()` 與 `visual_screenshot_parity_auditor --capture-manifest --reference-map` 可直接以邏輯名稱匹配次級 OS 視窗，不再退回檔名。

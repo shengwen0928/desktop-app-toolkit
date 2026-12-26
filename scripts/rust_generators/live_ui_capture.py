@@ -567,6 +567,8 @@ def capture_os_window(step: Dict[str, Any], out_dir: Optional[Path]) -> Dict[str
     rec.update({"ok": True, "matched_title": title, "hwnd": hwnd, "bbox": list(bbox),
                 "width": width, "height": height, "output": str(dst),
                 "out_png": str(dst), "valid_png": True, "method": method})
+    if step.get("name"):
+        rec["name"] = step["name"]
     return rec
 
 
