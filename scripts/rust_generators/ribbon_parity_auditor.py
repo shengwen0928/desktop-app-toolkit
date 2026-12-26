@@ -145,6 +145,86 @@ def collect_engine_commands(root: Path) -> Dict[str, Set[str]]:
     return {"ids": ids, "aliases": aliases}
 
 
+_INTERACTIVE_RE = re.compile(r"\.\s*interactive\s*\(|\.\s*transparent\s*\(\s*\)")
+_ARM_RE = re.compile(r'((?:' + _STR + r'\s*\|?\s*)+)=>')
+_MATCHES_RE = re.compile(r"\bmatches!\s*\(")
+
+
+def _match_paren(src: str, open_idx: int) -> int:
+    """Index just past the ``)`` matching ``src[open_idx] == '('`` (strings skipped)."""
+    depth, i, n = 0, open_idx, len(src)
+    while i < n:
+        c = src[i]
+        if c == '"':
+            i += 1
+            while i < n and src[i] != '"':
+                i += 2 if src[i] == "\\" else 1
+        elif c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return n
+
+
+def collect_interactive_commands(root: Path) -> Dict[str, Set[str]]:
+    """Engine command ids split by whether their builder chain declares ``.interactive(``
+    or ``.transparent()``. A chain runs from one ``CommandSpec::new`` to the next."""
+    interactive: Set[str] = set()
+    plain: Set[str] = set()
+    for f in sorted(root.rglob("*.rs")):
+        try:
+            src = strip_comments(read_text(f))
+        except OSError:
+            continue
+        ms = list(_SPEC_NEW_RE.finditer(src))
+        for i, m in enumerate(ms):
+            end = ms[i + 1].start() if i + 1 < len(ms) else len(src)
+            (interactive if _INTERACTIVE_RE.search(src[m.end():end]) else plain).add(m.group(1).lower())
+    return {"interactive": interactive, "plain": plain - interactive}
+
+
+def collect_ui_handlers(root: Path) -> Set[str]:
+    """String literals that a UI source tree handles itself: match arms (``"cmd" =>``),
+    ``matches!(.., "cmd")`` and ``UI_COMMANDS`` tables."""
+    out: Set[str] = set()
+    for f in sorted(root.rglob("*.rs")):
+        try:
+            src = strip_comments(read_text(f))
+        except OSError:
+            continue
+        for m in _ARM_RE.finditer(src):
+            out.update(s.group(1).lower() for s in _STR_RE.finditer(m.group(1)))
+        for m in _MATCHES_RE.finditer(src):
+            end = _match_paren(src, m.end() - 1)
+            out.update(s.group(1).lower() for s in _STR_RE.finditer(src[m.end():end]))
+        if "UI_COMMANDS" in src:
+            out |= collect_ui_commands(f)
+    return out
+
+
+def scan_silent_noop_risks(ribbon_src: str, plain: Set[str], handled: Set[str]) -> Dict[str, Any]:
+    """Ribbon buttons whose command exists in the engine without an interactive prompt
+    machine and has no UI-side handler: the click would run with defaults or do nothing."""
+    src = strip_comments(ribbon_src)
+    seen: Set[str] = set()
+    risks: List[Dict[str, Any]] = []
+    for bm in _BUTTON_RE.finditer(src):
+        c = _CMD_RE.search(bm.group(1))
+        if not c:
+            continue
+        low = c.group(1).strip().lower()
+        if low in seen or low not in plain or low in handled or is_indicator_only(low):
+            continue
+        seen.add(low)
+        l = _LABEL_RE.search(bm.group(1))
+        risks.append({"cmd": c.group(1), "label": l.group(1) if l else "",
+                      "line": src.count("\n", 0, bm.start()) + 1})
+    return {"count": len(risks), "items": risks[:_NOOP_CAP]}
+
+
 def collect_ui_commands(path: Path) -> Set[str]:
     src = strip_comments(read_text(path))
     m = re.search(r"\bUI_COMMANDS\b[^=]*=\s*&\[", src)
@@ -227,7 +307,8 @@ def is_indicator_only(cmd: str) -> bool:
 
 def audit(ribbon: Dict[str, Any], known: Set[str], sysvars: Set[str],
           cuix_panels: Optional[Set[str]],
-          noop: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+          noop: Optional[Dict[str, Any]] = None,
+          silent: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     by_cmd: Dict[str, Dict[str, Set[str]]] = {}
     panels_n = buttons_n = controls_n = 0
     icons: Set[str] = set()
@@ -272,6 +353,10 @@ def audit(ribbon: Dict[str, Any], known: Set[str], sysvars: Set[str],
                               "noop_commands_count": noop["count"],
                               "wired_commands_pct": noop["wired_pct"],
                               "noop_commands": noop["items"]}
+    silent = silent or {"count": 0, "items": []}
+    summary["silent_noop_risk_count"] = silent["count"]
+    report["silent_noop_risk_count"] = silent["count"]
+    report["silent_noop_risks"] = silent["items"]
     if cuix_panels is not None:
         rust_ids = [p["id"] for t in ribbon["tabs"] for p in t["panels"] if p["id"]]
         unmatched = sorted({i for i in rust_ids if i not in cuix_panels})
@@ -297,6 +382,10 @@ def render_md(report: Dict[str, Any]) -> str:
         lines += ["", f"## No-op placeholder bindings ({report['noop_commands_count']})", ""]
         for u in report["noop_commands"]:
             lines.append(f"- line {u['line']}: `{u['cmd']}` — {u['label']}")
+    if report.get("silent_noop_risks"):
+        lines += ["", f"## Silent-noop risks ({report['silent_noop_risk_count']})", ""]
+        for u in report["silent_noop_risks"]:
+            lines.append(f"- line {u['line']}: `{u['cmd']}` — {u['label']}")
     if report.get("indicator_only_commands"):
         lines += ["", f"## Indicator-only entries ({len(report['indicator_only_commands'])})", ""]
         for u in report["indicator_only_commands"]:
@@ -312,6 +401,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--ribbon-rs", required=True)
     ap.add_argument("--engine-cmd-dir")
     ap.add_argument("--ui-menus-rs")
+    ap.add_argument("--ui-src-dir", type=Path, default=None,
+                    help="UI source tree scanned for command handlers; with --engine-cmd-dir "
+                         "enables silent-noop risk detection.")
     ap.add_argument("--ribbon-dispatch-rs", help="File whose `fn known` lists extra dispatch literals.")
     ap.add_argument("--sysvar-report")
     ap.add_argument("--cuix-ribbon-xml", nargs="+",
@@ -324,11 +416,18 @@ def main(argv: Optional[List[str]] = None) -> int:
         ribbon = parse_ribbon(ribbon_src)
         noop = scan_noop_bindings(ribbon_src)
         known: Set[str] = set()
+        silent = None
         if a.engine_cmd_dir:
             e = collect_engine_commands(Path(a.engine_cmd_dir))
             known |= e["ids"] | e["aliases"]
+        ui_cmds: Set[str] = set()
         if a.ui_menus_rs:
-            known |= collect_ui_commands(Path(a.ui_menus_rs))
+            ui_cmds = collect_ui_commands(Path(a.ui_menus_rs))
+            known |= ui_cmds
+        if a.engine_cmd_dir and a.ui_src_dir:
+            ic = collect_interactive_commands(Path(a.engine_cmd_dir))
+            handled = collect_ui_handlers(a.ui_src_dir) | ui_cmds
+            silent = scan_silent_noop_risks(ribbon_src, ic["plain"], handled)
         if a.ribbon_dispatch_rs:
             known |= collect_known_literals(Path(a.ribbon_dispatch_rs))
         sysvars = collect_sysvars(Path(a.sysvar_report)) if a.sysvar_report else set()
@@ -336,7 +435,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     except (OSError, ValueError) as ex:
         print(f"error: {ex}", file=sys.stderr)
         return 2
-    report = audit(ribbon, known, sysvars, cuix, noop)
+    report = audit(ribbon, known, sysvars, cuix, noop, silent)
     out = Path(a.output_json)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
