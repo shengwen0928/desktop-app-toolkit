@@ -1757,3 +1757,8 @@ overlay 只繪製 `Connected=true` 且 `LastActivityAt > lastHumanInputAt` 的 A
 ## Wave 119
 
 `i18n_parity_auditor.py` 新增通用重複鍵偵測：讀取 TSV 時找出重複的 `(context, key)`（兩欄格式 context 視為空），JSON 報告新增 `duplicate_keys_count` 與 `duplicate_keys`（含 `context`、`key`、`lines` 行號清單，最多 50 筆）。選填旗標 `--fail-on-duplicates`（預設關閉，向後相容）開啟時若重複數 > 0 則 exit 1。
+
+
+## Wave 120
+
+`parity_pipeline.py` 的 i18n 階段整合 `i18n_parity_auditor.py`：新增選填 `--i18n-extra-source-dirs`（可重複或逗號分隔，額外掃描引擎/指令原始碼目錄的 label 與選單陣列）與 `--i18n-fail-on-duplicates`（TSV 有重複鍵時該步驟失敗）。任一旗標提供時改呼叫同目錄的 `rust_generators/i18n_parity_auditor.py`；皆未提供時維持原本 `asset-i18n-sync --audit-ui-dir` 行為，完全向後相容。

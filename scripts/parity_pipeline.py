@@ -144,6 +144,10 @@ def main() -> int:
                      help="7th dimension: UI source dir scanned by asset-i18n-sync --audit-ui-dir (needs --i18n-tsv).")
     six.add_argument("--i18n-tsv", type=Path, default=None,
                      help="7th dimension: target-locale TSV translation file (needs --i18n-ui-dir).")
+    six.add_argument("--i18n-extra-source-dirs", action="append", default=None,
+                     help="Extra engine/command source dirs for i18n_parity_auditor; repeatable or comma-separated.")
+    six.add_argument("--i18n-fail-on-duplicates", action="store_true",
+                     help="Fail the i18n step when the TSV has duplicate (context, key) entries.")
     six.add_argument("--i18n-report", type=Path, default=None,
                      help="7th dimension: pre-built i18n JSON report; skips running asset-i18n-sync.")
     six.add_argument("--full-ui-dialog-dir", type=Path, default=None,
@@ -291,12 +295,30 @@ def main() -> int:
         dash_args += ["--i18n-report", str(args.i18n_report.resolve(strict=True))]
     elif args.i18n_ui_dir is not None and args.i18n_tsv is not None:
         i18n_report = rep / f"{pre}i18n.json"
-        _run_step(toolkit_py, "asset-i18n-sync", [
-            "--audit-ui-dir", str(args.i18n_ui_dir.resolve(strict=True)),
-            "--tsv", str(args.i18n_tsv.resolve(strict=True)),
-            "--locale", args.locale,
-            "--output-report", str(i18n_report),
-        ])
+        extra_dirs = [d.strip() for raw in (args.i18n_extra_source_dirs or [])
+                      for d in raw.split(",") if d.strip()]
+        if extra_dirs or args.i18n_fail_on_duplicates:
+            # Wave 120: backend command labels + duplicate-key check via i18n_parity_auditor.
+            auditor = Path(__file__).resolve().parent / "rust_generators" / "i18n_parity_auditor.py"
+            cmd = [sys.executable, str(auditor),
+                   "--audit-ui-dir", str(args.i18n_ui_dir.resolve(strict=True)),
+                   "--tsv", str(args.i18n_tsv.resolve(strict=True)),
+                   "--output-report", str(i18n_report)]
+            for d in extra_dirs:
+                cmd += ["--extra-source-dirs", str(Path(d).resolve(strict=True))]
+            if args.i18n_fail_on_duplicates:
+                cmd.append("--fail-on-duplicates")
+            print("=== [parity-pipeline] i18n-parity-auditor ===", flush=True)
+            proc = subprocess.run(cmd)
+            if proc.returncode != 0:
+                raise SystemExit(f"parity-pipeline step failed: i18n-parity-auditor (exit {proc.returncode})")
+        else:
+            _run_step(toolkit_py, "asset-i18n-sync", [
+                "--audit-ui-dir", str(args.i18n_ui_dir.resolve(strict=True)),
+                "--tsv", str(args.i18n_tsv.resolve(strict=True)),
+                "--locale", args.locale,
+                "--output-report", str(i18n_report),
+            ])
         dash_args += ["--i18n-report", str(i18n_report)]
 
     if args.full_ui_dialog_dir is not None:
