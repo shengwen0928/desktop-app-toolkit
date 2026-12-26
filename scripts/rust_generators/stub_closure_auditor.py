@@ -141,7 +141,78 @@ def render_markdown(report: Dict[str, Any]) -> str:
         for it in r["items"]:
             lines.append(f"- [{it['type']}] `{it['file']}:{it['line']}` `fn {it['function']}`")
         lines.append("")
+    delta = report.get("delta_vs_baseline")
+    if delta:
+        lines += ["## Closure Delta vs Baseline", ""]
+        lines.append(
+            f"- Hard stubs: {delta['baseline_hard_stubs']} -> {delta['current_hard_stubs']} "
+            f"(delta {delta['delta_hard_stubs']:+d})"
+        )
+        lines.append(
+            f"- Honest partials: {delta['baseline_honest_partials']} -> {delta['current_honest_partials']} "
+            f"(delta {delta['delta_honest_partials']:+d})"
+        )
+        lines.append("")
+        for title, key in (
+            ("Closed hard stubs", "closed_hard_stubs"),
+            ("Closed honest partials", "closed_honest_partials"),
+            ("Newly added", "newly_added"),
+        ):
+            items = delta[key]
+            lines.append(f"### {title} ({len(items)})")
+            for it in items:
+                tag = f"[{it['type']}] " if "type" in it else ""
+                lines.append(f"- {tag}`{it['file']}:{it['line']}` `fn {it['function']}`")
+            lines.append("")
     return "\n".join(lines) + "\n"
+
+
+def _key_items(items: Any) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    for it in items if isinstance(items, list) else []:
+        if not isinstance(it, dict):
+            continue
+        fn = it.get("function", it.get("command_or_fn", ""))
+        out.append({"file": it.get("file", ""), "function": fn, "line": it.get("line", 0)})
+    return out
+
+
+def _multiset_diff(old: List[Dict[str, Any]], new: List[Dict[str, Any]]) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Return (removed_from_old, added_in_new) comparing by (file, function) multiset."""
+    pool: Dict[tuple, List[Dict[str, Any]]] = {}
+    for it in new:
+        pool.setdefault((it["file"], it["function"]), []).append(it)
+    removed: List[Dict[str, Any]] = []
+    for it in old:
+        bucket = pool.get((it["file"], it["function"]))
+        if bucket:
+            bucket.pop()
+        else:
+            removed.append(it)
+    added = [it for bucket in pool.values() for it in bucket]
+    added.sort(key=lambda i: (i["file"], i["line"], i["function"]))
+    return removed, added
+
+
+def build_delta_vs_baseline(
+    base: Dict[str, Any], findings: List[Dict[str, Any]], partials: List[Dict[str, Any]]
+) -> Dict[str, Any]:
+    old_hard = _key_items(base.get("findings"))
+    old_part = _key_items(base.get("partial_findings"))
+    closed_hard, added_hard = _multiset_diff(old_hard, _key_items(findings))
+    closed_part, added_part = _multiset_diff(old_part, _key_items(partials))
+    newly = [dict(i, type="hard_stub") for i in added_hard] + [dict(i, type="honest_partial") for i in added_part]
+    return {
+        "baseline_hard_stubs": len(old_hard),
+        "current_hard_stubs": len(findings),
+        "baseline_honest_partials": len(old_part),
+        "current_honest_partials": len(partials),
+        "delta_hard_stubs": len(findings) - len(old_hard),
+        "delta_honest_partials": len(partials) - len(old_part),
+        "closed_hard_stubs": closed_hard,
+        "closed_honest_partials": closed_part,
+        "newly_added": newly,
+    }
 
 
 FN_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)")
@@ -327,7 +398,7 @@ def main(argv: List[str] | None = None) -> int:
     parser.add_argument("--out-md", default="", help="Optional Markdown report output path (Domain Backlog Summary).")
     parser.add_argument("--include-tests", action="store_true", help="Include test modules/files in scan.")
     parser.add_argument("--exclude-dirs", nargs="*", default=[], help="Directory names to skip (e.g. parity_generated vendor).")
-    parser.add_argument("--baseline", default="", help="Optional previous JSON report to compute closure delta.")
+    parser.add_argument("--baseline", "--baseline-report", dest="baseline", default="", help="Optional previous JSON report to compute closure delta.")
     parser.add_argument("--emit-action-plan", action="store_true", help="Include per-file module action plan in the JSON report.")
     parser.add_argument("--fail-on-regression", action="store_true", help="Exit 1 if total_stubs increases compared to --baseline.")
     parser.add_argument("--output-report", "--out-json", dest="output_report", default="", help="Optional JSON report output path.")
@@ -375,10 +446,6 @@ def main(argv: List[str] | None = None) -> int:
         report["partial_top_files"] = [{"file": k, "count": v} for k, v in partial_by_file.most_common(10)]
         report["partial_findings"] = partials
     report["domain_breakdown"] = build_domain_breakdown(findings, [] if args.no_partial else partials)
-    if args.out_md:
-        md = Path(args.out_md)
-        md.parent.mkdir(parents=True, exist_ok=True)
-        md.write_text(render_markdown(report), encoding="utf-8")
     if args.emit_action_plan:
         report["stubs_by_module"] = build_action_plan(findings)
 
@@ -403,6 +470,14 @@ def main(argv: List[str] | None = None) -> int:
         if len(findings) > base_total:
             regressed = True
             report["regressions"] = [f"total_stubs increased from {base_total} to {len(findings)}"]
+        report["delta_vs_baseline"] = build_delta_vs_baseline(
+            base_data, findings, [] if args.no_partial else partials
+        )
+
+    if args.out_md:
+        md = Path(args.out_md)
+        md.parent.mkdir(parents=True, exist_ok=True)
+        md.write_text(render_markdown(report), encoding="utf-8")
 
     text = json.dumps(report, ensure_ascii=False, indent=2)
     if args.output_report:
