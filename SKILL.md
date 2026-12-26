@@ -583,6 +583,10 @@ python '<TOOLKIT_DIR>\scripts\toolkit.py' managed-decompile-batch `
 - `visual_screenshot_parity_auditor.py --batch-manifest <manifest.json>`（Wave 98）：manifest 為 `[{screen_id, reference, candidate, zones?, align_search_radius?}, ...]`（或 `{"screens": [...]}`），相對路徑以 manifest 所在目錄解析；逐畫面執行單對稽核，單一畫面失敗只記錄為 `status: "failed"`，不中斷整批。輸出 `mode: "batch"`、`screens_compared`、`screens_failed`、`mean_rgb_similarity_pct`、`mean_pixel_match_within_tol_pct`、`mean_edge_similarity_pct`、`worst_screen`、`per_screen`；不可與 `--pairs-json`、單對輸入、`--profile-zone`、`--baseline-report` 併用。
 - `parity_dashboard.py --visual-report`（Wave 99）：同時接受單畫面報告、`--pairs-json` 批次報告與 `--batch-manifest` 批次報告。manifest 批次以各畫面平均值作為 `visual_parity` 的主指標（基線回歸規則照常適用），並以最差畫面作為 `worst_zone`；另輸出 `Visual Parity (Multi-Screen)` 列、`screen_count`、`screens_failed`、`min_rgb_similarity_pct` 與 `screens`；對齊建議以 `<screen_id>/<zone>` 標示。單畫面報告行為不變。
 
+## Wave 100：管線整合批次視覺稽核
+
+- `parity_pipeline.py --visual-batch-manifest <manifest.json>`：執行 `visual-parity-auditor --batch-manifest`，輸出 `<reports-dir>/<prefix>visual_batch_parity.json` 與 `.md`，並自動接入 dashboard 的 `--visual-report`。與 `--visual-pairs-json`、`--visual-ref-png/--visual-cand-png` 互斥；已給 `--visual-report` 時不重跑。既有單對流程與 `--inherit-from-baseline` 行為不變。
+
 ## 已累積技術清單（持續擴充）
 | 技術模組 | 類型 | 位置 |
 |---|---|---|

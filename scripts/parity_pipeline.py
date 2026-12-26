@@ -186,6 +186,8 @@ def main() -> int:
                      help="Optional zones JSON forwarded to visual-parity-auditor --zones-json.")
     six.add_argument("--visual-pairs-json", type=Path, default=None,
                      help="Batch pairs JSON ([{name, reference, candidate, zones}]) forwarded to visual-parity-auditor --pairs-json (multi-screen 13th dimension).")
+    six.add_argument("--visual-batch-manifest", type=Path, default=None,
+                     help="Multi-screen manifest ([{screen_id, reference, candidate, zones?}]) forwarded to visual-parity-auditor --batch-manifest; writes <prefix>visual_batch_parity.json/.md and feeds the dashboard --visual-report.")
     six.add_argument("--visual-report", type=Path, default=None,
                      help="Pre-built visual-parity-auditor JSON report (used when --visual-ref-png/--visual-cand-png are not given).")
     six.add_argument("--a11y-input-json", type=Path, default=None,
@@ -363,7 +365,19 @@ def main() -> int:
     elif args.menu_shortcut_report is not None:
         dash_args += ["--menu-shortcut-report", str(args.menu_shortcut_report.resolve(strict=True))]
 
-    if args.visual_pairs_json is not None and args.visual_report is None:
+    if args.visual_batch_manifest is not None and args.visual_report is None:
+        if (args.visual_pairs_json is not None or args.visual_ref_png is not None
+                or args.visual_cand_png is not None):
+            parser.error("--visual-batch-manifest is mutually exclusive with "
+                         "--visual-pairs-json/--visual-ref-png/--visual-cand-png")
+        visual_report = rep / f"{pre}visual_batch_parity.json"
+        _run_step(toolkit_py, "visual-parity-auditor", [
+            "--batch-manifest", str(args.visual_batch_manifest.resolve(strict=True)),
+            "--output-json", str(visual_report),
+            "--output-md", str(rep / f"{pre}visual_batch_parity.md"),
+        ])
+        dash_args += ["--visual-report", str(visual_report)]
+    elif args.visual_pairs_json is not None and args.visual_report is None:
         if args.visual_ref_png is not None or args.visual_cand_png is not None:
             parser.error("--visual-pairs-json is mutually exclusive with --visual-ref-png/--visual-cand-png")
         visual_report = rep / f"{pre}visual_parity_batch.json"
