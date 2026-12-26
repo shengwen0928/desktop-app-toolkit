@@ -461,6 +461,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--ui-src-dir", type=Path, default=None,
                     help="UI source tree scanned for command handlers; with --engine-cmd-dir "
                          "enables silent-noop risk detection.")
+    ap.add_argument("--max-silent-noop-risks", type=int, default=None,
+                    help="Regression gate: exit 2 (after writing reports) when silent-noop risks "
+                         "exceed this bound. Needs --engine-cmd-dir and --ui-src-dir.")
     ap.add_argument("--ribbon-dispatch-rs", help="File whose `fn known` lists extra dispatch literals.")
     ap.add_argument("--sysvar-report")
     ap.add_argument("--cuix-ribbon-xml", nargs="+",
@@ -501,6 +504,17 @@ def main(argv: Optional[List[str]] = None) -> int:
         Path(a.output_md).parent.mkdir(parents=True, exist_ok=True)
         Path(a.output_md).write_text(render_md(report), encoding="utf-8")
     print(json.dumps(report["summary"], indent=2, ensure_ascii=False))
+    if a.max_silent_noop_risks is not None and silent is not None:
+        n = silent["count"]
+        if n > a.max_silent_noop_risks:
+            print(f"error: {n} silent-noop ribbon risks exceed --max-silent-noop-risks "
+                  f"{a.max_silent_noop_risks}", file=sys.stderr)
+            for it in silent["items"]:
+                alias = f" (alias of {it['alias_of']})" if it.get("alias_of") else ""
+                print(f"  line {it['line']}: {it['cmd']}{alias} [{it['label']}]", file=sys.stderr)
+            if n > len(silent["items"]):
+                print(f"  ... {n - len(silent['items'])} more (see report)", file=sys.stderr)
+            return 2
     return 0
 
 

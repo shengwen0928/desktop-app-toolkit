@@ -256,6 +256,9 @@ def main() -> int:
                      help="UI source tree scanned for command handlers (ribbon-parity-auditor --ui-src-dir); with "
                           "--ribbon-engine-cmd-dir enables silent-noop risk detection. Defaults to the parent "
                           "directory of --ribbon-rs when --ribbon-engine-cmd-dir is given.")
+    six.add_argument("--ribbon-max-silent-noop-risks", type=int, default=None,
+                     help="Optional regression gate forwarded to ribbon-parity-auditor "
+                          "--max-silent-noop-risks (fails when silent-noop ribbon risks exceed it).")
     six.add_argument("--ribbon-report", type=Path, default=None,
                      help="Pre-built ribbon-parity-auditor JSON report (used when --ribbon-rs is not given).")
     six.add_argument("--menu-files", type=Path, nargs="+", default=None,
@@ -486,6 +489,8 @@ def main() -> int:
             ui_src = args.ribbon_ui_src_dir or args.ribbon_rs.resolve(strict=True).parent
             if ui_src.is_dir():
                 ribbon_args += ["--ui-src-dir", str(ui_src.resolve(strict=True))]
+        if args.ribbon_max_silent_noop_risks is not None:
+            ribbon_args += ["--max-silent-noop-risks", str(args.ribbon_max_silent_noop_risks)]
         _run_step(toolkit_py, "ribbon-parity-auditor", ribbon_args)
         dash_args += ["--ribbon-report", str(ribbon_report)]
     elif args.ribbon_report is not None:
