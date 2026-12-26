@@ -959,18 +959,69 @@ def _manifest_path(base_dir: Path, value: str) -> str:
     return str(alt) if alt.exists() else str(p)
 
 
-def audit_manifest(manifest_path: str, max_shift_px: int = 3, top_hotspots: int = 0,
+def build_capture_entries(capture_manifest: str, reference_map: str) -> List[Dict[str, Any]]:
+    """Join a live-capture manifest's ``screen_inventory`` with a reference map into manifest entries.
+
+    Only inventory entries whose ``name`` is in the map are audited. Relative reference (and zones-path)
+    values resolve against the map file's directory; relative ``out_png`` against the capture manifest's.
+    """
+    cap_path = Path(capture_manifest).resolve()
+    map_path = Path(reference_map).resolve()
+    cap = json.loads(cap_path.read_text(encoding="utf-8"))
+    rmap = json.loads(map_path.read_text(encoding="utf-8"))
+    inv = cap.get("screen_inventory") if isinstance(cap, dict) else None
+    if not isinstance(inv, list):
+        raise ValueError("capture manifest must contain a 'screen_inventory' list")
+    if not isinstance(rmap, dict):
+        raise ValueError("reference map must be a JSON object mapping screen name -> reference")
+
+    def resolve(base: Path, value: str) -> str:
+        p = Path(value)
+        return str(p if p.is_absolute() else base / p)
+
+    entries: List[Dict[str, Any]] = []
+    for s in inv:
+        name = s.get("name") if isinstance(s, dict) else None
+        if name is None or name not in rmap:
+            continue
+        spec = rmap[name]
+        if isinstance(spec, str):
+            spec = {"reference": spec}
+        if not isinstance(spec, dict) or not spec.get("reference"):
+            raise ValueError(f"reference map entry '{name}' needs a reference path")
+        if not s.get("out_png"):
+            raise ValueError(f"screen_inventory entry '{name}' has no out_png")
+        e: Dict[str, Any] = {"screen_id": str(name),
+                             "reference": resolve(map_path.parent, str(spec["reference"])),
+                             "candidate": resolve(cap_path.parent, str(s["out_png"]))}
+        if spec.get("zone_preset"):
+            e["zone_preset"] = spec["zone_preset"]
+        if isinstance(spec.get("zones"), dict):
+            e["zones"] = spec["zones"]
+        elif isinstance(spec.get("zones"), str) and spec["zones"]:
+            e["zones"] = resolve(map_path.parent, spec["zones"])
+        if spec.get("align_search_radius") is not None:
+            e["align_search_radius"] = spec["align_search_radius"]
+        entries.append(e)
+    if not entries:
+        raise ValueError("no screen_inventory name matched the reference map")
+    return entries
+
+
+def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hotspots: int = 0,
                    tolerance: int = TOL, hotspot_min_density: float = HOTSPOT_MIN_CELL_DENSITY,
                    hotspot_border_margin: int = 8, annotate_hotspots_dir: Optional[str] = None,
-                   diff_dir: Optional[str] = None, zone_preset: str = "main") -> Dict[str, Any]:
+                   diff_dir: Optional[str] = None, zone_preset: str = "main",
+                   entries: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
     """Run the single-pair audit() for every manifest entry; per-screen failures are recorded, not raised.
 
     An entry's ``zone_preset`` ("main"|"dialog") overrides ``zone_preset``; explicit ``zones`` win over both.
+    ``entries`` supplies pre-built entries (absolute paths) instead of reading ``manifest_path``.
     """
-    base_dir = Path(manifest_path).resolve().parent
+    base_dir = Path(manifest_path).resolve().parent if manifest_path else Path.cwd()
     per_screen: List[Dict[str, Any]] = []
     failed = 0
-    for i, it in enumerate(load_manifest(manifest_path)):
+    for i, it in enumerate(entries if entries is not None else load_manifest(manifest_path)):
         sid = str(it.get("screen_id") or f"screen_{i}") if isinstance(it, dict) else f"screen_{i}"
         try:
             if not isinstance(it, dict) or not it.get("reference") or not it.get("candidate"):
@@ -1123,6 +1174,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--batch-manifest",
                    help="batch mode: JSON list or {\"screens\": [...]} of {screen_id, reference, candidate, "
                         "zones (path or inline dict), align_search_radius}; failures are recorded per screen")
+    p.add_argument("--capture-manifest",
+                   help="live_ui_capture.py JSON with screen_inventory [{name, out_png, ...}]; requires "
+                        "--reference-map; runs the batch-manifest pipeline on matching names")
+    p.add_argument("--reference-map",
+                   help="JSON dict screen name -> reference PNG path, or {reference, zone_preset, zones, "
+                        "align_search_radius}; relative paths resolve against this file's directory")
     p.add_argument("--zones-json")
     p.add_argument("--zone-preset", choices=ZONE_PRESETS, default="main",
                    help="main: 5-zone desktop layout (default); dialog: dialog_titlebar 0-8%%, dialog_body "
@@ -1153,24 +1210,36 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--baseline-report",
                    help="previous visual audit JSON (single or batch); adds delta_vs_baseline and a Markdown delta table")
     a = p.parse_args(argv)
+    if a.capture_manifest and (a.batch_manifest or a.pairs_json or a.reference_png or a.candidate_png):
+        p.error("--capture-manifest is mutually exclusive with --batch-manifest, --pairs-json and "
+                "--reference/--candidate")
+    if a.capture_manifest and not a.reference_map:
+        p.error("--capture-manifest requires --reference-map")
+    if a.reference_map and not a.capture_manifest:
+        p.error("--reference-map requires --capture-manifest")
+    if a.capture_manifest and (a.profile_zone or a.baseline_report):
+        p.error("--profile-zone and --baseline-report are not supported with --capture-manifest")
     if a.batch_manifest and (a.pairs_json or a.reference_png or a.candidate_png):
         p.error("--batch-manifest is mutually exclusive with --pairs-json and --reference/--candidate")
     if a.batch_manifest and (a.profile_zone or a.baseline_report):
         p.error("--profile-zone and --baseline-report are not supported with --batch-manifest")
     if a.pairs_json and (a.reference_png or a.candidate_png):
         p.error("--pairs-json is mutually exclusive with --reference/--candidate")
-    if not a.batch_manifest and not a.pairs_json and not (a.reference_png and a.candidate_png):
-        p.error("provide --batch-manifest, --pairs-json or both --reference and --candidate")
+    if (not a.capture_manifest and not a.batch_manifest and not a.pairs_json
+            and not (a.reference_png and a.candidate_png)):
+        p.error("provide --capture-manifest, --batch-manifest, --pairs-json or both --reference and --candidate")
     if a.pairs_json and a.profile_zone:
         p.error("--profile-zone is only supported in single-pair mode")
     try:
-        if a.batch_manifest:
+        if a.batch_manifest or a.capture_manifest:
             if Image is None:
                 raise RuntimeError("Pillow is required (pip install pillow)")
+            entries = (build_capture_entries(a.capture_manifest, a.reference_map)
+                       if a.capture_manifest else None)
             report = audit_manifest(a.batch_manifest, max(0, a.max_shift_px), max(0, a.top_hotspots),
                                     max(0, a.tolerance), min(1.0, max(0.0, a.hotspot_min_density)),
                                     max(0, a.hotspot_border_margin), a.annotate_hotspots_dir,
-                                    zone_preset=a.zone_preset)
+                                    zone_preset=a.zone_preset, entries=entries)
         elif a.pairs_json:
             if Image is None:
                 raise RuntimeError("Pillow is required (pip install pillow)")
@@ -1196,7 +1265,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     out = Path(a.output_json)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    if a.batch_manifest:
+    if a.batch_manifest or a.capture_manifest:
         md = manifest_to_markdown(report)
     else:
         md = batch_to_markdown(report) if a.pairs_json else to_markdown(report)

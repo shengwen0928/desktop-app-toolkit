@@ -1709,3 +1709,7 @@ overlay 只繪製 `Connected=true` 且 `LastActivityAt > lastHumanInputAt` 的 A
 ## Wave 108：截圖清單輸出
 
 - `live_ui_capture.py`（Wave 108）：摘要 manifest 頂層新增 `screen_inventory`，每個成功的 `screenshot` / `capture_os_window` 步驟一筆 `{name, out_png, size:[w,h]（裁切時用 cropped_size）, cropped, a11y_elements（未擷取則 null）}`，供下游批次視覺／a11y 稽核器直接取用。
+
+## Wave 109：直接消費截圖清單
+
+- `visual_screenshot_parity_auditor.py`（Wave 109）：新增 `--capture-manifest <live_ui_capture manifest>` + `--reference-map <json>`（`screen_name` -> 參考 PNG 路徑，或 `{reference, zone_preset, zones, align_search_radius}`；相對路徑以 map 檔目錄解析），自動比對 `screen_inventory` 中名稱命中者並走與 `--batch-manifest` 相同的 `audit_manifest`／Markdown 流程；與 `--batch-manifest`/`--pairs-json`/`--reference-png`/`--candidate-png` 互斥，且必須搭配 `--reference-map`。
