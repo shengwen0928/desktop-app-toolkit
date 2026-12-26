@@ -224,7 +224,8 @@ def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
           top_hotspots: int = 0, tolerance: int = TOL,
           hotspot_min_density: float = HOTSPOT_MIN_CELL_DENSITY,
           annotate_hotspots_dir: Optional[str] = None,
-          annotate_name: Optional[str] = None) -> Dict[str, Any]:
+          annotate_name: Optional[str] = None,
+          hotspot_border_margin: int = 8) -> Dict[str, Any]:
     if Image is None:
         raise RuntimeError("Pillow is required (pip install pillow)")
     ref = Image.open(ref_path).convert("RGB")
@@ -280,12 +281,15 @@ def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
         exported_strips = export_zone_strips(ref, cand_cmp, zones, crop_diff_zones_dir)
         if sub_bands:
             exported_strips += export_zone_strips(ref, cand_cmp, SUB_BANDS, crop_diff_zones_dir, "sub_")
-    hotspots = find_hotspots(ref, cand_cmp, top_hotspots, tolerance, min_density=hotspot_min_density)
+    hotspots = find_hotspots(ref, cand_cmp, top_hotspots, tolerance, min_density=hotspot_min_density,
+                             border_margin=hotspot_border_margin)
     annotated = None
     if annotate_hotspots_dir and hotspots:
         annotated = export_hotspot_overlay(ref, cand_cmp, hotspots, annotate_hotspots_dir,
                                            annotate_name or Path(cand_path).stem)
     extra = {"annotated_hotspot_png": annotated} if annotated else {}
+    if top_hotspots > 0:
+        extra["hotspot_border_margin"] = hotspot_border_margin
     return {
         **extra,
         "hotspot_min_density": hotspot_min_density,
@@ -317,8 +321,12 @@ def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
 
 def find_hotspots(ref, cand, top_n: int, tolerance: int = TOL,
                   cell: int = HOTSPOT_CELL_PX,
-                  min_density: float = HOTSPOT_MIN_CELL_DENSITY) -> List[Dict[str, Any]]:
-    """Rank 4-connected clusters of differing grid cells by diff energy (sum of max-channel abs diff)."""
+                  min_density: float = HOTSPOT_MIN_CELL_DENSITY,
+                  border_margin: int = 8) -> List[Dict[str, Any]]:
+    """Rank 4-connected clusters of differing grid cells by diff energy (sum of max-channel abs diff).
+
+    The outer ``border_margin`` pixels on all 4 edges are ignored so OS window-border differences
+    cannot chain the frame into one whole-image hotspot."""
     if np is None or top_n <= 0:
         return []
     r = np.asarray(ref, dtype="int16")
@@ -326,6 +334,12 @@ def find_hotspots(ref, cand, top_n: int, tolerance: int = TOL,
     d = np.abs(r - c).max(axis=2)
     mask = d > tolerance
     h, w = mask.shape
+    m = border_margin
+    if m > 0 and h > 2 * m and w > 2 * m:
+        mask[:m, :] = False
+        mask[-m:, :] = False
+        mask[:, :m] = False
+        mask[:, -m:] = False
     gh, gw = -(-h // cell), -(-w // cell)
     padded = np.zeros((gh * cell, gw * cell), dtype=bool)
     padded[:h, :w] = mask
@@ -530,7 +544,8 @@ def load_pairs(path: str) -> List[Dict[str, Any]]:
 def audit_batch(pairs_path: str, max_shift_px: int = 16, diff_dir: Optional[str] = None,
                 top_hotspots: int = 0, tolerance: int = TOL,
                 hotspot_min_density: float = HOTSPOT_MIN_CELL_DENSITY,
-                annotate_hotspots_dir: Optional[str] = None) -> Dict[str, Any]:
+                annotate_hotspots_dir: Optional[str] = None,
+                hotspot_border_margin: int = 8) -> Dict[str, Any]:
     screens: List[Dict[str, Any]] = []
     for i, it in enumerate(load_pairs(pairs_path)):
         name = str(it.get("name") or f"screen_{i}")
@@ -542,7 +557,8 @@ def audit_batch(pairs_path: str, max_shift_px: int = 16, diff_dir: Optional[str]
         rep = audit(it["reference"], it["candidate"], None, diff_png, max_shift_px, sub,
                     zones_override=zones, top_hotspots=top_hotspots, tolerance=tolerance,
                     hotspot_min_density=hotspot_min_density,
-                    annotate_hotspots_dir=annotate_hotspots_dir, annotate_name=name)
+                    annotate_hotspots_dir=annotate_hotspots_dir, annotate_name=name,
+                    hotspot_border_margin=hotspot_border_margin)
         rep["name"] = name
         rep["reference"] = it["reference"]
         rep["candidate"] = it["candidate"]
@@ -623,6 +639,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                    help="max-channel abs diff above which a pixel counts as differing (hotspots)")
     p.add_argument("--hotspot-min-density", type=float, default=HOTSPOT_MIN_CELL_DENSITY,
                    help="fraction (0-1) of a grid cell's pixels that must differ for the cell to be active")
+    p.add_argument("--hotspot-border-margin", type=int, default=8,
+                   help="pixels ignored along all 4 image edges before hotspot binning (0 disables)")
     p.add_argument("--annotate-hotspots-dir",
                    help="export <name>_hotspots.png (Reference | Candidate | 4x diff with numbered hotspot boxes); "
                         "requires --top-hotspots > 0")
@@ -637,13 +655,15 @@ def main(argv: Optional[List[str]] = None) -> int:
                 raise RuntimeError("Pillow is required (pip install pillow)")
             report = audit_batch(a.pairs_json, max(0, a.max_shift_px), None,
                                  max(0, a.top_hotspots), max(0, a.tolerance),
-                                 min(1.0, max(0.0, a.hotspot_min_density)), a.annotate_hotspots_dir)
+                                 min(1.0, max(0.0, a.hotspot_min_density)), a.annotate_hotspots_dir,
+                                 max(0, a.hotspot_border_margin))
         else:
             report = audit(a.reference_png, a.candidate_png, a.zones_json, a.output_diff_png,
                            max(0, a.max_shift_px), a.sub_bands, a.crop_diff_zones_dir,
                            top_hotspots=max(0, a.top_hotspots), tolerance=max(0, a.tolerance),
                            hotspot_min_density=min(1.0, max(0.0, a.hotspot_min_density)),
-                           annotate_hotspots_dir=a.annotate_hotspots_dir)
+                           annotate_hotspots_dir=a.annotate_hotspots_dir,
+                           hotspot_border_margin=max(0, a.hotspot_border_margin))
     except Exception as exc:  # noqa: BLE001
         print(f"error: {exc}", file=sys.stderr)
         return 2
