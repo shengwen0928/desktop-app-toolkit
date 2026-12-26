@@ -1737,3 +1737,8 @@ overlay 只繪製 `Connected=true` 且 `LastActivityAt > lastHumanInputAt` 的 A
 ## Wave 115
 
 `i18n_parity_auditor.py` 的 `asset_i18n_sync` 匯入新增 fallback（`__package__` 為空時把腳本目錄加入 `sys.path`），同時支援 `python .../i18n_parity_auditor.py` 與 `python -m scripts.rust_generators.i18n_parity_auditor`。`toolkit.py` 新增 `i18n-parity-audit` 子指令，轉發至該稽核器，參數同 Wave 114。
+
+
+## Wave 116
+
+`live_ui_capture.py` 的 `capture_os_window` 同時接受 `out_png` 與 `output`（優先 `out_png`），與 `screenshot` 步驟介面一致。成功時回傳同時含 `output`、`out_png` 與 `valid_png: true`，主流程 `screenshots` 計數與 `screen_inventory` 皆納入成功擷取的次級視窗；找不到符合 `title_regex`/`title_pattern` 的視窗時，錯誤回傳附 `visible_titles`（前 15 個非空可見頂層視窗標題）以利診斷。

@@ -420,6 +420,32 @@ def _find_os_window(user32: Any, pattern: str, strict_regex: bool = False) -> Op
     return found[0] if found else None
 
 
+def _visible_window_titles(user32: Any, limit: int = 15) -> List[str]:
+    """Titles of the first `limit` non-empty visible top-level windows (diagnostics)."""
+    import ctypes
+    from ctypes import wintypes
+    titles: List[str] = []
+    enum_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def _cb(hwnd: Any, _lparam: Any) -> bool:
+        if len(titles) >= limit:
+            return False
+        if user32.IsWindowVisible(hwnd):
+            n = user32.GetWindowTextLengthW(hwnd)
+            if n > 0:
+                buf = ctypes.create_unicode_buffer(n + 1)
+                user32.GetWindowTextW(hwnd, buf, n + 1)
+                if buf.value.strip():
+                    titles.append(buf.value)
+        return True
+
+    try:
+        user32.EnumWindows(enum_proc(_cb), 0)
+    except Exception:  # noqa: BLE001 - diagnostics only
+        pass
+    return titles[:limit]
+
+
 def _grab_window(user32: Any, hwnd: int, client_only: bool) -> tuple:
     """Return (PIL image, bbox, method); PrintWindow first, ImageGrab fallback."""
     import ctypes
@@ -483,10 +509,11 @@ def capture_os_window(step: Dict[str, Any], out_dir: Optional[Path]) -> Dict[str
         return rec
     title_regex = step.get("title_regex")
     pattern = title_regex or step.get("title_pattern")
-    output = step.get("output")
+    output = step.get("out_png") or step.get("output")
     if not pattern or not output:
         rec.update({"ok": False,
-                    "error": "capture_os_window requires title_regex or title_pattern, and output"})
+                    "error": "capture_os_window requires title_regex or title_pattern, "
+                             "and out_png (or output)"})
         return rec
     if title_regex:
         try:
@@ -519,7 +546,8 @@ def capture_os_window(step: Dict[str, Any], out_dir: Optional[Path]) -> Dict[str
         time.sleep(0.1)
     if hit is None:
         rec.update({"ok": False, "title_pattern": pattern,
-                    "error": f"no visible window matched {pattern!r}"})
+                    "error": f"no visible window matched {pattern!r}",
+                    "visible_titles": _visible_window_titles(user32, 15)})
         return rec
     hwnd, title = hit
     if step.get("bring_to_front", True):
@@ -538,7 +566,7 @@ def capture_os_window(step: Dict[str, Any], out_dir: Optional[Path]) -> Dict[str
         width, height = saved
     rec.update({"ok": True, "matched_title": title, "hwnd": hwnd, "bbox": list(bbox),
                 "width": width, "height": height, "output": str(dst),
-                "method": method})
+                "out_png": str(dst), "valid_png": True, "method": method})
     return rec
 
 
@@ -762,7 +790,9 @@ def execute(plan: Dict[str, Any], out_dir: Optional[Path] = None) -> Dict[str, A
     finally:
         shutdown(ch, quit_method, proc, errors)
     shots = [s for s in summary["steps"] if s["action"] == "screenshot"]
-    summary["screenshots"] = len(shots)
+    os_shots = [s for s in summary["steps"]
+                if s["action"] == "capture_os_window" and s.get("ok")]
+    summary["screenshots"] = len(shots) + len(os_shots)
     summary["a11y_elements_total"] = sum(s.get("a11y_elements", 0) for s in shots)
     summary["screen_inventory"] = build_screen_inventory(summary["steps"])
     summary["elapsed_sec"] = round(time.time() - t_start, 3)
