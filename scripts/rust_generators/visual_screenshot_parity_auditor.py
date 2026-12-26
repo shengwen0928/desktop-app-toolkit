@@ -1098,10 +1098,16 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
                 fname = Path(s["diff_image"]).name
                 size_state = "matched" if s["resolution_matched"] else (
                     f"MISMATCH dw={s['dimension_delta_px'][0]} dh={s['dimension_delta_px'][1]}")
-                lines += [f"## {s['screen_id']}", "",
-                          f"- RGB similarity: {s['rgb_similarity_pct']}%",
-                          f"- Size: {size_state}", "",
+                entry = [f"## {s['screen_id']}", "",
+                         f"- RGB similarity: {s['rgb_similarity_pct']}%",
+                         f"- Pixel match: {s['pixel_match_within_tol_pct']}%",
+                         f"- Edge similarity: {s['edge_similarity_pct']}%"]
+                wzone = s.get("worst_zone")
+                if wzone:
+                    entry.append(f"- Worst zone: {wzone['zone']} ({wzone['rgb_similarity_pct']}%)")
+                entry += [f"- Size: {size_state}", "",
                           f"![{s['screen_id']}]({fname})", ""]
+                lines += entry
             gallery = Path(emit_diff_dir) / "diff_gallery.md"
             gallery.write_text("\n".join(lines), encoding="utf-8")
             summary["diff_gallery_md"] = str(gallery)
