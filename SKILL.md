@@ -553,6 +553,25 @@ python '<TOOLKIT_DIR>\scripts\toolkit.py' managed-decompile-batch `
 - `stub-closure-auditor --baseline-report`：輸出 `Closure Delta vs Baseline`（新關閉的佔位／partial 清單）。
 - `parity-pipeline --stub-baseline-report <json>`：搭配 `--stub-source-dir`，自動轉傳 `--baseline-report` 並寫出 `<reports-dir>/<prefix>_stubs.md`。
 
+## Wave 85–90：獨立視窗擷取、快捷鍵診斷、整體評分與增量管線
+
+- `a11y-tree-auditor --inputs-json <list.json>`：多畫面批次稽核，每個畫面各自產出 `a11y_health_pct` 與 `critical_defects`，並彙整成單一報告。
+- `live-ui-capture`：
+  - 新步驟 `capture_os_window`：以 `title_pattern`（視窗標題比對）定位任一 OS 頂層視窗；`client_area_only` 只擷取用戶區；以 `PrintWindow` 擷取，失敗時退回 `ImageGrab`；程序啟用 DPI 感知，座標與像素一致。
+  - `--out-dir`：指定截圖輸出目錄，計畫內相對路徑皆以此為根。
+  - 計畫根層 `"channel": false`：不啟動控制通道，僅擷取獨立 OS 視窗或次要對話框（無 `--control` 的應用程式也可用）。
+- `menu-shortcut-parity-auditor`：
+  - 每筆快捷鍵記錄來源 `file:line`。
+  - 新診斷表 `## Own Shortcut Conflicts`（自身重複綁定）與 `## Missing Reference Accelerators`（參考端有、目標端缺的加速鍵）。
+  - 通用 `ui.<id>` / `<id>` 包裝對分類為 `own_shortcut_wrapper_pairs`，不再誤報為衝突。
+- `stub-closure-auditor --baseline-report <prev.json>`：新增 `closed_hard_stubs`、`closed_honest_partials`（相對基線已關閉的清單與計數）。
+- `parity-dashboard`：
+  - 有基線時自動輸出 `Improvements vs Baseline` 橫幅。
+  - `overall_summary`：14 維度加權 `overall_parity_pct`、`dimensions_at_100_pct`、`dimension_scores`，以及依差距排序的 `remaining_gaps` 表。
+- `parity-pipeline`：
+  - `--stub-baseline-report <json>` 轉傳為 `stub-closure-auditor --baseline-report`。
+  - 增量模式 `--inherit-from-baseline`：未變動的維度直接沿用基線，此時不需 `--unpacked-root`、`--source-root`、`--target-workspace`、`--bridge-crate`，只重跑有輸入的維度。
+
 ## 已累積技術清單（持續擴充）
 | 技術模組 | 類型 | 位置 |
 |---|---|---|
