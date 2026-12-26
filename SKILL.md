@@ -1701,3 +1701,7 @@ overlay 只繪製 `Connected=true` 且 `LastActivityAt > lastHumanInputAt` 的 A
 ## Wave 106：對話框分區預設
 
 - `visual_screenshot_parity_auditor.py`（Wave 106）：新增 `--zone-preset main|dialog`（預設 `main`，既有 5 區輸出完全不變）與 `--batch-manifest` 每筆 `"zone_preset": "dialog"`；`dialog` 將截圖切為 `dialog_titlebar` 0–8%、`dialog_body` 8–88%、`dialog_buttons` 88–100%；明確的 `--zones-json` / 內嵌 `zones` 優先於預設。
+
+## Wave 107：尺寸差異可行動診斷
+
+- `visual_screenshot_parity_auditor.py`（Wave 107）：單圖與 `--batch-manifest` 每筆結果新增 `dimension_delta_px: [cand_w - ref_w, cand_h - ref_h]`（批次另含 `reference_size`/`candidate_size`）；非 `[0, 0]` 時 Markdown（單圖與 `## Per-Screen Actionable Findings`）輸出 `size mismatch: candidate WxH vs reference RWxRH (dw=+Xpx, dh=+Ypx)`。

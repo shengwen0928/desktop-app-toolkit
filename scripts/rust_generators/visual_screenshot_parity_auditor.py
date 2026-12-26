@@ -496,6 +496,7 @@ def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
         "tolerance": TOL,
         "reference_size": list(ref.size),
         "candidate_size": list(cand.size),
+        "dimension_delta_px": [cand.size[0] - ref.size[0], cand.size[1] - ref.size[1]],
         "resolution_matched": matched,
         "resized_for_comparison": not matched,
         "mean_abs_rgb_diff": round(float(mad), 4),
@@ -808,6 +809,11 @@ def delta_markdown_batch(r: Dict[str, Any]) -> List[str]:
     return L + delta_table(rows)
 
 
+def size_mismatch_line(ref_size: List[int], cand_size: List[int], delta: List[int]) -> str:
+    return (f"size mismatch: candidate {cand_size[0]}x{cand_size[1]} vs reference {ref_size[0]}x{ref_size[1]} "
+            f"(dw={delta[0]:+d}px, dh={delta[1]:+d}px)")
+
+
 def to_markdown(r: Dict[str, Any]) -> str:
     L = ["# Visual Screenshot Parity Audit", "",
          f"- Reference: `{r['reference_png']}` {r['reference_size']}",
@@ -848,6 +854,8 @@ def to_markdown(r: Dict[str, Any]) -> str:
         rows(r["sub_zones"])
     for sg in r.get("alignment_suggestions", []):
         L.append(f"- {sg['recommendation']}")
+    if r.get("dimension_delta_px", [0, 0]) != [0, 0]:
+        L.append("- " + size_mismatch_line(r["reference_size"], r["candidate_size"], r["dimension_delta_px"]))
     L += window_frame_markdown(r.get("window_frame_diagnostics", {}))
     if r.get("top_hotspots"):
         L += ["", "## Top Diff Hotspots", ""] + hotspot_rows(r["top_hotspots"])
@@ -994,6 +1002,9 @@ def audit_manifest(manifest_path: str, max_shift_px: int = 3, top_hotspots: int 
                 "window_frame_mismatches": {"count": len(frame_bad), "sides": frame_bad},
                 "color_calibration_suggestions": rep["color_calibration_suggestions"][:3],
                 "resolution_matched": rep["resolution_matched"],
+                "reference_size": rep["reference_size"],
+                "candidate_size": rep["candidate_size"],
+                "dimension_delta_px": rep["dimension_delta_px"],
                 "rgb_similarity_pct": rep["rgb_similarity_pct"],
                 "pixel_match_within_tol_pct": rep["pixel_match_within_tol_pct"],
                 "edge_similarity_pct": rep["edge_similarity_pct"],
@@ -1055,6 +1066,9 @@ def manifest_to_markdown(r: Dict[str, Any]) -> str:
         if s["status"] != "ok":
             continue
         items: List[str] = []
+        if s.get("dimension_delta_px", [0, 0]) != [0, 0]:
+            items.append("  - " + size_mismatch_line(s["reference_size"], s["candidate_size"],
+                                                     s["dimension_delta_px"]))
         for sg in s.get("alignment_suggestions", []):
             items.append(f"  - alignment: {sg['recommendation']}")
         fm = s.get("window_frame_mismatches", {})
