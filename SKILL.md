@@ -1729,3 +1729,7 @@ overlay 只繪製 `Connected=true` 且 `LastActivityAt > lastHumanInputAt` 的 A
 ## Wave 113
 
 `live_ui_capture.py` 的 screenshot 步驟新增選填 `"auto_trim_border": true`（搭配 `crop_to_new_elements_from`）：以 a11y 差異 bbox 加擴大的搜尋邊界（`crop_pad` 與 `trim_search_pad`，預設 48px 取較大者）作為初始區域，再與 baseline 步驟已存的 PNG 逐像素比對（`max(|ΔR|,|ΔG|,|ΔB|) > trim_diff_threshold`，預設 8），裁切到差異像素的精確外接矩形。baseline PNG 缺失、尺寸不同或無差異時安全退回原 a11y bbox + `crop_pad` 裁切。結果記錄 `auto_trimmed` 與最終 `crop_box`。
+
+## Wave 114
+
+`rust_generators/i18n_parity_auditor.py`（`python -m scripts.rust_generators.i18n_parity_auditor`，重用 `asset_i18n_sync` 的掃描與 TSV 載入）：參數 `--audit-ui-dir`/`--tsv`/`--output-report` 與 `asset-i18n-sync --audit-ui-dir` 相同；新增 `--extra-source-dirs`（可重複或逗號分隔）與 `--label-regex`（預設 `label:\s*"([^"]+)"` 的等價式，需一個捕獲群組），將引擎/後端指令規格的 `label` 也納入待翻譯清單。報告分開回報 `missing_ui_keys` 與 `missing_command_labels`（另有各自計數與 `missing_command_labels_by_file`），`missing_keys_count`/`coverage_pct` 為兩類聯集。未傳 `--extra-source-dirs` 時輸出與舊報告完全相同（schema 與欄位不變）。

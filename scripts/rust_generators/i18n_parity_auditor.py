@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Generic i18n parity auditor (`i18n-parity-auditor`).
+
+Extends `asset_i18n_sync.audit_ui_keys` (UI macros such as `tl!`/`tr`/`i18n::t`)
+with an optional second source category: command/back-end spec `label` fields
+found in extra source directories (e.g. an engine crate's command registry).
+
+Without `--extra-source-dirs` the report is identical to
+`asset-i18n-sync --audit-ui-dir` (same schema, same keys).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+from .asset_i18n_sync import (
+    _unescape_rust,
+    audit_ui_keys,
+    collect_ui_keys,
+    is_test_path,
+    load_tsv_keys,
+    strip_cfg_test_blocks,
+)
+
+DEFAULT_LABEL_REGEX = r'\blabel:\s*"((?:[^"\\]|\\.)*)"'
+
+
+def split_dirs(values: list[str] | None) -> list[Path]:
+    """Flatten repeated and comma-separated `--extra-source-dirs` values."""
+    out: list[Path] = []
+    for v in values or []:
+        for part in v.split(","):
+            part = part.strip()
+            if part:
+                out.append(Path(part))
+    return out
+
+
+def collect_command_labels(dirs: list[Path], label_regex: str) -> dict[str, set[str]]:
+    """Map each command label found in `dirs` to the files declaring it."""
+    rx = re.compile(label_regex)
+    labels: dict[str, set[str]] = {}
+    for root in dirs:
+        root = root.resolve(strict=True)
+        for rs in sorted(root.rglob("*.rs")):
+            rel = rs.relative_to(root)
+            if is_test_path(rel):
+                continue
+            text = strip_cfg_test_blocks(rs.read_text(encoding="utf-8-sig", errors="replace"))
+            for m in rx.finditer(text):
+                label = _unescape_rust(m.group(1))
+                if label.strip():
+                    labels.setdefault(label, set()).add(f"{root.name}/{rel.as_posix()}")
+    return labels
+
+
+def audit(ui_dir: Path, tsv_path: Path, extra_dirs: list[Path], label_regex: str) -> dict[str, Any]:
+    report = audit_ui_keys(ui_dir, tsv_path)
+    if not extra_dirs:
+        return report
+
+    have = load_tsv_keys(tsv_path)
+    ui_used = collect_ui_keys(ui_dir)
+    labels = collect_command_labels(extra_dirs, label_regex)
+    missing_ui = sorted(k for k in ui_used if k not in have)
+    # A label already used as a UI key is reported once, under the UI category.
+    missing_cmd = sorted(k for k in labels if k not in have and k not in ui_used)
+    cmd_by_file: dict[str, list[str]] = {}
+    for k in missing_cmd:
+        for f in sorted(labels[k]):
+            cmd_by_file.setdefault(f, []).append(k)
+
+    union = set(ui_used) | set(labels)
+    missing_all = set(missing_ui) | set(missing_cmd)
+    total = len(union)
+    report.update(
+        {
+            "schema": "toolkit-i18n-parity-audit-v2",
+            "total_ui_keys": len(ui_used),
+            "total_command_labels": len(labels),
+            "total_keys": total,
+            "translated_keys": total - len(missing_all),
+            "missing_keys_count": len(missing_all),
+            "missing_ui_keys_count": len(missing_ui),
+            "missing_command_labels_count": len(missing_cmd),
+            "coverage_pct": round(100.0 * (total - len(missing_all)) / total, 2) if total else 100.0,
+            "missing_keys_sample": sorted(missing_all)[:50],
+            "missing_ui_keys": missing_ui,
+            "missing_command_labels": missing_cmd,
+            "missing_command_labels_by_file": dict(sorted(cmd_by_file.items())),
+            "extra_source_dirs": [p.name for p in extra_dirs],
+            "label_regex": label_regex,
+        }
+    )
+    return report
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--audit-ui-dir", type=Path, required=True)
+    parser.add_argument("--tsv", type=Path, required=True)
+    parser.add_argument("--output-report", type=Path, required=True)
+    parser.add_argument(
+        "--extra-source-dirs",
+        action="append",
+        default=None,
+        help="Extra source dirs scanned for command labels; repeatable or comma-separated.",
+    )
+    parser.add_argument(
+        "--label-regex",
+        default=DEFAULT_LABEL_REGEX,
+        help="Regex with one capture group for the label literal (default: %(default)s).",
+    )
+    args = parser.parse_args()
+
+    try:
+        rx = re.compile(args.label_regex)
+    except re.error as exc:
+        parser.error(f"invalid --label-regex: {exc}")
+    if rx.groups < 1:
+        parser.error("--label-regex needs one capture group")
+
+    extra = split_dirs(args.extra_source_dirs)
+    report = audit(args.audit_ui_dir.resolve(strict=True), args.tsv.resolve(strict=True), extra, args.label_regex)
+    args.output_report.parent.mkdir(parents=True, exist_ok=True)
+    args.output_report.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    skip = ("missing_keys_sample", "missing_by_file", "missing_ui_keys", "missing_command_labels", "missing_command_labels_by_file")
+    print(json.dumps({k: v for k, v in report.items() if k not in skip}, indent=2, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
