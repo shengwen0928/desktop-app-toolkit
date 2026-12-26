@@ -327,13 +327,31 @@ def apply_new_elements_crop(step: Dict[str, Any], rec: Dict[str, Any], a11y_res:
     rec["cropped_size"] = [x1 - x0, y1 - y0]
 
 
-def _find_os_window(user32: Any, pattern: str) -> Optional[tuple]:
-    """First visible top-level window whose title matches pattern (regex, else substring)."""
+def _png_size(path: Path) -> Optional[List[int]]:
+    """[width, height] read from the PNG IHDR chunk (no Pillow needed), else None."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(24)
+    except OSError:
+        return None
+    if len(head) < 24 or head[:8] != b"\x89PNG\r\n\x1a\n" or head[12:16] != b"IHDR":
+        return None
+    return [int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")]
+
+
+def _find_os_window(user32: Any, pattern: str, strict_regex: bool = False) -> Optional[tuple]:
+    """First visible top-level window whose title matches pattern.
+
+    strict_regex=True treats pattern as a regular expression only (re.error propagates);
+    otherwise it is a regex when valid, else a case-insensitive substring.
+    """
     import ctypes
     from ctypes import wintypes
     try:
         rx = re.compile(pattern, re.IGNORECASE)
     except re.error:
+        if strict_regex:
+            raise
         rx = re.compile(re.escape(pattern), re.IGNORECASE)
     found: List[tuple] = []
     enum_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -413,11 +431,20 @@ def capture_os_window(step: Dict[str, Any], out_dir: Optional[Path]) -> Dict[str
     if sys.platform != "win32":
         rec.update({"ok": False, "error": f"capture_os_window unsupported on {sys.platform}"})
         return rec
-    pattern = step.get("title_pattern")
+    title_regex = step.get("title_regex")
+    pattern = title_regex or step.get("title_pattern")
     output = step.get("output")
     if not pattern or not output:
-        rec.update({"ok": False, "error": "capture_os_window requires title_pattern and output"})
+        rec.update({"ok": False,
+                    "error": "capture_os_window requires title_regex or title_pattern, and output"})
         return rec
+    if title_regex:
+        try:
+            re.compile(str(title_regex))
+        except re.error as e:
+            rec.update({"ok": False, "title_regex": title_regex,
+                        "error": f"invalid title_regex: {e}"})
+            return rec
     try:
         import ctypes
         from PIL import Image  # noqa: F401 - availability check
@@ -436,7 +463,7 @@ def capture_os_window(step: Dict[str, Any], out_dir: Optional[Path]) -> Dict[str
     deadline = time.time() + float(step.get("timeout_s", 5.0))
     hit = None
     while True:
-        hit = _find_os_window(user32, str(pattern))
+        hit = _find_os_window(user32, str(pattern), strict_regex=bool(title_regex))
         if hit or time.time() >= deadline:
             break
         time.sleep(0.1)
@@ -455,8 +482,12 @@ def capture_os_window(step: Dict[str, Any], out_dir: Optional[Path]) -> Dict[str
         dst = out_dir / dst
     dst.parent.mkdir(parents=True, exist_ok=True)
     img.save(dst, format="PNG")
+    width, height = img.width, img.height
+    saved = _png_size(dst)  # saved file is the source of truth for the inventory size
+    if saved:
+        width, height = saved
     rec.update({"ok": True, "matched_title": title, "hwnd": hwnd, "bbox": list(bbox),
-                "width": img.width, "height": img.height, "output": str(dst),
+                "width": width, "height": height, "output": str(dst),
                 "method": method})
     return rec
 

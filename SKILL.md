@@ -1717,3 +1717,7 @@ overlay 只繪製 `Connected=true` 且 `LastActivityAt > lastHumanInputAt` 的 A
 ## Wave 110：流水線串接截圖清單
 
 - `parity_pipeline.py`（Wave 110）：新增 `--visual-capture-manifest <manifest>` + `--visual-reference-map <json>`（未給 `--visual-report` 時）呼叫 `visual-parity-auditor --capture-manifest/--reference-map`，輸出 `<prefix>visual_capture_parity.json/.md` 並以其 JSON 餵給 dashboard `--visual-report`；兩旗標須成對，且與 `--visual-batch-manifest`/`--visual-pairs-json`/`--visual-ref-png`/`--visual-cand-png` 互斥；既有旗標與 `--inherit-from-baseline` 行為不變。
+
+## Wave 111：次級 OS 視窗擷取
+
+- `live_ui_capture.py`（Wave 111）：`capture_os_window` 新增 `title_regex`（嚴格正規表示式，不分大小寫，無效時回報錯誤；優先於 `title_pattern`），可與主視窗在同一計畫穩定擷取次級／子對話框而不受在地化或動態標題後綴影響；`width`/`height` 改由已存 PNG 的 IHDR 讀取，確保 `build_screen_inventory()` 的 `size` 準確。
