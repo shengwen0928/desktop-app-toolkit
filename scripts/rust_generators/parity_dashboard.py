@@ -605,6 +605,8 @@ def _extract_menu_shortcut(data: Dict[str, Any]) -> Dict[str, Any]:
             elif isinstance(item, str):
                 sample.append(item)
     out["unresolved_commands_sample"] = sample
+    noop = data.get("noop_invocations_count")
+    out["noop_invocations_count"] = noop if isinstance(noop, int) and not isinstance(noop, bool) else None
     return out
 
 
@@ -1343,6 +1345,9 @@ def _key_health_lines(dashboard: Dict[str, Any]) -> List[str]:
             f"- Control Style Consistency: {cs['consistency_pct']:.2f}% "
             f"(styled={cs.get('styled_count', 0)}, legacy={cs.get('legacy_count', 0)})"
         )
+    ms = sec.get("menu_shortcut_parity") if isinstance(sec, dict) else None
+    if isinstance(ms, dict) and ms.get("noop_invocations_count") is not None:
+        out.append(f"- Menu/UI No-Op Placeholders: {ms['noop_invocations_count']}")
     return out
 
 
@@ -1637,6 +1642,12 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
             f"- **Missing AutoCAD accelerators**: {ms['accelerators_total'] - ms['accelerators_matched']} "
             f"of {ms['accelerators_total']} not bound ({ms['accelerator_match_pct']}% matched)"
         )
+    if "menu_shortcut_parity" in sec:
+        noop_n = sec["menu_shortcut_parity"].get("noop_invocations_count")
+        if noop_n is not None and noop_n > 0:
+            action_lines.append(
+                f"- **No-op placeholders**: {noop_n} menu/toolbar/statusbar button(s) still wired to ui.noop"
+            )
     if "ribbon_parity" in sec and sec["ribbon_parity"]["commands_unresolved_count"] > 0:
         rb = sec["ribbon_parity"]
         ks = rb.get("unresolved_commands_sample")
