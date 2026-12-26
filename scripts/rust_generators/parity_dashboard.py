@@ -730,9 +730,36 @@ def _collect_hotspots(items: List[Any], limit: int = 5) -> List[Dict[str, Any]]:
 
 
 def _screen_zone_shifts(rep: Any) -> List[str]:
-    """Optional ``worst_zone_shifts`` (list of strings) of a per-screen report; absent/malformed -> []."""
+    """Optional ``worst_zone_shifts`` of a per-screen report (str or dict items); absent/malformed -> []."""
     raw = rep.get("worst_zone_shifts") if isinstance(rep, dict) else None
-    return [s for s in raw if isinstance(s, str) and s] if isinstance(raw, list) else []
+    out: List[str] = []
+    for item in raw if isinstance(raw, list) else []:
+        if isinstance(item, str):
+            if item:
+                out.append(item)
+        elif isinstance(item, dict):
+            text = item.get("text")
+            if isinstance(text, str) and text:
+                out.append(text)
+                continue
+            zone = item.get("zone")
+            if not isinstance(zone, str) or not zone:
+                continue
+
+            def _num(k: str) -> Any:
+                v = item.get(k)
+                return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+            rgb, dx, dy = _num("rgb_similarity_pct"), _num("dx"), _num("dy")
+            parts = []
+            if rgb is not None:
+                parts.append(f"rgb={float(rgb):.2f}%")
+            if dx is not None:
+                parts.append(f"dx={int(dx):+d}")
+            if dy is not None:
+                parts.append(f"dy={int(dy):+d}")
+            out.append(f"{zone} ({', '.join(parts)})" if parts else zone)
+    return out
 
 
 def _screen_hotspot(rep: Any) -> str:
