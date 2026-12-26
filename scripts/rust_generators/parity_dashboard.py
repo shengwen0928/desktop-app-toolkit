@@ -866,7 +866,9 @@ def _extract_visual_manifest_batch(data: Dict[str, Any]) -> Dict[str, Any]:
     out["screens"] = [
         {"name": n, **{k: float(x[k]) for k in keys}, "size_match": x.get("resolution_matched") is True,
          "top_hotspot": _screen_hotspot(x), "worst_zone_shifts": _screen_zone_shifts(x),
-         **({"primary_button_probe": x["primary_button_probe"]} if isinstance(x.get("primary_button_probe"), dict) else {})}
+         **({"primary_button_probe": x["primary_button_probe"]} if isinstance(x.get("primary_button_probe"), dict) else {}),
+         **({"layout_box_probes": [p for p in x["layout_box_probes"] if isinstance(p, dict)]}
+            if isinstance(x.get("layout_box_probes"), list) else {})}
         for n, x in zip(names, ok)
     ]
     out["top_hotspots"] = _collect_hotspots(list(zip(names, ok)))
@@ -1772,6 +1774,33 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
             )
         elif cs_sum.get("styled_count", 0) > 0:
             action_lines.append(f"- Control style consistency: 100.00% (styled={cs_sum['styled_count']}, legacy=0)")
+    vp_lb = sec.get("visual_parity")
+    if isinstance(vp_lb, dict):
+        drift: List[Any] = []
+        for scr in vp_lb.get("screens") or []:
+            if not isinstance(scr, dict):
+                continue
+            for probe in scr.get("layout_box_probes") or []:
+                d = probe.get("delta_xywh") if isinstance(probe, dict) else None
+                if (
+                    not isinstance(d, (list, tuple)) or len(d) != 4
+                    or not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in d)
+                ):
+                    continue
+                if abs(d[0]) > 80 or abs(d[1]) > 80:
+                    continue  # likely a mismatched reference/candidate pair
+                drift.append((max(abs(v) for v in d), str(scr.get("name", "n/a")), d))
+        if drift:
+            drift.sort(key=lambda t: -t[0])
+            def _fmt_d(v: Any) -> str:
+                return str(int(v)) if float(v).is_integer() else f"{v:g}"
+            action_lines.append(
+                "- **Layout box drift**: "
+                + "; ".join(
+                    f"{_escape_md_cell(nm)} delta=[{', '.join(_fmt_d(v) for v in d)}]"
+                    for _, nm, d in drift[:3]
+                )
+            )
     if action_lines:
         lines.extend(["", "## Action Plan", ""] + action_lines)
     vp_b = sec.get("visual_parity")
