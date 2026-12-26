@@ -430,8 +430,17 @@ def audit(ribbon: Dict[str, Any], known: Set[str], sysvars: Set[str],
 
 
 def render_md(report: Dict[str, Any]) -> str:
-    lines = ["# Ribbon Parity Report", "", "| Metric | Value |", "|---|---|"]
-    lines += [f"| {k} | {v} |" for k, v in report["summary"].items()]
+    s = report["summary"]
+    lines = ["# Ribbon Parity Report", "", "## KPI Summary", "",
+             "| KPI | Value |", "|---|---|",
+             f"| Buttons total | {s.get('buttons_total', 0)} |",
+             f"| Wired commands % | {s.get('wired_commands_pct', 100.0)}% |",
+             f"| No-op placeholders | {s.get('noop_commands_count', 0)} |",
+             f"| Silent-noop risks | {s.get('silent_noop_risk_count', 0)} |",
+             f"| Immediate actions | {s.get('immediate_action_count', 0)} |",
+             f"| Command resolution % | {s.get('command_resolution_pct', 100.0)}% |",
+             "", "## Full Metrics", "", "| Metric | Value |", "|---|---|"]
+    lines += [f"| {k} | {v} |" for k, v in s.items()]
     lines += ["", f"## Unresolved commands ({len(report['unresolved_commands'])})", ""]
     for u in report["unresolved_commands"]:
         lines.append(f"- `{u['cmd']}` — {', '.join(u['labels'])} ({', '.join(u['panels'])})")
