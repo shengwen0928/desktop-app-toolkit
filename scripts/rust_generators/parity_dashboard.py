@@ -729,6 +729,12 @@ def _collect_hotspots(items: List[Any], limit: int = 5) -> List[Dict[str, Any]]:
     return rows[:limit]
 
 
+def _screen_zone_shifts(rep: Any) -> List[str]:
+    """Optional ``worst_zone_shifts`` (list of strings) of a per-screen report; absent/malformed -> []."""
+    raw = rep.get("worst_zone_shifts") if isinstance(rep, dict) else None
+    return [s for s in raw if isinstance(s, str) and s] if isinstance(raw, list) else []
+
+
 def _screen_hotspot(rep: Any) -> str:
     """Worst ``top_diff_regions`` entry of one screen as ``[x0,y0,x1,y1] (mad=N)``, else ``n/a``."""
     regions = rep.get("top_diff_regions") if isinstance(rep, dict) else None
@@ -831,7 +837,7 @@ def _extract_visual_manifest_batch(data: Dict[str, Any]) -> Dict[str, Any]:
             out["size_mismatched_screens"] = [x for x in mism if isinstance(x, dict)]
     out["screens"] = [
         {"name": n, **{k: float(x[k]) for k in keys}, "size_match": x.get("resolution_matched") is True,
-         "top_hotspot": _screen_hotspot(x)}
+         "top_hotspot": _screen_hotspot(x), "worst_zone_shifts": _screen_zone_shifts(x)}
         for n, x in zip(names, ok)
     ]
     out["top_hotspots"] = _collect_hotspots(list(zip(names, ok)))
@@ -1655,6 +1661,12 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
                 f"| {r['pixel_match_within_tol_pct']:.2f} | {r['edge_similarity_pct']:.2f} "
                 f"| {_escape_md_cell(r.get('top_hotspot', 'n/a'))} |"
             )
+        shift_rows = [r for r in sorted(vp_b["screens"], key=lambda r: r["rgb_similarity_pct"]) if r.get("worst_zone_shifts")][:3]
+        if shift_rows:
+            lines.extend(["", "### Pixel Shift Hints (lowest-similarity screens, worst 2 zones)", ""])
+            for r in shift_rows:
+                hints = "; ".join(_escape_md_cell(s) for s in r["worst_zone_shifts"][:2])
+                lines.append(f"- **{_escape_md_cell(r['name'])}** (rgb={r['rgb_similarity_pct']:.2f}%): {hints}")
     lines.append("")
     return "\n".join(lines)
 
