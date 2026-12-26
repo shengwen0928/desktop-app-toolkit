@@ -93,6 +93,29 @@ def collect_command_labels(
     return labels
 
 
+def find_duplicate_keys(tsv_path: Path, limit: int = 50) -> tuple[int, list[dict[str, Any]]]:
+    """Detect repeated (context, key) entries; returns (total count, first `limit` entries)."""
+    seen: dict[tuple[str, str], list[int]] = {}
+    text = tsv_path.read_text(encoding="utf-8-sig", errors="replace")
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        parts = line.split("\t")
+        if len(parts) >= 3:
+            ident = (parts[0], parts[1])
+        elif len(parts) == 2:
+            ident = ("", parts[0])
+        else:
+            continue
+        seen.setdefault(ident, []).append(lineno)
+    dups = [
+        {"context": c, "key": k, "lines": lines}
+        for (c, k), lines in seen.items()
+        if len(lines) > 1
+    ]
+    return len(dups), dups[:limit]
+
+
 def audit(
     ui_dir: Path,
     tsv_path: Path,
@@ -102,6 +125,9 @@ def audit(
 ) -> dict[str, Any]:
     label_regexes = [label_regex] if isinstance(label_regex, str) else list(label_regex)
     report = audit_ui_keys(ui_dir, tsv_path)
+    dup_count, dup_list = find_duplicate_keys(tsv_path)
+    report["duplicate_keys_count"] = dup_count
+    report["duplicate_keys"] = dup_list
     if not extra_dirs:
         return report
 
@@ -167,6 +193,11 @@ def main() -> int:
         help="Regex whose first group holds a menu path array; every non-empty "
         "double-quoted string inside is collected (default: %(default)s).",
     )
+    parser.add_argument(
+        "--fail-on-duplicates",
+        action="store_true",
+        help="Exit 1 when the TSV has duplicate (context, key) entries (default: off).",
+    )
     args = parser.parse_args()
 
     label_regexes = args.label_regex or list(DEFAULT_LABEL_REGEXES)
@@ -194,8 +225,11 @@ def main() -> int:
     )
     args.output_report.parent.mkdir(parents=True, exist_ok=True)
     args.output_report.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    skip = ("missing_keys_sample", "missing_by_file", "missing_ui_keys", "missing_command_labels", "missing_command_labels_by_file")
+    skip = ("missing_keys_sample", "missing_by_file", "missing_ui_keys", "missing_command_labels", "missing_command_labels_by_file", "duplicate_keys")
     print(json.dumps({k: v for k, v in report.items() if k not in skip}, indent=2, ensure_ascii=False))
+    if args.fail_on_duplicates and report.get("duplicate_keys_count", 0) > 0:
+        print(f"duplicate keys found: {report['duplicate_keys_count']}", file=sys.stderr)
+        return 1
     return 0
 
 

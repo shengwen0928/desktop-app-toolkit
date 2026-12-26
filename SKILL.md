@@ -1752,3 +1752,8 @@ overlay 只繪製 `Connected=true` 且 `LastActivityAt > lastHumanInputAt` 的 A
 ## Wave 118
 
 `live_ui_capture.py` 的 `capture_os_window` 成功回傳在步驟指定 `"name"`（例如 `"options_dialog"`）時一併寫入 `name`，行為比照 `screenshot` 步驟。`build_screen_inventory()` 與 `visual_screenshot_parity_auditor --capture-manifest --reference-map` 可直接以邏輯名稱匹配次級 OS 視窗，不再退回檔名。
+
+
+## Wave 119
+
+`i18n_parity_auditor.py` 新增通用重複鍵偵測：讀取 TSV 時找出重複的 `(context, key)`（兩欄格式 context 視為空），JSON 報告新增 `duplicate_keys_count` 與 `duplicate_keys`（含 `context`、`key`、`lines` 行號清單，最多 50 筆）。選填旗標 `--fail-on-duplicates`（預設關閉，向後相容）開啟時若重複數 > 0 則 exit 1。
