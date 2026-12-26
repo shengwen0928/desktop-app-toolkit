@@ -707,8 +707,26 @@ def run_step(ch: Optional[Channel], step: Dict[str, Any], port: int,
     except Exception as e:  # noqa: BLE001 - record and continue with the next step
         rec["ok"] = False
         rec["error"] = f"{type(e).__name__}: {e}"
+    apply_expected_size(step, rec)
     rec["elapsed_sec"] = round(time.time() - t0, 3)
     return rec
+
+
+def apply_expected_size(step: Dict[str, Any], rec: Dict[str, Any]) -> None:
+    """Optional "expected_size": [w, h] -> record expected_size / size_match / size_delta_px."""
+    exp = step.get("expected_size")
+    if (rec.get("action") not in ("screenshot", "capture_os_window") or not rec.get("ok")
+            or not isinstance(exp, (list, tuple)) or len(exp) != 2):
+        return
+    actual = rec.get("cropped_size") or [rec.get("width"), rec.get("height")]
+    try:
+        aw, ah = int(actual[0]), int(actual[1])
+        ew, eh = int(exp[0]), int(exp[1])
+    except (TypeError, ValueError, IndexError):
+        return
+    rec["expected_size"] = [ew, eh]
+    rec["size_match"] = aw == ew and ah == eh
+    rec["size_delta_px"] = [aw - ew, ah - eh]
 
 
 def build_screen_inventory(steps: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -721,13 +739,17 @@ def build_screen_inventory(steps: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         name = rec.get("name") or (Path(path).stem if path else None)
         cropped = bool(rec.get("cropped_size"))
         size = rec.get("cropped_size") if cropped else [rec.get("width"), rec.get("height")]
-        inventory.append({
+        entry = {
             "name": name,
             "out_png": path,
             "size": size,
             "cropped": cropped,
             "a11y_elements": rec.get("a11y_elements"),
-        })
+        }
+        if "expected_size" in rec:
+            for k in ("expected_size", "size_match", "size_delta_px"):
+                entry[k] = rec[k]
+        inventory.append(entry)
     return inventory
 
 

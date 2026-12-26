@@ -1821,3 +1821,7 @@ overlay 只繪製 `Connected=true` 且 `LastActivityAt > lastHumanInputAt` 的 A
 ## Wave 131
 
 `parity_dashboard.py` 消費視覺稽核器的 `top_diff_regions`（通用欄位，相容 `box`/`bbox`）：單畫面與批次（`per_screen`）皆彙整成 `visual_parity.top_hotspots`（依 `mad` 降冪前 5 筆，含 `screen`、`box`、`mad`、`over_tol_pct`），並在 Markdown `## Action Plan` 以 `- **Top visual hotspots**: ...` 列出前 3 筆。
+
+## Wave 132
+
+`live_ui_capture.py` 的 `screenshot` 與 `capture_os_window` 步驟新增選填欄位 `"expected_size": [w, h]`。成功擷取後以實際尺寸（裁切時用 `cropped_size`，否則 `[width, height]`）比對，並在步驟結果與 `screen_inventory` 條目寫入 `expected_size`、`size_match`、`size_delta_px`（實際減預期）。未提供時行為不變。
