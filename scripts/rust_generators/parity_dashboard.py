@@ -1135,6 +1135,31 @@ def compute_overall_summary(sections: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _extract_control_style(d: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Optional `control_style_consistency` summary from a dialog auditor report (Wave 138)."""
+    cs = d.get("control_style_consistency")
+    if not isinstance(cs, dict):
+        return None
+    def _i(v: Any) -> int:
+        return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0
+    styled, legacy = _i(cs.get("styled_count")), _i(cs.get("legacy_count"))
+    pct = cs.get("consistency_pct")
+    if not isinstance(pct, (int, float)) or isinstance(pct, bool):
+        pct = round(100.0 * styled / (styled + legacy), 2) if styled + legacy > 0 else None
+    top: List[Dict[str, Any]] = []
+    for e in cs.get("by_file") or []:
+        if isinstance(e, dict) and _i(e.get("legacy_count")) > 0:
+            top.append({"file": str(e.get("file", "")), "legacy_count": _i(e.get("legacy_count")), "styled_count": _i(e.get("styled_count"))})
+    top.sort(key=lambda e: (-e["legacy_count"], e["file"]))
+    return {
+        "styled_prefix": cs.get("styled_prefix"),
+        "styled_count": styled,
+        "legacy_count": legacy,
+        "consistency_pct": pct,
+        "top_files": top[:5],
+    }
+
+
 def build_dashboard(
     corpus_report: Optional[Path] = None,
     alias_report: Optional[Path] = None,
@@ -1155,6 +1180,7 @@ def build_dashboard(
 ) -> Dict[str, Any]:
     sections: Dict[str, Any] = {}
     regressions: List[str] = []
+    control_style: Optional[Dict[str, Any]] = None
     if corpus_report is not None:
         d = _load_json_object(corpus_report, "corpus")
         sections["real_corpus"] = _extract_corpus(d)
@@ -1171,8 +1197,10 @@ def build_dashboard(
         d = _load_json_object(dialog_report, "dialog")
         sections["dialog_bindings"] = _extract_dialogs(d)
         regressions.extend(_collect_regressions(d, "dialog_bindings"))
+        control_style = _extract_control_style(d) or control_style
     if full_ui_dialog_report is not None:
         d = _load_json_object(full_ui_dialog_report, "full_ui_dialog")
+        control_style = _extract_control_style(d) or control_style
         sections["full_ui_dialog_bindings"] = _extract_full_ui_dialogs(d)
         regressions.extend(_collect_regressions(d, "full_ui_dialog_bindings"))
     if stub_report is not None:
@@ -1227,6 +1255,8 @@ def build_dashboard(
         "sections": sections,
         "overall_summary": compute_overall_summary(sections),
     }
+    if control_style is not None:
+        out["control_style_consistency"] = control_style
     if baseline_dashboard is not None:
         base = _load_json_object(baseline_dashboard, "baseline dashboard")
         regressions.extend(_compare_to_baseline(sections, base))
@@ -1650,6 +1680,18 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
             "- **Top stub files**: "
             + ", ".join(f"`{_escape_md_cell(e['file'])}` ({e['count']})" for e in sec["engine_stubs"]["top_files"][:5])
         )
+    cs_sum = dashboard.get("control_style_consistency")
+    if isinstance(cs_sum, dict):
+        cs_pct = cs_sum.get("consistency_pct")
+        cs_pct_s = f"{cs_pct:.2f}%" if isinstance(cs_pct, (int, float)) else "n/a"
+        if cs_sum.get("legacy_count", 0) > 0:
+            cs_top = ", ".join(f"{_escape_md_cell(e['file'])} ({e['legacy_count']})" for e in cs_sum.get("top_files", [])[:3])
+            action_lines.append(
+                f"- Control style consistency: {cs_pct_s} (styled={cs_sum.get('styled_count', 0)}, legacy={cs_sum['legacy_count']})"
+                + (f" — top files: {cs_top}" if cs_top else "")
+            )
+        elif cs_sum.get("styled_count", 0) > 0:
+            action_lines.append(f"- Control style consistency: 100.00% (styled={cs_sum['styled_count']}, legacy=0)")
     if action_lines:
         lines.extend(["", "## Action Plan", ""] + action_lines)
     vp_b = sec.get("visual_parity")
