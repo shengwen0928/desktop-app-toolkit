@@ -194,14 +194,107 @@ def to_markdown(rep: Dict[str, Any], limit: int = 25) -> str:
     return "\n".join(lines) + "\n"
 
 
+def load_screens(path: Path) -> List[Dict[str, Any]]:
+    """Load a batch manifest: a list of screens or ``{"screens": [...]}``.
+
+    Relative ``input_json`` paths resolve against the manifest's directory.
+    """
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    if isinstance(data, dict):
+        data = data.get("screens")
+    if not isinstance(data, list) or not data:
+        raise ValueError("inputs-json must be a non-empty list of screens or {\"screens\": [...]}")
+    screens = []
+    for i, s in enumerate(data):
+        if not isinstance(s, dict) or not s.get("input_json"):
+            raise ValueError(f"screen #{i} needs an 'input_json' field")
+        screens.append(s)
+    return screens
+
+
+def audit_batch(screens: List[Dict[str, Any]], base: Path) -> Dict[str, Any]:
+    per_screen: List[Dict[str, Any]] = []
+    for i, s in enumerate(screens):
+        src = Path(s["input_json"])
+        if not src.is_absolute():
+            src = base / src
+        if not src.is_file():
+            raise FileNotFoundError(f"screen input not found: {src}")
+        vp = parse_viewport(s["viewport"]) if s.get("viewport") else None
+        rep = audit(find_elements(json.loads(src.read_text(encoding="utf-8-sig"))), vp)
+        rep["name"] = str(s.get("name") or f"screen{i + 1}")
+        rep["input"] = src.name
+        rep["viewport"] = s.get("viewport")
+        per_screen.append(rep)
+    sums = [r["summary"] for r in per_screen]
+    total_vi = sum(x["visible_interactive_count"] for x in sums)
+    good = sum(x["visible_interactive_count"] - x["unlabeled_interactive"] - x["missing_role_interactive"] for x in sums)
+    pooled = max(0.0, good / total_vi * 100.0) if total_vi else 100.0
+    healths = [x["a11y_health_pct"] for x in sums]
+    worst = min(per_screen, key=lambda r: (r["summary"]["a11y_health_pct"], -r["summary"]["critical_defects"]))
+    summary = {
+        "screen_count": len(per_screen),
+        "total_elements": sum(x["total_elements"] for x in sums),
+        "visible_interactive_count": total_vi,
+        "unlabeled_interactive": sum(x["unlabeled_interactive"] for x in sums),
+        "missing_role_interactive": sum(x["missing_role_interactive"] for x in sums),
+        "degenerate_rects": sum(x["degenerate_rects"] for x in sums),
+        "duplicate_ids": sum(x["duplicate_ids"] for x in sums),
+        "out_of_viewport": sum(x["out_of_viewport"] for x in sums),
+        "critical_defects": sum(x["critical_defects"] for x in sums),
+        "min_a11y_health_pct": round(min(healths), 2),
+        "mean_a11y_health_pct": round(sum(healths) / len(healths), 2),
+        "worst_screen": worst["name"],
+        "a11y_health_pct": round(pooled, 2),
+    }
+    return {"summary": summary, "screens": per_screen}
+
+
+def batch_markdown(rep: Dict[str, Any]) -> str:
+    lines = ["# Accessibility Tree Batch Audit", "", "| Metric | Value |", "|---|---|"]
+    lines += [f"| {k} | {v} |" for k, v in rep["summary"].items()]
+    lines += ["", "## Per-screen", "",
+              "| Screen | Elements | Visible interactive | Critical defects | Health % |",
+              "|---|---|---|---|---|"]
+    for r in rep["screens"]:
+        s = r["summary"]
+        lines.append(f"| {r['name']} | {s['total_elements']} | {s['visible_interactive_count']} "
+                     f"| {s['critical_defects']} | {s['a11y_health_pct']} |")
+    return "\n".join(lines) + "\n"
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(description="Generic accessibility tree parity auditor.")
-    p.add_argument("--input-json", required=True, help="Accessibility tree / ui.elements JSON")
+    grp = p.add_mutually_exclusive_group(required=True)
+    grp.add_argument("--input-json", help="Accessibility tree / ui.elements JSON")
+    grp.add_argument("--inputs-json", help="Batch manifest: [{name,input_json,viewport}] or {screens:[...]}")
     p.add_argument("--viewport", type=parse_viewport, default=None, help="WxH for out-of-bounds checks")
     p.add_argument("--out-json", default=None)
     p.add_argument("--out-md", default=None)
     p.add_argument("--fail-on-issues", action="store_true", help="Exit 1 if critical a11y defects > 0")
     a = p.parse_args(argv)
+
+    if a.inputs_json:
+        man = Path(a.inputs_json)
+        if not man.is_file():
+            print(f"error: inputs manifest not found: {man}", file=sys.stderr)
+            return 2
+        try:
+            rep = audit_batch(load_screens(man), man.resolve().parent)
+        except (json.JSONDecodeError, ValueError, FileNotFoundError, argparse.ArgumentTypeError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+        rep["input"] = man.name
+        if a.out_json:
+            o = Path(a.out_json)
+            o.parent.mkdir(parents=True, exist_ok=True)
+            o.write_text(json.dumps(rep, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        if a.out_md:
+            o = Path(a.out_md)
+            o.parent.mkdir(parents=True, exist_ok=True)
+            o.write_text(batch_markdown(rep), encoding="utf-8")
+        print(json.dumps(rep["summary"], indent=2, ensure_ascii=False))
+        return 1 if a.fail_on_issues and rep["summary"]["critical_defects"] > 0 else 0
 
     src = Path(a.input_json)
     if not src.is_file():
