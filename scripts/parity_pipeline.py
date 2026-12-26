@@ -71,6 +71,45 @@ def _print_visual_summary(report: Path) -> None:
         print(f"[parity-pipeline] diff_gallery: {gallery}", flush=True)
 
 
+def _print_dashboard_metrics(dash_path: Path) -> dict:
+    """Print Wave 160-168 dashboard metrics when present; returns the printed metrics (may be empty)."""
+    if not dash_path.is_file():
+        return {}
+    try:
+        dash = _load_json(dash_path)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(dash, dict):
+        return {}
+    ovs = dash.get("overall_summary") if isinstance(dash.get("overall_summary"), dict) else {}
+    sec = dash.get("sections") if isinstance(dash.get("sections"), dict) else {}
+    rp = sec.get("ribbon_parity") if isinstance(sec.get("ribbon_parity"), dict) else {}
+    vp = sec.get("visual_parity") if isinstance(sec.get("visual_parity"), dict) else {}
+    metrics: dict = {}
+    for src, keys in ((ovs, ("perfect_dimensions_count", "total_dimensions_count")),
+                      (rp, ("ribbon_noop_count", "ribbon_wired_pct", "ribbon_silent_noop_risk_count",
+                            "ribbon_immediate_action_count")),
+                      (vp, ("primary_buttons_aligned_count", "primary_buttons_total_count",
+                            "layout_boxes_aligned_count", "layout_boxes_total_count"))):
+        for k in keys:
+            if src.get(k) is not None:
+                metrics[k] = src[k]
+
+    def pair(a: str, b: str, label: str) -> None:
+        if a in metrics and b in metrics:
+            print(f"[parity-pipeline] {label}: {metrics[a]}/{metrics[b]}", flush=True)
+
+    pair("perfect_dimensions_count", "total_dimensions_count", "perfect_dimensions")
+    ribbon = [f"{k.replace('ribbon_', '')}={metrics[k]}" for k in
+              ("ribbon_noop_count", "ribbon_wired_pct", "ribbon_silent_noop_risk_count",
+               "ribbon_immediate_action_count") if k in metrics]
+    if ribbon:
+        print(f"[parity-pipeline] ribbon: {', '.join(ribbon)}", flush=True)
+    pair("primary_buttons_aligned_count", "primary_buttons_total_count", "primary_buttons_aligned")
+    pair("layout_boxes_aligned_count", "layout_boxes_total_count", "layout_boxes_aligned")
+    return metrics
+
+
 def _run_codegen_steps(toolkit_py: Path, args: argparse.Namespace, rep: Path) -> None:
     """Full (non-incremental) codegen + cargo-clippy steps; need all four roots."""
     unpacked = args.unpacked_root.resolve(strict=True)
@@ -570,6 +609,10 @@ def main() -> int:
         if isinstance(csc, dict):
             print(f"[parity-pipeline] control_style_consistency: {csc.get('consistency_pct', 0):.2f}% "
                   f"(styled={csc.get('styled_count', 0)}, legacy={csc.get('legacy_count', 0)})", flush=True)
+    dash_metrics = _print_dashboard_metrics(rep / f"{pre}parity_dashboard.json")
+    if dash_metrics:
+        print("[parity-pipeline] dashboard_metrics_json: "
+              + json.dumps(dash_metrics, sort_keys=True), flush=True)
     print("=== [parity-pipeline] COMPLETE ===", flush=True)
     return 0
 
