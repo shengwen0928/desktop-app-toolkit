@@ -307,9 +307,20 @@ def profile_zone_pixels(ref, cand, zones: Dict[str, List[float]], names: List[st
             cols.append({"x0": xa, "x1": xb, "mean_abs_rgb_diff": round(mad, 4),
                          "pct_pixels_over_tol": round(over, 4),
                          "ref_median_hex": rh, "cand_median_hex": ch})
+        strips = {"top_0": (y0, y0 + 1, 0, w), "top_1": (y0 + 1, y0 + 2, 0, w),
+                  "bottom_0": (y1 - 1, y1, 0, w), "left_0": (y0, y1, 0, 1), "right_0": (y0, y1, w - 1, w)}
+        border: Dict[str, Any] = {}
+        for sname, (ya, yb, xa, xb) in strips.items():
+            if yb > y1 or ya < y0:
+                border[sname] = {"error": "outside zone"}
+                continue
+            mad, over, rh, ch = region_stats(ya, yb, xa, xb)
+            border[sname] = {"mean_abs_rgb_diff": round(mad, 4), "pct_over_tol": round(over, 4),
+                             "ref_median_hex": rh, "cand_median_hex": ch}
         key = lambda e: (e["mean_abs_rgb_diff"], e["pct_pixels_over_tol"])  # noqa: E731
         out[name] = {
             "y0": y0, "y1": y1, "width": w, "tolerance": tolerance,
+            "border_strip_diagnostics": border,
             "worst_rows": sorted(rows, key=key, reverse=True)[:PROFILE_TOP_N],
             "worst_columns": sorted(cols, key=key, reverse=True)[:PROFILE_TOP_N],
         }
@@ -325,7 +336,15 @@ def profile_markdown(profiles: Dict[str, Any]) -> List[str]:
                                           if p.get("available_zones") else ""))
             continue
         L += [f"- y range: {p['y0']}..{p['y1']}, width: {p['width']}, tolerance: {p['tolerance']}", "",
-              "| y | mean_abs_rgb_diff | % over tol |", "|---|---|---|"]
+              "| border strip | mean_abs_rgb_diff | % over tol | ref median | cand median |",
+              "|---|---|---|---|---|"]
+        for sname, s in p.get("border_strip_diagnostics", {}).items():
+            if "error" in s:
+                L.append(f"| {sname} | n/a | n/a | n/a | n/a |")
+            else:
+                L.append(f"| {sname} | {s['mean_abs_rgb_diff']} | {s['pct_over_tol']} | "
+                         f"{s['ref_median_hex']} | {s['cand_median_hex']} |")
+        L += ["", "| y | mean_abs_rgb_diff | % over tol |", "|---|---|---|"]
         for r in p["worst_rows"]:
             L.append(f"| {r['y']} | {r['mean_abs_rgb_diff']} | {r['pct_pixels_over_tol']} |")
         L += ["", "| x0 | x1 | mean_abs_rgb_diff | % over tol | ref median | cand median |",

@@ -587,6 +587,10 @@ python '<TOOLKIT_DIR>\scripts\toolkit.py' managed-decompile-batch `
 
 - `parity_pipeline.py --visual-batch-manifest <manifest.json>`：執行 `visual-parity-auditor --batch-manifest`，輸出 `<reports-dir>/<prefix>visual_batch_parity.json` 與 `.md`，並自動接入 dashboard 的 `--visual-report`。與 `--visual-pairs-json`、`--visual-ref-png/--visual-cand-png` 互斥；已給 `--visual-report` 時不重跑。既有單對流程與 `--inherit-from-baseline` 行為不變。
 
+## Wave 101：邊界細線診斷
+
+- `visual_screenshot_parity_auditor.py --profile-zone <zone>`（Wave 101）：每個區域額外輸出 `border_strip_diagnostics`（`top_0`、`top_1`、`bottom_0`、`left_0`、`right_0` 共 5 條 1px 邊界），各含 `mean_abs_rgb_diff`、`pct_over_tol`、`ref_median_hex`、`cand_median_hex`；Markdown 的 `## Zone Pixel Profile: <zone>` 下新增對應精簡表，可立即看出 1px 視窗框／chrome 邊框不一致。
+
 ## 已累積技術清單（持續擴充）
 | 技術模組 | 類型 | 位置 |
 |---|---|---|
