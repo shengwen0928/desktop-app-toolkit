@@ -894,6 +894,7 @@ def _extract_visual_manifest_batch(data: Dict[str, Any]) -> Dict[str, Any]:
         mism = msum.get("size_mismatched_screens")
         if isinstance(mism, list):
             out["size_mismatched_screens"] = [x for x in mism if isinstance(x, dict)]
+        _copy_primary_button_counts(msum, out)
     out["screens"] = [
         {"name": n, **{k: float(x[k]) for k in keys}, "size_match": x.get("resolution_matched") is True,
          "top_hotspot": _screen_hotspot(x), "worst_zone_shifts": _screen_zone_shifts(x),
@@ -933,6 +934,7 @@ def _extract_visual_batch(data: Dict[str, Any]) -> Dict[str, Any]:
     mism = summary.get("size_mismatched_screens")
     if isinstance(mism, list):
         out["size_mismatched_screens"] = [x for x in mism if isinstance(x, dict)]
+    _copy_primary_button_counts(summary, out)
     rows: List[Dict[str, Any]] = []
     for x in screens_raw:
         ov = x.get("overall") if isinstance(x.get("overall"), dict) else x
@@ -943,6 +945,7 @@ def _extract_visual_batch(data: Dict[str, Any]) -> Dict[str, Any]:
             "edge_similarity_pct": float(ov.get("edge_similarity_pct", 0.0)),
             "size_match": bool(x.get("size_match", x.get("resolution_matched", False))),
             "top_hotspot": _screen_hotspot(x if "top_diff_regions" in x else ov),
+            **({"primary_button_probe": x["primary_button_probe"]} if isinstance(x.get("primary_button_probe"), dict) else {}),
         })
     out["screens"] = rows
     _annotate_batch_main(out, primary)
@@ -1348,6 +1351,17 @@ def _zero_shift_counts(screens: Any) -> Tuple[int, int]:
     return sum(1 for s in all_shifts if _ZERO_SHIFT_RE.search(s)), len(all_shifts)
 
 
+def _copy_primary_button_counts(summary: Dict[str, Any], out: Dict[str, Any]) -> None:
+    """Copy optional batch-summary primary button counts (either key spelling) as ints; ignore malformed."""
+    for dst, keys in (("primary_buttons_aligned_count", ("primary_buttons_aligned_count", "zero_shift_primary_buttons_count")),
+                      ("primary_buttons_total_count", ("primary_buttons_total_count", "total_primary_buttons_count"))):
+        for k in keys:
+            v = summary.get(k)
+            if isinstance(v, int) and not isinstance(v, bool) and v >= 0:
+                out[dst] = v
+                break
+
+
 def _primary_button_alignment_counts(screens: Any) -> Tuple[int, int]:
     """(aligned, probed) screens; aligned means abs(dx)<=1 and abs(dy)<=1 in ``primary_button_probe.delta_xywh``."""
     ok = probed = 0
@@ -1384,9 +1398,11 @@ def _key_health_lines(dashboard: Dict[str, Any]) -> List[str]:
         zk, zn = _zero_shift_counts(vp.get("screens"))
         if zn:
             out.append(f"- Zero-Shift Worst Zones: {zk}/{zn}")
-        pk, pn = _primary_button_alignment_counts(vp.get("screens"))
+        pk, pn = vp.get("primary_buttons_aligned_count"), vp.get("primary_buttons_total_count")
+        if not (isinstance(pk, int) and isinstance(pn, int) and pn > 0 and pk <= pn):
+            pk, pn = _primary_button_alignment_counts(vp.get("screens"))
         if pn:
-            out.append(f"- Primary Button Alignment (|dx|,|dy|<=1px): {pk}/{pn}")
+            out.append(f"- Primary Button Alignment: {pk}/{pn} aligned (<=1px)")
     cs = dashboard.get("control_style_consistency")
     if isinstance(cs, dict) and isinstance(cs.get("consistency_pct"), (int, float)):
         out.append(

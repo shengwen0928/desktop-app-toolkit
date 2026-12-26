@@ -1116,6 +1116,23 @@ def load_pairs(path: str) -> List[Dict[str, Any]]:
     return items
 
 
+def primary_button_alignment_counts(screens: List[Dict[str, Any]]) -> Dict[str, int]:
+    """Aligned/total primary-button probes; aligned means abs(dx)<=1 and abs(dy)<=1. Empty when none probed."""
+    deltas = []
+    for s in screens:
+        pbp = s.get("primary_button_probe") if isinstance(s, dict) else None
+        d = pbp.get("delta_xywh") if isinstance(pbp, dict) else None
+        if isinstance(d, (list, tuple)) and len(d) >= 2:
+            deltas.append(d)
+    if not deltas:
+        return {}
+    aligned = sum(1 for d in deltas if abs(d[0]) <= 1 and abs(d[1]) <= 1)
+    return {"primary_buttons_aligned_count": aligned,
+            "zero_shift_primary_buttons_count": aligned,
+            "primary_buttons_total_count": len(deltas),
+            "total_primary_buttons_count": len(deltas)}
+
+
 def audit_batch(pairs_path: str, max_shift_px: int = 3, diff_dir: Optional[str] = None,
                 top_hotspots: int = 0, tolerance: int = TOL,
                 hotspot_min_density: float = HOTSPOT_MIN_CELL_DENSITY,
@@ -1164,6 +1181,7 @@ def audit_batch(pairs_path: str, max_shift_px: int = 3, diff_dir: Optional[str] 
             "worst_screen": worst["name"],
             "mean_edge_similarity_pct": round(sum(edge) / len(edge), 4),
             "size_matched_count": sum(1 for s in screens if s["size_match"]),
+            **primary_button_alignment_counts(screens),
         },
         "screens": screens,
     }
@@ -1324,6 +1342,7 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
         "resolution_matched_count": matched_n,
         "resolution_match_rate_pct": round(100.0 * matched_n / len(ok), 2) if ok else 0.0,
         "size_mismatched_screens": mismatched,
+        **primary_button_alignment_counts(ok),
     }
     if emit_diff_dir:
         shots = [s for s in ok if s.get("diff_image") and Path(s["diff_image"]).is_file()]
