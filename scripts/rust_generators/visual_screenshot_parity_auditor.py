@@ -1117,10 +1117,14 @@ def load_pairs(path: str) -> List[Dict[str, Any]]:
 
 
 def primary_button_alignment_counts(screens: List[Dict[str, Any]]) -> Dict[str, int]:
-    """Aligned/total primary-button probes; aligned means abs(dx)<=1 and abs(dy)<=1. Empty when none probed."""
+    """Aligned/total primary-button probes; aligned means abs(dx)<=1 and abs(dy)<=1. Empty when none probed.
+
+    Screens with ``zone_preset == "main"`` are skipped: main windows have no modal OK/default primary button."""
     deltas = []
     for s in screens:
-        pbp = s.get("primary_button_probe") if isinstance(s, dict) else None
+        if isinstance(s, dict) and s.get("zone_preset") == "main":
+            continue
+        pbp =s.get("primary_button_probe") if isinstance(s, dict) else None
         d = pbp.get("delta_xywh") if isinstance(pbp, dict) else None
         if isinstance(d, (list, tuple)) and len(d) >= 2:
             deltas.append(d)
@@ -1302,8 +1306,10 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
                 zones = parse_zones(zraw)
             elif isinstance(zraw, str) and zraw:
                 zones = load_zones(_manifest_path(base_dir, zraw))
+            eff_preset = None
             if zones is None:
-                zones = preset_zones(str(it.get("zone_preset") or zone_preset))
+                eff_preset = str(it.get("zone_preset") or zone_preset)
+                zones = preset_zones(eff_preset)
             radius = it.get("align_search_radius")
             shift = max(0, int(radius)) if radius is not None else max_shift_px
             safe = "".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in sid)
@@ -1323,6 +1329,7 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
                          for side, d in rep.get("window_frame_diagnostics", {}).items() if d.get("mismatch")]
             per_screen.append({
                 "screen_id": sid, "status": "ok",
+                **({"zone_preset": eff_preset} if eff_preset else {}),
                 "window_frame_mismatches": {"count": len(frame_bad), "sides": frame_bad},
                 "color_calibration_suggestions": rep["color_calibration_suggestions"][:3],
                 "resolution_matched": rep["resolution_matched"],

@@ -1393,6 +1393,8 @@ def _primary_button_alignment_counts(screens: Any) -> Tuple[int, int]:
     """(aligned, probed) screens; aligned means abs(dx)<=1 and abs(dy)<=1 in ``primary_button_probe.delta_xywh``."""
     ok = probed = 0
     for r in screens or []:
+        if isinstance(r, dict) and r.get("zone_preset") == "main":
+            continue
         probe = r.get("primary_button_probe") if isinstance(r, dict) else None
         d = probe.get("delta_xywh") if isinstance(probe, dict) else None
         if not (isinstance(d, (list, tuple)) and len(d) >= 2 and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in d[:2])):
