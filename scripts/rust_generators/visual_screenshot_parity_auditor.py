@@ -945,6 +945,7 @@ def audit_batch(pairs_path: str, max_shift_px: int = 3, diff_dir: Optional[str] 
                     annotate_hotspots_dir=annotate_hotspots_dir, annotate_name=name,
                     hotspot_border_margin=hotspot_border_margin)
         rep["name"] = name
+        rep["worst_zone_shifts"] = worst_zone_shifts(rep.get("zones"), rep.get("alignment_diagnostics"))
         rep["reference"] = it["reference"]
         rep["candidate"] = it["candidate"]
         rep["zones_mode"] = mode
