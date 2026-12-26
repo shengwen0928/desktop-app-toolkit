@@ -40,7 +40,10 @@ DEFAULT_ZONES: Dict[str, List[float]] = {
 def load_zones(path: Optional[str]) -> Dict[str, List[float]]:
     if not path:
         return dict(DEFAULT_ZONES)
-    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    return parse_zones(json.loads(Path(path).read_text(encoding="utf-8")))
+
+
+def parse_zones(raw: Any) -> Dict[str, List[float]]:
     zones = raw.get("zones", raw) if isinstance(raw, dict) else {}
     out: Dict[str, List[float]] = {}
     for k, v in zones.items():
@@ -862,6 +865,116 @@ def audit_batch(pairs_path: str, max_shift_px: int = 3, diff_dir: Optional[str] 
     }
 
 
+def load_manifest(path: str) -> List[Dict[str, Any]]:
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    items = raw.get("screens") if isinstance(raw, dict) else raw
+    if not isinstance(items, list) or not items:
+        raise ValueError("batch manifest must be a non-empty list or {\"screens\": [...]}")
+    return items
+
+
+def _manifest_path(base_dir: Path, value: str) -> str:
+    """Resolve a manifest path: as given if absolute/existing, else relative to the manifest directory."""
+    p = Path(value)
+    if p.is_absolute() or p.exists():
+        return str(p)
+    alt = base_dir / p
+    return str(alt) if alt.exists() else str(p)
+
+
+def audit_manifest(manifest_path: str, max_shift_px: int = 3, top_hotspots: int = 0,
+                   tolerance: int = TOL, hotspot_min_density: float = HOTSPOT_MIN_CELL_DENSITY,
+                   hotspot_border_margin: int = 8, annotate_hotspots_dir: Optional[str] = None,
+                   diff_dir: Optional[str] = None) -> Dict[str, Any]:
+    """Run the single-pair audit() for every manifest entry; per-screen failures are recorded, not raised."""
+    base_dir = Path(manifest_path).resolve().parent
+    per_screen: List[Dict[str, Any]] = []
+    failed = 0
+    for i, it in enumerate(load_manifest(manifest_path)):
+        sid = str(it.get("screen_id") or f"screen_{i}") if isinstance(it, dict) else f"screen_{i}"
+        try:
+            if not isinstance(it, dict) or not it.get("reference") or not it.get("candidate"):
+                raise ValueError("entry needs 'reference' and 'candidate'")
+            zraw = it.get("zones")
+            zones = None
+            if isinstance(zraw, dict):
+                zones = parse_zones(zraw)
+            elif isinstance(zraw, str) and zraw:
+                zones = load_zones(_manifest_path(base_dir, zraw))
+            radius = it.get("align_search_radius")
+            shift = max(0, int(radius)) if radius is not None else max_shift_px
+            safe = "".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in sid)
+            rep = audit(_manifest_path(base_dir, str(it["reference"])),
+                        _manifest_path(base_dir, str(it["candidate"])), None,
+                        str(Path(diff_dir) / f"{safe}_diff.png") if diff_dir else None, shift,
+                        zones_override=zones, top_hotspots=top_hotspots, tolerance=tolerance,
+                        hotspot_min_density=hotspot_min_density,
+                        annotate_hotspots_dir=annotate_hotspots_dir, annotate_name=safe,
+                        hotspot_border_margin=hotspot_border_margin)
+            wz = rep["worst_zones"][0] if rep["worst_zones"] else None
+            per_screen.append({
+                "screen_id": sid, "status": "ok",
+                "resolution_matched": rep["resolution_matched"],
+                "rgb_similarity_pct": rep["rgb_similarity_pct"],
+                "pixel_match_within_tol_pct": rep["pixel_match_within_tol_pct"],
+                "edge_similarity_pct": rep["edge_similarity_pct"],
+                "mean_abs_rgb_diff": rep["mean_abs_rgb_diff"],
+                "worst_zone": wz,
+                "alignment_suggestions": rep["alignment_suggestions"],
+                "top_hotspots": rep["top_hotspots"][:3],
+            })
+        except Exception as exc:  # noqa: BLE001
+            failed += 1
+            per_screen.append({"screen_id": sid, "status": "failed", "error": f"{type(exc).__name__}: {exc}"})
+    ok = [s for s in per_screen if s["status"] == "ok"]
+
+    def mean(key: str) -> float:
+        return round(sum(s[key] for s in ok) / len(ok), 4) if ok else 0.0
+
+    worst = min(ok, key=lambda s: s["rgb_similarity_pct"]) if ok else None
+    return {
+        "mode": "batch",
+        "screens_compared": len(ok),
+        "screens_failed": failed,
+        "mean_rgb_similarity_pct": mean("rgb_similarity_pct"),
+        "mean_pixel_match_within_tol_pct": mean("pixel_match_within_tol_pct"),
+        "mean_edge_similarity_pct": mean("edge_similarity_pct"),
+        "worst_screen": ({"screen_id": worst["screen_id"], "rgb_similarity_pct": worst["rgb_similarity_pct"]}
+                         if worst else None),
+        "per_screen": per_screen,
+    }
+
+
+def manifest_to_markdown(r: Dict[str, Any]) -> str:
+    w = r["worst_screen"]
+    L = ["# Visual Parity Batch Manifest Audit", "",
+         f"- screens_compared: {r['screens_compared']}",
+         f"- screens_failed: {r['screens_failed']}",
+         f"- mean_rgb_similarity_pct: {r['mean_rgb_similarity_pct']}",
+         f"- mean_pixel_match_within_tol_pct: {r['mean_pixel_match_within_tol_pct']}",
+         f"- mean_edge_similarity_pct: {r['mean_edge_similarity_pct']}",
+         f"- worst_screen: {w['screen_id'] + ' (' + str(w['rgb_similarity_pct']) + ')' if w else 'n/a'}", "",
+         "| screen | status | resolution matched | rgb % | match % | edge % | mad | worst zone |",
+         "|---|---|---|---|---|---|---|---|"]
+    for s in r["per_screen"]:
+        if s["status"] != "ok":
+            L.append(f"| {s['screen_id']} | failed: {s['error']} | | | | | | |")
+            continue
+        wz = s["worst_zone"]
+        L.append(f"| {s['screen_id']} | ok | {s['resolution_matched']} | {s['rgb_similarity_pct']} | "
+                 f"{s['pixel_match_within_tol_pct']} | {s['edge_similarity_pct']} | {s['mean_abs_rgb_diff']} | "
+                 f"{wz['zone'] + ' (' + str(wz['rgb_similarity_pct']) + ')' if wz else 'n/a'} |")
+    for s in r["per_screen"]:
+        if s["status"] != "ok":
+            continue
+        for sg in s["alignment_suggestions"]:
+            L.append(f"- {s['screen_id']}: {sg['recommendation']}")
+        if s["top_hotspots"]:
+            L += ["", f"## {s['screen_id']} top hotspots", ""] + hotspot_rows(s["top_hotspots"])
+    L.append("")
+    return "\n".join(L)
+
+
 def batch_to_markdown(r: Dict[str, Any]) -> str:
     s = r["summary"]
     L = ["# Visual Parity Batch Audit", "",
@@ -897,9 +1010,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--candidate-png", "--candidate", dest="candidate_png")
     p.add_argument("--pairs-json",
                    help="batch mode: list of {name, reference, candidate, zones: auto|none|cad_main, sub_bands}")
+    p.add_argument("--batch-manifest",
+                   help="batch mode: JSON list or {\"screens\": [...]} of {screen_id, reference, candidate, "
+                        "zones (path or inline dict), align_search_radius}; failures are recorded per screen")
     p.add_argument("--zones-json")
-    p.add_argument("--output-json", "--out-json", dest="output_json", required=True)
-    p.add_argument("--output-md", "--out-md", dest="output_md")
+    p.add_argument("--output-json", "--out-json", "--json", dest="output_json", required=True)
+    p.add_argument("--output-md", "--out-md", "--markdown", dest="output_md")
     p.add_argument("--output-diff-png")
     p.add_argument("--max-shift-px", "--align-search-radius", dest="max_shift_px", type=int, default=3,
                    help="2D alignment grid search radius in px: all (dx, dy) in [-r, r]^2 per zone (0 disables)")
@@ -924,14 +1040,24 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--baseline-report",
                    help="previous visual audit JSON (single or batch); adds delta_vs_baseline and a Markdown delta table")
     a = p.parse_args(argv)
+    if a.batch_manifest and (a.pairs_json or a.reference_png or a.candidate_png):
+        p.error("--batch-manifest is mutually exclusive with --pairs-json and --reference/--candidate")
+    if a.batch_manifest and (a.profile_zone or a.baseline_report):
+        p.error("--profile-zone and --baseline-report are not supported with --batch-manifest")
     if a.pairs_json and (a.reference_png or a.candidate_png):
         p.error("--pairs-json is mutually exclusive with --reference/--candidate")
-    if not a.pairs_json and not (a.reference_png and a.candidate_png):
-        p.error("provide --pairs-json or both --reference and --candidate")
+    if not a.batch_manifest and not a.pairs_json and not (a.reference_png and a.candidate_png):
+        p.error("provide --batch-manifest, --pairs-json or both --reference and --candidate")
     if a.pairs_json and a.profile_zone:
         p.error("--profile-zone is only supported in single-pair mode")
     try:
-        if a.pairs_json:
+        if a.batch_manifest:
+            if Image is None:
+                raise RuntimeError("Pillow is required (pip install pillow)")
+            report = audit_manifest(a.batch_manifest, max(0, a.max_shift_px), max(0, a.top_hotspots),
+                                    max(0, a.tolerance), min(1.0, max(0.0, a.hotspot_min_density)),
+                                    max(0, a.hotspot_border_margin), a.annotate_hotspots_dir)
+        elif a.pairs_json:
             if Image is None:
                 raise RuntimeError("Pillow is required (pip install pillow)")
             report = audit_batch(a.pairs_json, max(0, a.max_shift_px), None,
@@ -955,7 +1081,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     out = Path(a.output_json)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    md = batch_to_markdown(report) if a.pairs_json else to_markdown(report)
+    if a.batch_manifest:
+        md = manifest_to_markdown(report)
+    else:
+        md = batch_to_markdown(report) if a.pairs_json else to_markdown(report)
     if a.output_md:
         Path(a.output_md).parent.mkdir(parents=True, exist_ok=True)
         Path(a.output_md).write_text(md, encoding="utf-8")

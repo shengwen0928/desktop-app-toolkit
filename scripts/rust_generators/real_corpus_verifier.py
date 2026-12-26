@@ -196,8 +196,47 @@ def _values_equal(a: Any, b: Any, float_rtol: float) -> bool:
     return a == b
 
 
+def _order_drift_diagnostics(before: List[Any], after: List[Any], sample: int = 5) -> Dict[str, Any]:
+    """Generic order-drift diagnostics: first differing index plus a sample of items whose index shifted."""
+    def _key(x: Any) -> str:
+        try:
+            return json.dumps(x, sort_keys=True, default=str)
+        except (TypeError, ValueError):
+            return repr(x)
+
+    first = next((i for i in range(min(len(before), len(after))) if before[i] != after[i]), None)
+    if first is None:
+        first = min(len(before), len(after)) if len(before) != len(after) else None
+    b_idx: Dict[str, int] = {}
+    a_idx: Dict[str, int] = {}
+    for i, x in enumerate(before):
+        b_idx.setdefault(_key(x), i)
+    for i, x in enumerate(after):
+        a_idx.setdefault(_key(x), i)
+    moved: List[Dict[str, Any]] = []
+    for i, x in enumerate(before):
+        k = _key(x)
+        if b_idx[k] != i or k not in a_idx or a_idx[k] == b_idx[k]:
+            continue
+        moved.append({"item": _compact_value(x, 60), "before_index": b_idx[k], "after_index": a_idx[k]})
+        if len(moved) >= sample:
+            break
+    return {
+        "first_diff_index": first,
+        "before_at_diff": _compact_value(before[first], 60) if first is not None and first < len(before) else None,
+        "after_at_diff": _compact_value(after[first], 60) if first is not None and first < len(after) else None,
+        "moved_items_sample": moved,
+    }
+
+
 def _summarize_list_drift(before: List[Any], after: List[Any], float_rtol: float = 1e-15) -> Dict[str, Any]:
     """Produce a concise structural diff for list-valued JSON fields (preserving duplicates via Counter)."""
+
+    def _with_order_diag(result: Dict[str, Any]) -> Dict[str, Any]:
+        if result.get("order_only_change"):
+            result.update(_order_drift_diagnostics(before, after))
+        return result
+
     if all(isinstance(x, dict) and "name" in x for x in before) and all(isinstance(x, dict) and "name" in x for x in after):
         b_counts = Counter(str(x["name"]) for x in before)
         a_counts = Counter(str(x["name"]) for x in after)
@@ -228,7 +267,7 @@ def _summarize_list_drift(before: List[Any], after: List[Any], float_rtol: float
             and len(changed) == 0
             and not _values_equal(before, after, float_rtol)
         )
-        return {
+        return _with_order_diag({
             "before_count": len(before),
             "after_count": len(after),
             "removed_count": len(removed_all),
@@ -238,13 +277,13 @@ def _summarize_list_drift(before: List[Any], after: List[Any], float_rtol: float
             "added": added_all[:10],
             "changed_count": len(changed),
             "sample_changes": changed[:5],
-        }
+        })
     if all(isinstance(x, str) for x in before) and all(isinstance(x, str) for x in after):
         b_counts = Counter(before)
         a_counts = Counter(after)
         removed_all = sorted((b_counts - a_counts).elements())
         added_all = sorted((a_counts - b_counts).elements())
-        return {
+        return _with_order_diag({
             "before_count": len(before),
             "after_count": len(after),
             "removed_count": len(removed_all),
@@ -252,7 +291,7 @@ def _summarize_list_drift(before: List[Any], after: List[Any], float_rtol: float
             "order_only_change": (b_counts == a_counts and before != after),
             "removed": removed_all[:10],
             "added": added_all[:10],
-        }
+        })
     return {"before_count": len(before), "after_count": len(after), "before_sample": before[:3], "after_sample": after[:3]}
 
 
@@ -367,6 +406,11 @@ def _drift_example(key: str, drift_val: Any, entry: Dict[str, Any]) -> Dict[str,
         after: Any = {"count": drift_val.get("after_count"), "only_in_after": _short_list(drift_val.get("added", []))}
         if drift_val.get("order_only_change"):
             before["order_only_change"] = after["order_only_change"] = True
+            for dk in ("first_diff_index", "moved_items_sample"):
+                if dk in drift_val:
+                    before[dk] = after[dk] = drift_val[dk]
+            before["value_at_diff"] = drift_val.get("before_at_diff")
+            after["value_at_diff"] = drift_val.get("after_at_diff")
         if drift_val.get("sample_changes"):
             before["changed_count"] = after["changed_count"] = drift_val.get("changed_count")
             before["sample_changes"] = after["sample_changes"] = drift_val["sample_changes"][:2]
