@@ -52,9 +52,23 @@ def split_dirs(values: list[str] | None) -> list[Path]:
     return out
 
 
-def collect_command_labels(dirs: list[Path], label_regex: str) -> dict[str, set[str]]:
-    """Map each command label found in `dirs` to the files declaring it."""
-    rx = re.compile(label_regex)
+DEFAULT_LABEL_REGEXES = [
+    DEFAULT_LABEL_REGEX,
+    r'\b[A-Za-z_][A-Za-z0-9_]*Spec::new\s*\(\s*"(?:[^"\\]|\\.)*"\s*,\s*"((?:[^"\\]|\\.)*)"',
+]
+DEFAULT_MENU_ARRAY_REGEX = r"\.\s*menu\s*\(\s*&\[([^\]]+)\]"
+_QUOTED_RX = re.compile(r'"((?:[^"\\]|\\.)*)"')
+
+
+def collect_command_labels(
+    dirs: list[Path],
+    label_regex: str | list[str],
+    menu_array_regex: str | None = None,
+) -> dict[str, set[str]]:
+    """Map each command label / menu path segment found in `dirs` to the files declaring it."""
+    patterns = [label_regex] if isinstance(label_regex, str) else list(label_regex)
+    rxs = [re.compile(p) for p in patterns]
+    menu_rx = re.compile(menu_array_regex) if menu_array_regex else None
     labels: dict[str, set[str]] = {}
     for root in dirs:
         root = root.resolve(strict=True)
@@ -63,21 +77,37 @@ def collect_command_labels(dirs: list[Path], label_regex: str) -> dict[str, set[
             if is_test_path(rel):
                 continue
             text = strip_cfg_test_blocks(rs.read_text(encoding="utf-8-sig", errors="replace"))
-            for m in rx.finditer(text):
-                label = _unescape_rust(m.group(1))
-                if label.strip():
-                    labels.setdefault(label, set()).add(f"{root.name}/{rel.as_posix()}")
+            where = f"{root.name}/{rel.as_posix()}"
+            for rx in rxs:
+                for m in rx.finditer(text):
+                    label = _unescape_rust(m.group(1))
+                    if label.strip():
+                        labels.setdefault(label, set()).add(where)
+            if menu_rx is not None:
+                for m in menu_rx.finditer(text):
+                    body = m.group(1) if menu_rx.groups >= 1 else m.group(0)
+                    for q in _QUOTED_RX.finditer(body):
+                        seg = _unescape_rust(q.group(1))
+                        if seg.strip():
+                            labels.setdefault(seg, set()).add(where)
     return labels
 
 
-def audit(ui_dir: Path, tsv_path: Path, extra_dirs: list[Path], label_regex: str) -> dict[str, Any]:
+def audit(
+    ui_dir: Path,
+    tsv_path: Path,
+    extra_dirs: list[Path],
+    label_regex: str | list[str],
+    menu_array_regex: str | None = None,
+) -> dict[str, Any]:
+    label_regexes = [label_regex] if isinstance(label_regex, str) else list(label_regex)
     report = audit_ui_keys(ui_dir, tsv_path)
     if not extra_dirs:
         return report
 
     have = load_tsv_keys(tsv_path)
     ui_used = collect_ui_keys(ui_dir)
-    labels = collect_command_labels(extra_dirs, label_regex)
+    labels = collect_command_labels(extra_dirs, label_regexes, menu_array_regex)
     missing_ui = sorted(k for k in ui_used if k not in have)
     # A label already used as a UI key is reported once, under the UI category.
     missing_cmd = sorted(k for k in labels if k not in have and k not in ui_used)
@@ -105,7 +135,9 @@ def audit(ui_dir: Path, tsv_path: Path, extra_dirs: list[Path], label_regex: str
             "missing_command_labels": missing_cmd,
             "missing_command_labels_by_file": dict(sorted(cmd_by_file.items())),
             "extra_source_dirs": [p.name for p in extra_dirs],
-            "label_regex": label_regex,
+            "label_regex": label_regexes[0] if label_regexes else "",
+            "label_regexes": label_regexes,
+            "menu_array_regex": menu_array_regex,
         }
     )
     return report
@@ -124,20 +156,42 @@ def main() -> int:
     )
     parser.add_argument(
         "--label-regex",
-        default=DEFAULT_LABEL_REGEX,
-        help="Regex with one capture group for the label literal (default: %(default)s).",
+        action="append",
+        default=None,
+        help="Regex with one capture group for the label literal; repeatable "
+        f"(default: {DEFAULT_LABEL_REGEXES}).",
+    )
+    parser.add_argument(
+        "--menu-array-regex",
+        default=DEFAULT_MENU_ARRAY_REGEX,
+        help="Regex whose first group holds a menu path array; every non-empty "
+        "double-quoted string inside is collected (default: %(default)s).",
     )
     args = parser.parse_args()
 
-    try:
-        rx = re.compile(args.label_regex)
-    except re.error as exc:
-        parser.error(f"invalid --label-regex: {exc}")
-    if rx.groups < 1:
-        parser.error("--label-regex needs one capture group")
+    label_regexes = args.label_regex or list(DEFAULT_LABEL_REGEXES)
+    for pattern in label_regexes:
+        try:
+            rx = re.compile(pattern)
+        except re.error as exc:
+            parser.error(f"invalid --label-regex: {exc}")
+        if rx.groups < 1:
+            parser.error("--label-regex needs one capture group")
+    menu_regex = args.menu_array_regex or None
+    if menu_regex:
+        try:
+            re.compile(menu_regex)
+        except re.error as exc:
+            parser.error(f"invalid --menu-array-regex: {exc}")
 
     extra = split_dirs(args.extra_source_dirs)
-    report = audit(args.audit_ui_dir.resolve(strict=True), args.tsv.resolve(strict=True), extra, args.label_regex)
+    report = audit(
+        args.audit_ui_dir.resolve(strict=True),
+        args.tsv.resolve(strict=True),
+        extra,
+        label_regexes,
+        menu_regex,
+    )
     args.output_report.parent.mkdir(parents=True, exist_ok=True)
     args.output_report.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     skip = ("missing_keys_sample", "missing_by_file", "missing_ui_keys", "missing_command_labels", "missing_command_labels_by_file")
