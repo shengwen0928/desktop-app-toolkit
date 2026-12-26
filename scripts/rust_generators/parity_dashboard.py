@@ -638,7 +638,10 @@ def _extract_visual(data: Dict[str, Any]) -> Dict[str, Any]:
     the primary screen's single-pair metrics are carried forward so baseline checks stay comparable.
     """
     label = "visual"
-    if data.get("mode") == "batch":
+    # Dispatch order: per_screen (manifest batch, may also carry summary) -> screens -> single pair.
+    if isinstance(data.get("per_screen"), list):
+        return _extract_visual_manifest_batch(data)
+    if data.get("mode") == "batch" or isinstance(data.get("screens"), list):
         return _extract_visual_batch(data)
     resolution_matched = data.get("resolution_matched")
     if not isinstance(resolution_matched, bool):
@@ -800,7 +803,8 @@ def _extract_visual_manifest_batch(data: Dict[str, Any]) -> Dict[str, Any]:
 
 def _extract_visual_batch(data: Dict[str, Any]) -> Dict[str, Any]:
     label = "visual"
-    if "per_screen" in data and "summary" not in data:
+    # per_screen (manifest batch) wins even when a summary field is also present (Wave 122+).
+    if isinstance(data.get("per_screen"), list):
         return _extract_visual_manifest_batch(data)
     summary = _require_dict(data, "summary", label)
     screens_raw = data.get("screens")

@@ -1786,3 +1786,8 @@ overlay 只繪製 `Connected=true` 且 `LastActivityAt > lastHumanInputAt` 的 A
 ## Wave 124
 
 `parity_dashboard.py` 的 `_extract_visual_manifest_batch` 同樣讀取 `summary.resolution_match_rate_pct` 與 `summary.size_mismatched_screens`（`--capture-manifest` + `--reference-map` 報告），因此 `## Action Plan` 的 `- **Size mismatches**: ...` 對此類報告也會自動顯示；總表 Visual Parity (Multi-Screen) 細節欄在欄位存在時附上 `res_match=<pct>%`。
+
+
+## Wave 125
+
+修正 `parity_dashboard.py` 視覺報告分派契約：Wave 122 起 manifest batch 報告同時含 `per_screen` 與 `summary`，舊邏輯因 `summary` 存在而誤派到 `_extract_visual_batch`（報 `screens must be a list of objects`）。現在 `_extract_visual` 依序判斷：`per_screen` 為 list → `_extract_visual_manifest_batch`；`screens` 為 list（或 `mode == "batch"`）→ `_extract_visual_batch`；其餘走單一畫面提取。
