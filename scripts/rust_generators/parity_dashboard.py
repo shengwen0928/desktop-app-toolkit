@@ -796,6 +796,41 @@ def _compare_to_baseline(sections: Dict[str, Any], baseline: Dict[str, Any]) -> 
     return found
 
 
+#: (section, key, direction, display name): "up" = higher is better, "down" = lower is better.
+_IMPROVEMENT_RULES = (
+    ("real_corpus", "roundtrip_lossless_pct", "up", "lossless_pct"),
+    ("command_aliases", "resolution_pct", "up", "resolution_pct"),
+    ("system_variables", "coverage_pct", "up", "coverage_pct"),
+    ("i18n_parity", "coverage_pct", "up", "coverage_pct"),
+    ("visual_parity", "rgb_similarity_pct", "up", "rgb_similarity_pct"),
+    ("visual_parity", "pixel_match_within_tol_pct", "up", "pixel_match_within_tol_pct"),
+    ("visual_parity", "edge_similarity_pct", "up", "edge_similarity_pct"),
+    ("a11y_tree", "a11y_health_pct", "up", "a11y_health_pct"),
+    ("a11y_tree", "critical_defects", "down", "critical_defects"),
+    ("engine_stubs", "total_stubs", "down", "remaining_stubs_count"),
+    ("engine_stubs", "partial_impl_count", "down", "honest_partials_count"),
+)
+
+
+def _compute_improvements(sections: Dict[str, Any], baseline: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """List tracked key metrics that genuinely improved versus the baseline dashboard."""
+    base_sections = baseline.get("sections")
+    if not isinstance(base_sections, dict):
+        return []
+    found: List[Dict[str, Any]] = []
+    for sec, key, direction, name in _IMPROVEMENT_RULES:
+        new_sec, old_sec = sections.get(sec), base_sections.get(sec)
+        if not isinstance(new_sec, dict) or not isinstance(old_sec, dict):
+            continue
+        new_v, old_v = new_sec.get(key), old_sec.get(key)
+        if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in (new_v, old_v)):
+            continue
+        better = new_v > old_v if direction == "up" else new_v < old_v
+        if better:
+            found.append({"metric": f"{sec}.{name}", "before": old_v, "after": new_v, "delta": round(new_v - old_v, 4)})
+    return found
+
+
 def build_dashboard(
     corpus_report: Optional[Path] = None,
     alias_report: Optional[Path] = None,
@@ -891,6 +926,7 @@ def build_dashboard(
         base = _load_json_object(baseline_dashboard, "baseline dashboard")
         regressions.extend(_compare_to_baseline(sections, base))
         out["regressions"] = regressions
+        out["improvements"] = _compute_improvements(sections, base)
     elif regressions:
         out["regressions"] = regressions
     return out
@@ -903,6 +939,12 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
     ]
     if dashboard.get("regressions"):
         lines.append("> **REGRESSION DETECTED**: " + "; ".join(_escape_md_cell(r) for r in dashboard["regressions"]))
+        lines.append("")
+    if dashboard.get("improvements"):
+        lines.append("## Improvements vs Baseline")
+        lines.append("")
+        for imp in dashboard["improvements"]:
+            lines.append(f"- {_escape_md_cell(str(imp['metric']))}: {imp['before']} -> {imp['after']} ({imp['delta']:+g})")
         lines.append("")
     lines.extend([
         "| Dimension | Key Metric | Details |",
