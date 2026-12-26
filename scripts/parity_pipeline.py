@@ -38,12 +38,84 @@ def _run_step(toolkit_py: Path, subcmd: str, extra_args: list[str]) -> None:
         raise SystemExit(f"parity-pipeline step failed: {subcmd} (exit {proc.returncode})")
 
 
+def _run_codegen_steps(toolkit_py: Path, args: argparse.Namespace, rep: Path) -> None:
+    """Full (non-incremental) codegen + cargo-clippy steps; need all four roots."""
+    unpacked = args.unpacked_root.resolve(strict=True)
+    source = args.source_root.resolve(strict=True)
+    target_ws = args.target_workspace.resolve(strict=True)
+    bridge = args.bridge_crate.resolve()
+    (bridge / "src").mkdir(parents=True, exist_ok=True)
+    _run_step(toolkit_py, "command-spec-extract", [
+        "--unpacked-root", str(unpacked),
+        "--source-root", str(source),
+        "--target-rust-root", str(target_ws),
+        "--output-report", str(rep / "command_spec_parity.json"),
+        "--emit-rust", str(bridge / "src" / "command_parity.rs"),
+    ])
+
+    _run_step(toolkit_py, "command-codegen", [
+        "--parity-json", str(rep / "command_spec_parity.json"),
+        "--output-rs", str(bridge / "src" / "generated_commands.rs"),
+    ])
+
+    _run_step(toolkit_py, "ui-spec-to-egui", [
+        "--unpacked-root", str(unpacked),
+        "--source-root", str(source),
+        "--output-ir", str(rep / "ui_spec_ir.json"),
+        "--emit-egui-rs", str(bridge / "src" / "ui_specs.rs"),
+    ])
+
+    _run_step(toolkit_py, "egui-dialog-codegen", [
+        "--ui-ir", str(rep / "ui_spec_ir.json"),
+        "--output-rs", str(bridge / "src" / "generated_dialogs.rs"),
+    ])
+
+    if args.target_tsv_dir is not None:
+        _run_step(toolkit_py, "asset-i18n-sync", [
+            "--unpacked-root", str(unpacked),
+            "--target-tsv-dir", str(args.target_tsv_dir.resolve(strict=True)),
+            "--locale", args.locale,
+            "--output-report", str(rep / f"i18n_{args.locale}_audit.json"),
+            "--emit-rust", str(bridge / "src" / "i18n_glossary.rs"),
+        ])
+
+    _run_step(toolkit_py, "format-codec-bridge", [
+        "--specimen-root", str(source),
+        "--output-report", str(rep / "format_codec_audit.json"),
+        "--emit-rust", str(bridge / "src" / "format_registry.rs"),
+    ])
+
+    if args.code_ir_src_dir is not None:
+        _run_step(toolkit_py, "algo-behavior-lifter", [
+            "--code-ir-src-dir", str(args.code_ir_src_dir.resolve(strict=True)),
+            "--output-report", str(rep / "algo_behavior_specs.json"),
+            "--emit-rust", str(bridge / "src" / "subsystem_specs.rs"),
+        ])
+
+    oracle_args = [
+        "--reports-dir", str(rep),
+        "--output-scorecard", str(rep / "parity_oracle_scorecard.json"),
+        "--emit-rust", str(bridge / "src" / "parity_scorecard.rs"),
+    ]
+    if args.workspace_manifest is not None:
+        oracle_args += ["--workspace-manifest", str(args.workspace_manifest.resolve())]
+    _run_step(toolkit_py, "parity-oracle-verifier", oracle_args)
+
+    _run_step(toolkit_py, "rust-parity-injector", [
+        "--target-workspace", str(target_ws),
+        "--bridge-crate", str(bridge),
+        "--output-plan", str(rep / "rust_parity_injection_plan.json"),
+        "--emit-runtime-store",
+        *([] if args.skip_clippy else ["--verify-clippy"]),
+    ])
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--unpacked-root", type=Path, required=True)
-    parser.add_argument("--source-root", type=Path, required=True)
-    parser.add_argument("--target-workspace", type=Path, required=True)
-    parser.add_argument("--bridge-crate", type=Path, required=True)
+    parser.add_argument("--unpacked-root", type=Path, default=None)
+    parser.add_argument("--source-root", type=Path, default=None)
+    parser.add_argument("--target-workspace", type=Path, default=None)
+    parser.add_argument("--bridge-crate", type=Path, default=None)
     parser.add_argument("--reports-dir", type=Path, required=True)
     parser.add_argument("--target-tsv-dir", type=Path, default=None)
     parser.add_argument("--locale", default="zh_tw")
@@ -140,12 +212,16 @@ def main() -> int:
         parser.error("--i18n-ui-dir and --i18n-tsv must be given together")
 
     toolkit_py = Path(__file__).resolve().parent / "toolkit.py"
-    unpacked = args.unpacked_root.resolve(strict=True)
-    source = args.source_root.resolve(strict=True)
-    target_ws = args.target_workspace.resolve(strict=True)
-    bridge = args.bridge_crate.resolve()
+    codegen_roots = (args.unpacked_root, args.source_root, args.target_workspace, args.bridge_crate)
+    run_codegen = all(r is not None for r in codegen_roots)
+    if not run_codegen:
+        if not args.inherit_from_baseline:
+            parser.error("--unpacked-root, --source-root, --target-workspace and --bridge-crate "
+                         "are required unless --inherit-from-baseline is given")
+        if any(r is not None for r in codegen_roots):
+            parser.error("--unpacked-root, --source-root, --target-workspace and --bridge-crate "
+                         "must be given together")
     rep = args.reports_dir.resolve()
-    (bridge / "src").mkdir(parents=True, exist_ok=True)
     rep.mkdir(parents=True, exist_ok=True)
     pre = f"{args.report_prefix}_" if args.report_prefix else ""
 
@@ -155,69 +231,8 @@ def main() -> int:
             "--out-json", str(rep / f"{pre}live_capture_manifest.json"),
         ])
 
-    _run_step(toolkit_py, "command-spec-extract", [
-        "--unpacked-root", str(unpacked),
-        "--source-root", str(source),
-        "--target-rust-root", str(target_ws),
-        "--output-report", str(rep / "command_spec_parity.json"),
-        "--emit-rust", str(bridge / "src" / "command_parity.rs"),
-    ])
-
-    _run_step(toolkit_py, "command-codegen", [
-        "--parity-json", str(rep / "command_spec_parity.json"),
-        "--output-rs", str(bridge / "src" / "generated_commands.rs"),
-    ])
-
-    _run_step(toolkit_py, "ui-spec-to-egui", [
-        "--unpacked-root", str(unpacked),
-        "--source-root", str(source),
-        "--output-ir", str(rep / "ui_spec_ir.json"),
-        "--emit-egui-rs", str(bridge / "src" / "ui_specs.rs"),
-    ])
-
-    _run_step(toolkit_py, "egui-dialog-codegen", [
-        "--ui-ir", str(rep / "ui_spec_ir.json"),
-        "--output-rs", str(bridge / "src" / "generated_dialogs.rs"),
-    ])
-
-    if args.target_tsv_dir is not None:
-        _run_step(toolkit_py, "asset-i18n-sync", [
-            "--unpacked-root", str(unpacked),
-            "--target-tsv-dir", str(args.target_tsv_dir.resolve(strict=True)),
-            "--locale", args.locale,
-            "--output-report", str(rep / f"i18n_{args.locale}_audit.json"),
-            "--emit-rust", str(bridge / "src" / "i18n_glossary.rs"),
-        ])
-
-    _run_step(toolkit_py, "format-codec-bridge", [
-        "--specimen-root", str(source),
-        "--output-report", str(rep / "format_codec_audit.json"),
-        "--emit-rust", str(bridge / "src" / "format_registry.rs"),
-    ])
-
-    if args.code_ir_src_dir is not None:
-        _run_step(toolkit_py, "algo-behavior-lifter", [
-            "--code-ir-src-dir", str(args.code_ir_src_dir.resolve(strict=True)),
-            "--output-report", str(rep / "algo_behavior_specs.json"),
-            "--emit-rust", str(bridge / "src" / "subsystem_specs.rs"),
-        ])
-
-    oracle_args = [
-        "--reports-dir", str(rep),
-        "--output-scorecard", str(rep / "parity_oracle_scorecard.json"),
-        "--emit-rust", str(bridge / "src" / "parity_scorecard.rs"),
-    ]
-    if args.workspace_manifest is not None:
-        oracle_args += ["--workspace-manifest", str(args.workspace_manifest.resolve())]
-    _run_step(toolkit_py, "parity-oracle-verifier", oracle_args)
-
-    _run_step(toolkit_py, "rust-parity-injector", [
-        "--target-workspace", str(target_ws),
-        "--bridge-crate", str(bridge),
-        "--output-plan", str(rep / "rust_parity_injection_plan.json"),
-        "--emit-runtime-store",
-        *([] if args.skip_clippy else ["--verify-clippy"]),
-    ])
+    if run_codegen:
+        _run_codegen_steps(toolkit_py, args, rep)
 
     dash_args: list[str] = ["--app-name", args.app_name]
     if args.icon_target_dir is not None and args.icon_unpacked_dir is not None:
