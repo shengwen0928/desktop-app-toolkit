@@ -470,8 +470,54 @@ def build_action_plan(unwired: List[Dict[str, Any]]) -> Dict[str, Any]:
     return plan
 
 
+LEGACY_CONTROL_RES = [
+    re.compile(r'\bui\s*\.\s*checkbox\s*\('),
+    re.compile(r'\bui\s*\.\s*radio_value\s*\('),
+    re.compile(r'\bui\s*\.\s*radio\s*\('),
+    re.compile(r'\begui\s*::\s*Checkbox\s*::\s*new\s*\('),
+    re.compile(r'\begui\s*::\s*RadioButton\s*::\s*new\s*\('),
+]
+
+
+def audit_control_style(source_dir: Path, styled_prefix: str, exclude_files: List[str],
+                        exclude_dirs: List[str] | None = None) -> Dict[str, Any]:
+    """Count legacy egui checkbox/radio calls vs project-styled wrapper calls per file."""
+    styled_res = [re.compile(r'(?<!\w)' + re.escape(styled_prefix) + name + r'\s*\(')
+                  for name in ("checkbox", "radio_value")]
+    excl = {n.strip().lower() for n in exclude_files if n.strip()}
+    files = iter_rust_files(source_dir, exclude_dirs) if source_dir.exists() else []
+    rows: List[Dict[str, Any]] = []
+    legacy_total = styled_total = 0
+    for rf in files:
+        if rf.name.lower() in excl:
+            continue
+        cleaned = _clean_source(rf.read_text(encoding="utf-8", errors="ignore"))
+        legacy_lines = sorted({cleaned.count("\n", 0, m.start()) + 1 for rx in LEGACY_CONTROL_RES for m in rx.finditer(cleaned)})
+        legacy_n = sum(len(rx.findall(cleaned)) for rx in LEGACY_CONTROL_RES)
+        styled_n = sum(len(rx.findall(cleaned)) for rx in styled_res)
+        if not legacy_n and not styled_n:
+            continue
+        rel = rf.name if source_dir.is_file() else str(rf.relative_to(source_dir)).replace("\\", "/")
+        rows.append({"file": rel, "legacy_count": legacy_n, "styled_count": styled_n, "lines": legacy_lines})
+        legacy_total += legacy_n
+        styled_total += styled_n
+    rows.sort(key=lambda r: (-r["legacy_count"], r["file"]))
+    total = legacy_total + styled_total
+    return {
+        "styled_prefix": styled_prefix,
+        "styled_count": styled_total,
+        "legacy_count": legacy_total,
+        "consistency_pct": round(100.0 * styled_total / total, 2) if total else 100.0,
+        "by_file": rows,
+    }
+
+
 def main(argv: List[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Audit unwired/dead UI button calls in Rust UI code.")
+    parser.add_argument("--audit-control-style", action="store_true", help="Add control_style_consistency to the report: legacy ui.checkbox/radio calls vs --styled-prefix wrappers under --source-dir.")
+    parser.add_argument("--styled-prefix", default="win32_dlg::", help="Prefix of the project's styled control wrappers (e.g. win32_dlg::checkbox).")
+    parser.add_argument("--exclude-style-files", default="win32_dlg.rs", help="Comma-separated file names skipped by the style audit (wrapper definition files).")
+    parser.add_argument("--fail-on-legacy-controls", action="store_true", help="With --audit-control-style, exit 2 when legacy_count > 0.")
     parser.add_argument("--source-dir", required=True, help="UI source directory or file to scan.")
     parser.add_argument("--include-controls", action="store_true", help="Also audit checkbox(), slider(), edit_h(), and radio() bindings in addition to button().")
     parser.add_argument("--include-egui", action="store_true", help="Also audit standard egui::Ui controls (ui.button/small_button/checkbox/selectable_label/selectable_value/add(Button::new ..)); only explicitly discarded responses count as unwired. Default off keeps legacy counts unchanged.")
@@ -633,6 +679,10 @@ def main(argv: List[str] | None = None) -> int:
         if regressions:
             report["regressions"] = regressions
 
+    if args.audit_control_style:
+        report["control_style_consistency"] = audit_control_style(
+            src_root, args.styled_prefix, args.exclude_style_files.split(","), args.exclude_dirs)
+
     text = json.dumps(report, ensure_ascii=False, indent=2)
     if args.output_report:
         out = Path(args.output_report)
@@ -641,6 +691,8 @@ def main(argv: List[str] | None = None) -> int:
     print(text)
     if args.fail_on_regression and regressions:
         return 1
+    if args.fail_on_legacy_controls and args.audit_control_style and report["control_style_consistency"]["legacy_count"] > 0:
+        return 2
     return 0
 
 
