@@ -93,6 +93,74 @@ def collect_command_labels(
     return labels
 
 
+UI_WIDGET_CALLS = ("show_dialog", "group_box", "button", "checkbox", "radio_value", "label")
+_WIDGET_CALL_RX = re.compile(r"\b(" + "|".join(UI_WIDGET_CALLS) + r")\s*\(")
+_NON_ASCII_RX = re.compile(r"[^\x00-\x7f]")
+
+
+def _call_args(text: str, start: int) -> tuple[list[tuple[int, str]], int]:
+    """Split the balanced call args at `start` (just after `(`) into (offset, text) top-level args."""
+    args: list[tuple[int, str]] = []
+    depth, i, arg_start, n = 1, start, start, len(text)
+    while i < n and depth > 0:
+        c = text[i]
+        if c == '"':
+            i += 1
+            while i < n and text[i] != '"':
+                i += 2 if text[i] == "\\" else 1
+        elif c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+            if depth == 0:
+                args.append((arg_start, text[arg_start:i]))
+        elif c == "," and depth == 1:
+            args.append((arg_start, text[arg_start:i]))
+            arg_start = i + 1
+        i += 1
+    return args, i
+
+
+def audit_hardcoded_ui_strings(ui_dir: Path, limit: int = 50) -> dict[str, Any]:
+    """Find non-ASCII string literals passed directly to UI widget calls (bypassing translation)."""
+    root = ui_dir.resolve(strict=True)
+    count = 0
+    samples: list[dict[str, Any]] = []
+    direct_rx = re.compile(r'^\s*&?\s*"((?:[^"\\]|\\.)*)"\s*$', re.S)
+    for rs in sorted(root.rglob("*.rs")):
+        rel = rs.relative_to(root)
+        if is_test_path(rel):
+            continue
+        text = strip_cfg_test_blocks(rs.read_text(encoding="utf-8-sig", errors="replace"))
+        for m in _WIDGET_CALL_RX.finditer(text):
+            line_start = text.rfind("\n", 0, m.start()) + 1
+            if text[line_start:m.start()].lstrip().startswith("//"):
+                continue
+            args, _ = _call_args(text, m.end())
+            for off, arg in args:
+                dm = direct_rx.match(arg)
+                if not dm:
+                    continue
+                lit = _unescape_rust(dm.group(1))
+                if not _NON_ASCII_RX.search(lit):
+                    continue
+                count += 1
+                if len(samples) < limit:
+                    quote = text.index('"', off)
+                    samples.append(
+                        {
+                            "file": f"{root.name}/{rel.as_posix()}",
+                            "line": text.count("\n", 0, quote) + 1,
+                            "text": lit,
+                        }
+                    )
+    return {
+        "hardcoded_ui_strings_count": count,
+        "hardcoded_ui_strings_sample": samples,
+        "hardcoded_ui_widget_calls": list(UI_WIDGET_CALLS),
+    }
+
+
 def find_duplicate_keys(tsv_path: Path, limit: int = 50) -> tuple[int, list[dict[str, Any]]]:
     """Detect repeated (context, key) entries; returns (total count, first `limit` entries)."""
     seen: dict[tuple[str, str], list[int]] = {}
@@ -198,6 +266,18 @@ def main() -> int:
         action="store_true",
         help="Exit 1 when the TSV has duplicate (context, key) entries (default: off).",
     )
+    parser.add_argument(
+        "--audit-hardcoded-ui-strings",
+        action="store_true",
+        help="Also report non-ASCII string literals passed directly to UI widget calls "
+        f"({', '.join(UI_WIDGET_CALLS)}) instead of the translation helper.",
+    )
+    parser.add_argument(
+        "--ui-src-dir",
+        type=Path,
+        default=None,
+        help="Directory scanned by --audit-hardcoded-ui-strings (default: --audit-ui-dir).",
+    )
     args = parser.parse_args()
 
     label_regexes = args.label_regex or list(DEFAULT_LABEL_REGEXES)
@@ -223,9 +303,11 @@ def main() -> int:
         label_regexes,
         menu_regex,
     )
+    if args.audit_hardcoded_ui_strings:
+        report.update(audit_hardcoded_ui_strings((args.ui_src_dir or args.audit_ui_dir)))
     args.output_report.parent.mkdir(parents=True, exist_ok=True)
     args.output_report.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    skip = ("missing_keys_sample", "missing_by_file", "missing_ui_keys", "missing_command_labels", "missing_command_labels_by_file", "duplicate_keys")
+    skip = ("missing_keys_sample", "missing_by_file", "missing_ui_keys", "missing_command_labels", "missing_command_labels_by_file", "duplicate_keys", "hardcoded_ui_strings_sample")
     print(json.dumps({k: v for k, v in report.items() if k not in skip}, indent=2, ensure_ascii=False))
     if args.fail_on_duplicates and report.get("duplicate_keys_count", 0) > 0:
         print(f"duplicate keys found: {report['duplicate_keys_count']}", file=sys.stderr)
