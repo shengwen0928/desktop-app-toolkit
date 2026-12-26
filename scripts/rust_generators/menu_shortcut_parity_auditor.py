@@ -335,6 +335,19 @@ def audit(
             ours.setdefault(combo, []).append(cid)
             ours_detail.setdefault(combo, []).append({"command": cid, "shortcut": sc, "origin": origin, "source": loc})
 
+    def canonical_base(cmd_id: str) -> str:
+        return (cmd_id[3:] if cmd_id.lower().startswith("ui.") else cmd_id).lower()
+
+    # An engine command and its `ui.` wrapper sharing one combo are ONE logical
+    # command bound across two layers, not a real conflict.
+    wrapper_pairs: List[Dict[str, Any]] = []
+    for combo, ids_ in sorted(ours.items()):
+        if len(ids_) > 1 and len({canonical_base(i) for i in ids_}) == 1:
+            wrapper_pairs.append(
+                {"combo": combo, "canonical": canonical_base(ids_[0]), "commands": sorted(ids_), "entries": ours_detail[combo]}
+            )
+    wrapper_combos = {w["combo"] for w in wrapper_pairs}
+
     report: Dict[str, Any] = {
         "menu_files": [str(p) for p in menu_files],
         "engine_commands_total": len(ids),
@@ -349,10 +362,11 @@ def audit(
         "unresolved_commands": unresolved,
         "own_shortcuts_total": sum(len(v) for v in ours.values()),
         "own_shortcut_combos_total": len(ours),
-        "own_shortcut_conflicts": {c: v for c, v in sorted(ours.items()) if len(v) > 1},
+        "own_shortcut_conflicts": {c: v for c, v in sorted(ours.items()) if len(v) > 1 and c not in wrapper_combos},
         "own_shortcut_conflict_details": [
-            {"combo": c, "entries": d} for c, d in sorted(ours_detail.items()) if len(d) > 1
+            {"combo": c, "entries": d} for c, d in sorted(ours_detail.items()) if len(d) > 1 and c not in wrapper_combos
         ],
+        "own_shortcut_wrapper_pairs": wrapper_pairs,
     }
     if accelerator_xml is not None:
         acc = load_accelerators(accelerator_xml)
@@ -415,6 +429,11 @@ def to_markdown(r: Dict[str, Any]) -> str:
                     )
     else:
         lines.append("None.")
+    if r.get("own_shortcut_wrapper_pairs"):
+        lines += ["", "## Info: Engine / UI Wrapper Pairs (not conflicts)", "",
+                  "| shortcut | canonical command | bound as |", "|---|---|---|"]
+        for w in r["own_shortcut_wrapper_pairs"]:
+            lines.append(f"| `{w['combo']}` | `{w['canonical']}` | {' / '.join(f'`{c}`' for c in w['commands'])} |")
     return "\n".join(lines) + "\n"
 
 
