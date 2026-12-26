@@ -1802,6 +1802,8 @@ overlay 只繪製 `Connected=true` 且 `LastActivityAt > lastHumanInputAt` 的 A
 
 `parity_pipeline.py` 新增選填 `--visual-emit-diff-dir <dir>`：在批次視覺模式（`--visual-batch-manifest`，或 `--visual-capture-manifest` + `--visual-reference-map`）下自動轉發 `--emit-diff-dir <dir>` 給 `visual_screenshot_parity_auditor.py`，產出逐畫面 `<screen>_diff.png` 差異熱圖；未搭配批次模式時報錯。
 
+`parity_pipeline.py` 另新增選填 `--capture-fail-on-size-mismatch`（需搭配 `--live-capture-plan`）：透傳 `--fail-on-size-mismatch` 給 `live_ui_capture.py`，任一步驟 `size_match` 為 false 即以 exit 2 中止（manifest 仍先寫出，並先印出 `capture_size_mismatches` 明細）。管線結尾 `SUMMARY` 區段會在 stdout 記錄 `capture_size_mismatches` 數量，以及視覺報告中的 `size_mismatched_screens` 與 `diff_gallery` 路徑（若存在）。
+
 
 ## Wave 128
 

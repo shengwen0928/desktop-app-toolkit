@@ -26,6 +26,7 @@ Optional 6-dimension stage (every flag optional; omitted flags skip that stage):
 from __future__ import annotations
 
 import argparse
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -36,6 +37,38 @@ def _run_step(toolkit_py: Path, subcmd: str, extra_args: list[str]) -> None:
     proc = subprocess.run([sys.executable, str(toolkit_py), subcmd, *extra_args])
     if proc.returncode != 0:
         raise SystemExit(f"parity-pipeline step failed: {subcmd} (exit {proc.returncode})")
+
+
+def _load_json(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _print_capture_mismatches(manifest: Path) -> list:
+    """Print live-capture `size_mismatches` (if any) from the manifest; return them."""
+    mism = _load_json(manifest).get("size_mismatches") or []
+    if mism:
+        print(f"[parity-pipeline] capture_size_mismatches: {len(mism)}", flush=True)
+        for m in mism:
+            if isinstance(m, dict):
+                print(f"  - {m.get('name')}: expected={m.get('expected_size')} "
+                      f"delta={m.get('size_delta_px')}", flush=True)
+    return mism
+
+
+def _print_visual_summary(report: Path) -> None:
+    """Print visual-parity `size_mismatched_screens` and `diff_gallery_md` (if present)."""
+    data = _load_json(report)
+    summ = data.get("summary") if isinstance(data.get("summary"), dict) else {}
+    mism = summ.get("size_mismatched_screens") or data.get("size_mismatched_screens") or []
+    gallery = summ.get("diff_gallery_md") or data.get("diff_gallery_md")
+    if mism:
+        print(f"[parity-pipeline] visual size_mismatched_screens: {len(mism)}", flush=True)
+    if gallery:
+        print(f"[parity-pipeline] diff_gallery: {gallery}", flush=True)
 
 
 def _run_codegen_steps(toolkit_py: Path, args: argparse.Namespace, rep: Path) -> None:
@@ -215,7 +248,11 @@ def main() -> int:
                      help="Forward --inherit-from-baseline to parity-dashboard (needs --baseline-dashboard): dimensions not refreshed this run inherit the baseline's report paths.")
     six.add_argument("--live-capture-plan", type=Path, default=None,
                      help="live-ui-capture plan JSON; run FIRST (before visual/a11y auditors), writing <reports-dir>/<prefix>_live_capture_manifest.json.")
+    six.add_argument("--capture-fail-on-size-mismatch", action="store_true",
+                     help="Forward --fail-on-size-mismatch to live-ui-capture (needs --live-capture-plan): the capture step exits 2 when any step has size_match false; mismatches are still printed.")
     args = parser.parse_args()
+    if args.capture_fail_on_size_mismatch and args.live_capture_plan is None:
+        parser.error("--capture-fail-on-size-mismatch requires --live-capture-plan")
     if args.fail_on_regression and args.baseline_dashboard is None:
         parser.error("--fail-on-regression requires --baseline-dashboard")
     if args.inherit_from_baseline and args.baseline_dashboard is None:
@@ -237,11 +274,19 @@ def main() -> int:
     rep.mkdir(parents=True, exist_ok=True)
     pre = f"{args.report_prefix}_" if args.report_prefix else ""
 
+    capture_mismatches: list = []
     if args.live_capture_plan is not None:
-        _run_step(toolkit_py, "live-ui-capture", [
+        capture_manifest = rep / f"{pre}live_capture_manifest.json"
+        capture_args = [
             "--plan-json", str(args.live_capture_plan.resolve(strict=True)),
-            "--out-json", str(rep / f"{pre}live_capture_manifest.json"),
-        ])
+            "--out-json", str(capture_manifest),
+        ]
+        if args.capture_fail_on_size_mismatch:
+            capture_args.append("--fail-on-size-mismatch")
+        try:
+            _run_step(toolkit_py, "live-ui-capture", capture_args)
+        finally:
+            capture_mismatches = _print_capture_mismatches(capture_manifest)
 
     if run_codegen:
         _run_codegen_steps(toolkit_py, args, rep)
@@ -477,6 +522,13 @@ def main() -> int:
         if args.fail_on_regression:
             dash_args.append("--fail-on-regression")
         _run_step(toolkit_py, "parity-dashboard", dash_args)
+    print("=== [parity-pipeline] SUMMARY ===", flush=True)
+    if args.live_capture_plan is not None:
+        print(f"[parity-pipeline] capture_size_mismatches: {len(capture_mismatches)}", flush=True)
+    for name in ("visual_capture_parity", "visual_batch_parity"):
+        report_path = rep / f"{pre}{name}.json"
+        if report_path.is_file():
+            _print_visual_summary(report_path)
     print("=== [parity-pipeline] COMPLETE ===", flush=True)
     return 0
 
