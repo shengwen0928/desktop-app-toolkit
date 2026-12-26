@@ -967,8 +967,13 @@ def audit_manifest(manifest_path: str, max_shift_px: int = 3, top_hotspots: int 
                         annotate_hotspots_dir=annotate_hotspots_dir, annotate_name=safe,
                         hotspot_border_margin=hotspot_border_margin)
             wz = rep["worst_zones"][0] if rep["worst_zones"] else None
+            frame_bad = [{"side": side, "ref_hex": d["ref_median_hex"], "cand_hex": d["cand_median_hex"],
+                          "mean_abs_rgb_diff": d["mean_abs_rgb_diff"]}
+                         for side, d in rep.get("window_frame_diagnostics", {}).items() if d.get("mismatch")]
             per_screen.append({
                 "screen_id": sid, "status": "ok",
+                "window_frame_mismatches": {"count": len(frame_bad), "sides": frame_bad},
+                "color_calibration_suggestions": rep["color_calibration_suggestions"][:3],
                 "resolution_matched": rep["resolution_matched"],
                 "rgb_similarity_pct": rep["rgb_similarity_pct"],
                 "pixel_match_within_tol_pct": rep["pixel_match_within_tol_pct"],
@@ -1026,6 +1031,23 @@ def manifest_to_markdown(r: Dict[str, Any]) -> str:
             L.append(f"- {s['screen_id']}: {sg['recommendation']}")
         if s["top_hotspots"]:
             L += ["", f"## {s['screen_id']} top hotspots", ""] + hotspot_rows(s["top_hotspots"])
+    findings: List[str] = []
+    for s in r["per_screen"]:
+        if s["status"] != "ok":
+            continue
+        items: List[str] = []
+        for sg in s.get("alignment_suggestions", []):
+            items.append(f"  - alignment: {sg['recommendation']}")
+        fm = s.get("window_frame_mismatches", {})
+        if fm.get("count"):
+            sides = ", ".join(f"{b['side']} (ref {b['ref_hex']} / cand {b['cand_hex']})" for b in fm["sides"])
+            items.append(f"  - frame border mismatch ({fm['count']}): {sides}")
+        for cs in s.get("color_calibration_suggestions", []):
+            items.append(f"  - color: {cs['recommendation']} (zone {cs['zone']}, median delta {cs['median_rgb_delta']})")
+        if items:
+            findings += [f"- **{s['screen_id']}**"] + items
+    if findings:
+        L += ["", "## Per-Screen Actionable Findings", ""] + findings
     L.append("")
     return "\n".join(L)
 

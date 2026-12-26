@@ -595,6 +595,10 @@ python '<TOOLKIT_DIR>\scripts\toolkit.py' managed-decompile-batch `
 
 - `visual_screenshot_parity_auditor.py`（Wave 102）：每次整圖稽核自動輸出 `window_frame_diagnostics`（整張圖最外圍 `top` y=0、`bottom` y=H-1、`left` x=0、`right` x=W-1 共 4 條 1px 邊），各含 `mean_abs_rgb_diff`、`pct_over_tol`、`ref_median_hex`、`cand_median_hex`、`mismatch`（`mean_abs_rgb_diff > tol`）；任一邊 mismatch 時 Markdown 自動加入 `## Window Frame 1px Border Diagnostics` 表，無需 `--profile-zone`。
 
+## Wave 103：多畫面逐屏可行動診斷
+
+- `visual_screenshot_parity_auditor.py --batch-manifest`（Wave 103）：每個 `per_screen` 項目新增 `window_frame_mismatches`（`count` + `sides` 清單，含 ref/cand hex）與 `color_calibration_suggestions`（最多前 3 筆）；批次 Markdown 新增 `## Per-Screen Actionable Findings`，彙整有對位位移建議、外框不一致或色差的畫面。
+
 ## 已累積技術清單（持續擴充）
 | 技術模組 | 類型 | 位置 |
 |---|---|---|
