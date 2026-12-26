@@ -169,11 +169,31 @@ def _match_paren(src: str, open_idx: int) -> int:
     return n
 
 
-def collect_interactive_commands(root: Path) -> Dict[str, Set[str]]:
+_PARAMS_RE = re.compile(r"\.\s*params\s*\(\s*" + _STR)
+# A run closure that ignores its second (params) argument: `|s, _|` / `|e, _p|`.
+_IGNORES_PARAMS_RE = re.compile(r"\|\s*\w+\s*,\s*_\w*\s*\|")
+
+
+def _takes_no_input(spec_head: str, chain: str) -> bool:
+    """True when a command declares no input: `.params("")`, `.params("{}...")`, no
+    `.params(..)` at all, or a run closure that discards its params argument."""
+    pm = _PARAMS_RE.search(chain)
+    if pm is None:
+        return True
+    body = pm.group(1).strip()
+    return not body or bool(re.match(r"\{\s*\}", body)) or bool(_IGNORES_PARAMS_RE.search(spec_head))
+
+
+def collect_interactive_commands(root: Path) -> Dict[str, Any]:
     """Engine command ids split by whether their builder chain declares ``.interactive(``
-    or ``.transparent()``. A chain runs from one ``CommandSpec::new`` to the next."""
+    or ``.transparent()``. A chain runs from one ``CommandSpec::new`` to the next.
+
+    Also returns ``immediate`` (plain commands taking no input, which act at once) and
+    ``aliases`` (alias -> canonical id) so alias invocations resolve to the real command."""
     interactive: Set[str] = set()
     plain: Set[str] = set()
+    immediate: Set[str] = set()
+    aliases: Dict[str, str] = {}
     for f in sorted(root.rglob("*.rs")):
         try:
             src = strip_comments(read_text(f))
@@ -182,8 +202,23 @@ def collect_interactive_commands(root: Path) -> Dict[str, Set[str]]:
         ms = list(_SPEC_NEW_RE.finditer(src))
         for i, m in enumerate(ms):
             end = ms[i + 1].start() if i + 1 < len(ms) else len(src)
-            (interactive if _INTERACTIVE_RE.search(src[m.end():end]) else plain).add(m.group(1).lower())
-    return {"interactive": interactive, "plain": plain - interactive}
+            cid = m.group(1).lower()
+            chain = src[m.end():end]
+            if _INTERACTIVE_RE.search(chain):
+                interactive.add(cid)
+            else:
+                plain.add(cid)
+                head = src[m.end():_match_paren(src, src.index("(", m.start())) ]
+                if _takes_no_input(head, chain):
+                    immediate.add(cid)
+            for am in _ALIAS_RE.finditer(chain):
+                for s in _STR_RE.finditer(am.group(1)):
+                    aliases.setdefault(s.group(1).lower(), cid)
+    plain -= interactive
+    all_ids = interactive | plain
+    aliases = {a: c for a, c in aliases.items() if a not in all_ids}
+    return {"interactive": interactive, "plain": plain,
+            "immediate": immediate - interactive, "aliases": aliases}
 
 
 def collect_ui_handlers(root: Path) -> Set[str]:
@@ -205,24 +240,43 @@ def collect_ui_handlers(root: Path) -> Set[str]:
     return out
 
 
-def scan_silent_noop_risks(ribbon_src: str, plain: Set[str], handled: Set[str]) -> Dict[str, Any]:
+def scan_silent_noop_risks(ribbon_src: str, plain: Set[str], handled: Set[str],
+                           immediate: Optional[Set[str]] = None,
+                           aliases: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     """Ribbon buttons whose command exists in the engine without an interactive prompt
-    machine and has no UI-side handler: the click would run with defaults or do nothing."""
+    machine and has no UI-side handler: the click would run with defaults or do nothing.
+
+    Aliases resolve to their canonical command first. Plain commands that take no input
+    (``immediate``) act at once, so they are counted as ``immediate_action_count`` and
+    kept out of the risk list, which is limited to commands that expect parameters."""
     src = strip_comments(ribbon_src)
+    immediate = immediate or set()
+    aliases = aliases or {}
     seen: Set[str] = set()
     risks: List[Dict[str, Any]] = []
+    immediate_n = 0
     for bm in _BUTTON_RE.finditer(src):
         c = _CMD_RE.search(bm.group(1))
         if not c:
             continue
-        low = c.group(1).strip().lower()
-        if low in seen or low not in plain or low in handled or is_indicator_only(low):
+        raw = c.group(1).strip().lower()
+        if raw in seen or is_indicator_only(raw):
             continue
-        seen.add(low)
+        seen.add(raw)
+        low = aliases.get(raw, raw)
+        if low not in plain or low in handled or raw in handled:
+            continue
+        if low in immediate:
+            immediate_n += 1
+            continue
         l = _LABEL_RE.search(bm.group(1))
-        risks.append({"cmd": c.group(1), "label": l.group(1) if l else "",
-                      "line": src.count("\n", 0, bm.start()) + 1})
-    return {"count": len(risks), "items": risks[:_NOOP_CAP]}
+        item = {"cmd": c.group(1), "label": l.group(1) if l else "",
+                "line": src.count("\n", 0, bm.start()) + 1}
+        if low != raw:
+            item["alias_of"] = low
+        risks.append(item)
+    return {"count": len(risks), "immediate_action_count": immediate_n,
+            "items": risks[:_NOOP_CAP]}
 
 
 def collect_ui_commands(path: Path) -> Set[str]:
@@ -353,9 +407,12 @@ def audit(ribbon: Dict[str, Any], known: Set[str], sysvars: Set[str],
                               "noop_commands_count": noop["count"],
                               "wired_commands_pct": noop["wired_pct"],
                               "noop_commands": noop["items"]}
-    silent = silent or {"count": 0, "items": []}
+    silent = silent or {"count": 0, "immediate_action_count": 0, "items": []}
     summary["silent_noop_risk_count"] = silent["count"]
+    summary["immediate_action_count"] = silent.get("immediate_action_count", 0)
+    report_immediate = summary["immediate_action_count"]
     report["silent_noop_risk_count"] = silent["count"]
+    report["immediate_action_count"] = report_immediate
     report["silent_noop_risks"] = silent["items"]
     if cuix_panels is not None:
         rust_ids = [p["id"] for t in ribbon["tabs"] for p in t["panels"] if p["id"]]
@@ -427,7 +484,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         if a.engine_cmd_dir and a.ui_src_dir:
             ic = collect_interactive_commands(Path(a.engine_cmd_dir))
             handled = collect_ui_handlers(a.ui_src_dir) | ui_cmds
-            silent = scan_silent_noop_risks(ribbon_src, ic["plain"], handled)
+            silent = scan_silent_noop_risks(ribbon_src, ic["plain"], handled,
+                                            ic["immediate"], ic["aliases"])
         if a.ribbon_dispatch_rs:
             known |= collect_known_literals(Path(a.ribbon_dispatch_rs))
         sysvars = collect_sysvars(Path(a.sysvar_report)) if a.sysvar_report else set()
