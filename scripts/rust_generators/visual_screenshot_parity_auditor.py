@@ -442,7 +442,8 @@ def probe_primary_button_rect(rgb_arr, bottom_frac: float = 0.18) -> Optional[Di
     """Bounding rect of the largest accent-coloured (B - R > 60 and B > 120) pixel group in the bottom band.
 
     Returns {"x","y","w","h"} in full-image coordinates, or None when nothing qualifies
-    (groups narrower than 20px or shorter than 10px are treated as noise).
+    (groups narrower than 20px or shorter than 10px are treated as noise; groups wider than
+    min(240, 45% of image width) or taller than 48px are bars/canvas, not buttons, and are ignored).
     """
     if np is None or rgb_arr is None or getattr(rgb_arr, "ndim", 0) != 3 or rgb_arr.shape[2] < 3:
         return None
@@ -453,6 +454,8 @@ def probe_primary_button_rect(rgb_arr, bottom_frac: float = 0.18) -> Optional[Di
     if not mask.any():
         return None
     mh, mw = mask.shape
+    # 主按鈕尺寸上限：超過者為工作列/狀態列/畫布，不可能是對話框確認鈕
+    max_w, max_h = min(240, int(w * 0.45)), 48
     seen = np.zeros_like(mask, dtype=bool)
     best: Optional[Tuple[int, int, int, int, int]] = None  # (count, x0, y0, x1, y1)
     for sy, sx in zip(*np.nonzero(mask)):
@@ -472,6 +475,8 @@ def probe_primary_button_rect(rgb_arr, bottom_frac: float = 0.18) -> Optional[Di
                         stack.append((ny, nx))
         bw, bh = x1 - x0 + 1, y1 - y0 + 1
         if bw < 20 or bh < 10:
+            continue
+        if bw > max_w or bh > max_h:
             continue
         if best is None or cnt > best[0]:
             best = (cnt, x0, y0, x1, y1)
