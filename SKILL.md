@@ -1838,3 +1838,5 @@ overlay 只繪製 `Connected=true` 且 `LastActivityAt > lastHumanInputAt` 的 A
 ## Wave 134
 
 `live_ui_capture.py` 新增 `--fail-on-size-mismatch`（預設關閉）。結果 JSON 新增 `size_mismatches`（所有 `size_match` 為 false 的畫面之 `name`、`expected_size`、`size_delta_px`）。開啟旗標且清單非空時，先寫完 JSON，再把摘要印到 stderr 並以 exit code 2 結束，讓 CI 在擷取當下擋下對話框尺寸漂移。
+
+`parity_pipeline.py`（Wave 144）：新增選填 `--dialog-audit-control-style`（full-UI dialog 稽核步驟透傳 `--audit-control-style`）、`--dialog-only-styled-files`（透傳 `--only-styled-files`）與 `--dialog-styled-prefix <prefix>`（透傳 `--styled-prefix`）；後兩者僅在前者啟用時生效。報告含 `control_style_consistency` 時，`SUMMARY` 區段多印一行 `control_style_consistency: XX.XX% (styled=N, legacy=M)`。未給旗標時行為不變。

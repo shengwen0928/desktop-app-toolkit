@@ -185,6 +185,12 @@ def main() -> int:
                      help="7th dimension: pre-built i18n JSON report; skips running asset-i18n-sync.")
     six.add_argument("--full-ui-dialog-dir", type=Path, default=None,
                      help="Whole-UI source dir scanned by dialog-binding-auditor --include-controls --include-egui; its report feeds the dashboard.")
+    six.add_argument("--dialog-audit-control-style", action="store_true",
+                     help="Pass --audit-control-style to the full-UI dialog-binding-auditor step.")
+    six.add_argument("--dialog-only-styled-files", action="store_true",
+                     help="With --dialog-audit-control-style, pass --only-styled-files.")
+    six.add_argument("--dialog-styled-prefix", default=None,
+                     help="With --dialog-audit-control-style, pass --styled-prefix <value>.")
     six.add_argument("--full-ui-dialog-report", type=Path, default=None,
                      help="Pre-built whole-UI dialog-binding-auditor JSON report (used when --full-ui-dialog-dir is not given).")
     six.add_argument("--layout-source-dir", type=Path, default=None,
@@ -370,11 +376,18 @@ def main() -> int:
 
     if args.full_ui_dialog_dir is not None:
         full_ui_report = rep / f"{pre}full_ui_dialog.json"
-        _run_step(toolkit_py, "dialog-binding-auditor", [
+        dialog_args = [
             "--source-dir", str(args.full_ui_dialog_dir.resolve(strict=True)),
             "--include-controls", "--include-egui",
             "--output-report", str(full_ui_report),
-        ])
+        ]
+        if args.dialog_audit_control_style:
+            dialog_args.append("--audit-control-style")
+            if args.dialog_only_styled_files:
+                dialog_args.append("--only-styled-files")
+            if args.dialog_styled_prefix:
+                dialog_args += ["--styled-prefix", args.dialog_styled_prefix]
+        _run_step(toolkit_py, "dialog-binding-auditor", dialog_args)
         dash_args += ["--full-ui-dialog-report", str(full_ui_report)]
     elif args.full_ui_dialog_report is not None:
         dash_args += ["--full-ui-dialog-report", str(args.full_ui_dialog_report.resolve(strict=True))]
@@ -529,6 +542,12 @@ def main() -> int:
         report_path = rep / f"{pre}{name}.json"
         if report_path.is_file():
             _print_visual_summary(report_path)
+    full_ui_path = rep / f"{pre}full_ui_dialog.json"
+    if args.full_ui_dialog_dir is not None and full_ui_path.is_file():
+        csc = _load_json(full_ui_path).get("control_style_consistency")
+        if isinstance(csc, dict):
+            print(f"[parity-pipeline] control_style_consistency: {csc.get('consistency_pct', 0):.2f}% "
+                  f"(styled={csc.get('styled_count', 0)}, legacy={csc.get('legacy_count', 0)})", flush=True)
     print("=== [parity-pipeline] COMPLETE ===", flush=True)
     return 0
 
