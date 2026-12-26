@@ -895,6 +895,7 @@ def _extract_visual_manifest_batch(data: Dict[str, Any]) -> Dict[str, Any]:
         if isinstance(mism, list):
             out["size_mismatched_screens"] = [x for x in mism if isinstance(x, dict)]
         _copy_primary_button_counts(msum, out)
+        _copy_layout_box_counts(msum, out)
     out["screens"] = [
         {"name": n, **{k: float(x[k]) for k in keys}, "size_match": x.get("resolution_matched") is True,
          "top_hotspot": _screen_hotspot(x), "worst_zone_shifts": _screen_zone_shifts(x),
@@ -935,7 +936,8 @@ def _extract_visual_batch(data: Dict[str, Any]) -> Dict[str, Any]:
     if isinstance(mism, list):
         out["size_mismatched_screens"] = [x for x in mism if isinstance(x, dict)]
     _copy_primary_button_counts(summary, out)
-    rows: List[Dict[str, Any]] = []
+    _copy_layout_box_counts(summary, out)
+    rows:List[Dict[str, Any]] = []
     for x in screens_raw:
         ov = x.get("overall") if isinstance(x.get("overall"), dict) else x
         rows.append({
@@ -946,6 +948,8 @@ def _extract_visual_batch(data: Dict[str, Any]) -> Dict[str, Any]:
             "size_match": bool(x.get("size_match", x.get("resolution_matched", False))),
             "top_hotspot": _screen_hotspot(x if "top_diff_regions" in x else ov),
             **({"primary_button_probe": x["primary_button_probe"]} if isinstance(x.get("primary_button_probe"), dict) else {}),
+            **({"layout_box_probes": [p for p in x["layout_box_probes"] if isinstance(p, dict)]}
+               if isinstance(x.get("layout_box_probes"), list) else {}),
         })
     out["screens"] = rows
     _annotate_batch_main(out, primary)
@@ -1362,6 +1366,29 @@ def _copy_primary_button_counts(summary: Dict[str, Any], out: Dict[str, Any]) ->
                 break
 
 
+def _copy_layout_box_counts(summary: Dict[str, Any], out: Dict[str, Any]) -> None:
+    """Copy optional batch-summary layout box counts as ints; ignore malformed."""
+    for k in ("layout_boxes_aligned_count", "layout_boxes_total_count"):
+        v = summary.get(k)
+        if isinstance(v, int) and not isinstance(v, bool) and v >= 0:
+            out[k] = v
+
+
+def _layout_box_alignment_counts(screens: Any) -> Tuple[int, int]:
+    """(aligned, total) matched layout boxes; aligned means abs(dx)<=1 and abs(dy)<=1 in ``delta_xywh``."""
+    ok = total = 0
+    for r in screens or []:
+        probes = r.get("layout_box_probes") if isinstance(r, dict) else None
+        for p in probes if isinstance(probes, list) else []:
+            d = p.get("delta_xywh") if isinstance(p, dict) else None
+            if not (isinstance(d, (list, tuple)) and len(d) >= 2 and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in d[:2])):
+                continue
+            total += 1
+            if abs(d[0]) <= 1 and abs(d[1]) <= 1:
+                ok += 1
+    return ok, total
+
+
 def _primary_button_alignment_counts(screens: Any) -> Tuple[int, int]:
     """(aligned, probed) screens; aligned means abs(dx)<=1 and abs(dy)<=1 in ``primary_button_probe.delta_xywh``."""
     ok = probed = 0
@@ -1403,6 +1430,11 @@ def _key_health_lines(dashboard: Dict[str, Any]) -> List[str]:
             pk, pn = _primary_button_alignment_counts(vp.get("screens"))
         if pn:
             out.append(f"- Primary Button Alignment: {pk}/{pn} aligned (<=1px)")
+        lk, ln = vp.get("layout_boxes_aligned_count"), vp.get("layout_boxes_total_count")
+        if not (isinstance(lk, int) and isinstance(ln, int) and ln > 0 and lk <= ln):
+            lk, ln = _layout_box_alignment_counts(vp.get("screens"))
+        if ln:
+            out.append(f"- Layout Box Alignment: {lk}/{ln} aligned (<=1px)")
     cs = dashboard.get("control_style_consistency")
     if isinstance(cs, dict) and isinstance(cs.get("consistency_pct"), (int, float)):
         out.append(
