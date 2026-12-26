@@ -147,6 +147,55 @@ def count_elements(result: Any, _depth: int = 0) -> int:
     return 0
 
 
+def element_list(result: Any, _depth: int = 0) -> List[Any]:
+    """Return the element list from a bare list, {"elements": [...]} or {"result": ...}."""
+    if isinstance(result, list):
+        return result
+    if isinstance(result, dict) and _depth < 4:
+        for key in ("elements", "items", "nodes"):
+            if isinstance(result.get(key), list):
+                return result[key]
+        if "result" in result:
+            return element_list(result["result"], _depth + 1)
+    return []
+
+
+def element_rect(el: Dict[str, Any]) -> Optional[tuple]:
+    """Return (x, y, w, h) from a [x, y, w, h] list or {x, y, w, h} dict, else None."""
+    for key in ("rect", "bounds", "bbox"):
+        r = el.get(key)
+        try:
+            if isinstance(r, (list, tuple)) and len(r) >= 4:
+                x, y, w, h = (float(v) for v in r[:4])
+            elif isinstance(r, dict):
+                x, y, w, h = (float(r[k]) for k in ("x", "y", "w", "h"))
+            else:
+                continue
+        except (KeyError, TypeError, ValueError):
+            continue
+        if w > 0 and h > 0:
+            return x, y, w, h
+    return None
+
+
+def find_element(elements: List[Any], needles: List[str],
+                 role: Optional[str]) -> Optional[tuple]:
+    """First visible element whose label/name contains any needle (case-insensitive)."""
+    needles = [n.casefold() for n in needles if n]
+    for el in elements:
+        if not isinstance(el, dict) or el.get("visible", True) is False:
+            continue
+        if role and str(el.get("role", "")).casefold() != role.casefold():
+            continue
+        text = " ".join(str(el.get(k, "")) for k in ("label", "name")).casefold()
+        if needles and not any(n in text for n in needles):
+            continue
+        rect = element_rect(el)
+        if rect is not None:
+            return el, rect
+    return None
+
+
 def run_step(ch: Channel, step: Dict[str, Any], port: int) -> Dict[str, Any]:
     action = step.get("action")
     rec: Dict[str, Any] = {"action": action}
@@ -161,6 +210,39 @@ def run_step(ch: Channel, step: Dict[str, Any], port: int) -> Dict[str, Any]:
             rec["ok"] = bool(reply.get("ok"))
             if not rec["ok"]:
                 rec["error"] = reply.get("error")
+        elif action == "click_element":
+            needles = [str(n) for n in step.get("any_contains", [])]
+            if step.get("contains"):
+                needles.insert(0, str(step["contains"]))
+            role = step.get("role")
+            e_method = step.get("elements_method", "ui.elements")
+            c_method = step.get("click_method", "ui.click")
+            timeout = float(step.get("timeout_sec", 60))
+            q_params: Dict[str, Any] = dict(step.get("params", {}))
+            if len(needles) == 1 and "contains" not in q_params:
+                q_params["contains"] = needles[0]
+            rec["method"] = c_method
+            reply = ch.call(e_method, q_params, timeout=timeout)
+            if not reply.get("ok"):
+                rec["ok"] = False
+                rec["error"] = reply.get("error")
+            else:
+                found = find_element(element_list(reply.get("result")), needles, role)
+                if found is None:
+                    if step.get("optional"):
+                        rec.update({"ok": True, "skipped": True, "reason": "not found"})
+                    else:
+                        rec["ok"] = False
+                        rec["error"] = f"no visible element matching {needles!r} role={role!r}"
+                else:
+                    el, (x, y, w, h) = found
+                    cx, cy = x + w / 2.0, y + h / 2.0
+                    rec["clicked"] = {"label": el.get("label", el.get("name")), "x": cx, "y": cy}
+                    c_reply = ch.call(c_method, {"x": cx, "y": cy, "button": "left"},
+                                      timeout=timeout)
+                    rec["ok"] = bool(c_reply.get("ok"))
+                    if not rec["ok"]:
+                        rec["error"] = c_reply.get("error")
         elif action == "wait_ready":
             method = step.get("method", "ui.elements")
             min_el = int(step.get("min_elements", 1))
