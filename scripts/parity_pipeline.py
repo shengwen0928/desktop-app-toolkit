@@ -230,6 +230,8 @@ def main() -> int:
                      help="With --dialog-audit-control-style, pass --only-styled-files.")
     six.add_argument("--dialog-styled-prefix", default=None,
                      help="With --dialog-audit-control-style, pass --styled-prefix <value>.")
+    six.add_argument("--dialog-min-style-consistency-pct", type=float, default=None,
+                     help="With --dialog-audit-control-style, pass --min-style-consistency-pct <value> (auditor exits 2 below threshold).")
     six.add_argument("--full-ui-dialog-report", type=Path, default=None,
                      help="Pre-built whole-UI dialog-binding-auditor JSON report (used when --full-ui-dialog-dir is not given).")
     six.add_argument("--layout-source-dir", type=Path, default=None,
@@ -436,6 +438,8 @@ def main() -> int:
                 dialog_args.append("--only-styled-files")
             if args.dialog_styled_prefix:
                 dialog_args += ["--styled-prefix", args.dialog_styled_prefix]
+            if args.dialog_min_style_consistency_pct is not None:
+                dialog_args += ["--min-style-consistency-pct", str(args.dialog_min_style_consistency_pct)]
         _run_step(toolkit_py, "dialog-binding-auditor", dialog_args)
         dash_args += ["--full-ui-dialog-report", str(full_ui_report)]
     elif args.full_ui_dialog_report is not None:
