@@ -1334,7 +1334,12 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
             zero_shift = sum(1 for f in all_shifts if f.get("dx") == 0 and f.get("dy") == 0)
             lines += [f"- Zero-shift worst zones: {zero_shift}/{len(all_shifts)}",
                       f"- Resolution match: {summary['resolution_matched_count']}/{len(ok)} "
-                      f"({summary['resolution_match_rate_pct']:.1f}%)", ""]
+                      f"({summary['resolution_match_rate_pct']:.1f}%)"]
+            probed = [s["primary_button_probe"]["delta_xywh"] for s in shots if s.get("primary_button_probe")]
+            if probed:
+                aligned = sum(1 for d in probed if abs(d[0]) <= 1 and abs(d[1]) <= 1)
+                lines.append(f"- Primary button alignment (|dx|,|dy|<=1px): {aligned}/{len(probed)}")
+            lines.append("")
             for s in sorted(shots, key=lambda x: x["rgb_similarity_pct"]):
                 fname = Path(s["diff_image"]).name
                 size_state = "matched" if s["resolution_matched"] else (
@@ -1353,6 +1358,9 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
                 tdr = s.get("top_diff_regions")
                 if tdr:
                     entry.append(f"- Top hotspot: bbox={tdr[0]['bbox']} (mad={tdr[0]['mad']})")
+                pbp = s.get("primary_button_probe")
+                if pbp:
+                    entry.append(f"- Primary button delta_xywh: {list(pbp['delta_xywh'])}")
                 entry += [f"- Size: {size_state}", "",
                           f"![{s['screen_id']}]({fname})", ""]
                 lines += entry
