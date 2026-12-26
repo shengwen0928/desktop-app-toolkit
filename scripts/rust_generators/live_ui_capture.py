@@ -581,7 +581,9 @@ def execute(plan: Dict[str, Any], out_dir: Optional[Path] = None) -> Dict[str, A
         for step in plan.get("steps", []):
             rec = run_step(ch, step, port, out_dir)
             summary["steps"].append(rec)
-            if not rec.get("ok", True) and rec.get("error"):
+            if not rec.get("ok", True) and step.get("optional"):
+                rec["skipped_optional"] = True  # optional step failed: not an error
+            elif not rec.get("ok", True) and rec.get("error"):
                 errors.append(f"step {len(summary['steps'])} ({rec['action']}): {rec['error']}")
     except Exception as e:  # noqa: BLE001
         errors.append(f"{type(e).__name__}: {e}")

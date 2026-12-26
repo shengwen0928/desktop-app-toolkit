@@ -599,6 +599,10 @@ python '<TOOLKIT_DIR>\scripts\toolkit.py' managed-decompile-batch `
 
 - `visual_screenshot_parity_auditor.py --batch-manifest`（Wave 103）：每個 `per_screen` 項目新增 `window_frame_mismatches`（`count` + `sides` 清單，含 ref/cand hex）與 `color_calibration_suggestions`（最多前 3 筆）；批次 Markdown 新增 `## Per-Screen Actionable Findings`，彙整有對位位移建議、外框不一致或色差的畫面。
 
+## Wave 104：可選擷取步驟
+
+- `live_ui_capture.py`（Wave 104）：計畫中任一步驟可設 `"optional": true`；該步驟失敗（例如乾淨啟動時沒有啟動復原彈窗）時於步驟紀錄標記 `"skipped_optional": true`，不寫入頂層 `errors`、不影響 manifest `ok`；未標記 optional 的步驟行為完全不變。
+
 ## 已累積技術清單（持續擴充）
 | 技術模組 | 類型 | 位置 |
 |---|---|---|
