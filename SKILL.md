@@ -603,6 +603,10 @@ python '<TOOLKIT_DIR>\scripts\toolkit.py' managed-decompile-batch `
 
 - `live_ui_capture.py`（Wave 104）：計畫中任一步驟可設 `"optional": true`；該步驟失敗（例如乾淨啟動時沒有啟動復原彈窗）時於步驟紀錄標記 `"skipped_optional": true`，不寫入頂層 `errors`、不影響 manifest `ok`；未標記 optional 的步驟行為完全不變。
 
+## Wave 105：依新增元素裁切對話框
+
+- `live_ui_capture.py`（Wave 105）：`screenshot` 步驟（需 `capture_a11y: true`）可設 `"crop_to_new_elements_from": "<先前步驟 name>"` 與選填 `"crop_pad": [左, 上, 右, 下]`（預設 `[12, 32, 12, 12]`）；以元素 ID 與該步驟基準比對，將截圖原地裁切為新增元素外框（加邊距並夾在圖像範圍內），步驟紀錄 `cropped_bbox`、`new_elements_count`；無新增元素時保留完整截圖並記 `crop_note: "no new elements"`。
+
 ## 已累積技術清單（持續擴充）
 | 技術模組 | 類型 | 位置 |
 |---|---|---|

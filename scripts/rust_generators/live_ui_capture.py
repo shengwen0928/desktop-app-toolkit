@@ -266,6 +266,67 @@ def apply_crop(ch: Channel, step: Dict[str, Any], rec: Dict[str, Any], port: int
     rec["out_cropped_png"] = str(dst)
 
 
+def element_key(el: Dict[str, Any]) -> Any:
+    """Stable identity of an accessibility element: its id, else (role, label, rect)."""
+    for k in ("id", "element_id", "node_id", "automation_id"):
+        if el.get(k) not in (None, ""):
+            return str(el[k])
+    return (str(el.get("role", "")), str(el.get("label", el.get("name", ""))),
+            element_rect(el))
+
+
+def apply_new_elements_crop(step: Dict[str, Any], rec: Dict[str, Any], a11y_res: Any,
+                            state: Optional[Dict[str, Any]]) -> None:
+    """Crop to the padded bbox of elements absent from the `crop_to_new_elements_from` step."""
+    base_name = str(step["crop_to_new_elements_from"])
+    base_ids = (state or {}).get("a11y_ids", {}).get(base_name)
+    if base_ids is None:
+        rec["crop_error"] = f"no a11y baseline recorded for step {base_name!r}"
+        return
+    if a11y_res is None:
+        rec["crop_error"] = "crop_to_new_elements_from requires capture_a11y: true"
+        return
+    src = rec.get("out_png")
+    if not src:
+        rec["crop_error"] = "crop requires out_png"
+        return
+    try:
+        from PIL import Image
+    except ImportError:
+        rec["crop_error"] = "Pillow not installed"
+        return
+    new = [e for e in element_list(a11y_res)
+           if isinstance(e, dict) and e.get("visible", True) is not False
+           and element_key(e) not in base_ids]
+    rec["new_elements_count"] = len(new)
+    box: Optional[List[float]] = None
+    for e in new:
+        r = element_rect(e)
+        if r is None:
+            continue
+        x, y, w, h = r
+        box = ([x, y, x + w, y + h] if box is None else
+               [min(box[0], x), min(box[1], y), max(box[2], x + w), max(box[3], y + h)])
+    if box is None:
+        rec["crop_note"] = "no new elements"
+        return
+    pl, pt, pr, pb = (list(step.get("crop_pad", [12, 32, 12, 12])) + [0, 0, 0, 0])[:4]
+    scale = float(step.get("crop_scale", 1.0))
+    with Image.open(src) as img:
+        img.load()
+        iw, ih = img.size
+        x0, y0 = max(0, int(box[0] * scale - pl)), max(0, int(box[1] * scale - pt))
+        x1 = min(iw, int(round(box[2] * scale + pr)))
+        y1 = min(ih, int(round(box[3] * scale + pb)))
+        if x1 <= x0 or y1 <= y0:
+            rec["crop_error"] = f"empty crop box {[x0, y0, x1, y1]} for image {iw}x{ih}"
+            return
+        cropped = img.crop((x0, y0, x1, y1))
+    cropped.save(src, format="PNG")
+    rec["cropped_bbox"] = [x0, y0, x1, y1]
+    rec["cropped_size"] = [x1 - x0, y1 - y0]
+
+
 def _find_os_window(user32: Any, pattern: str) -> Optional[tuple]:
     """First visible top-level window whose title matches pattern (regex, else substring)."""
     import ctypes
@@ -401,7 +462,8 @@ def capture_os_window(step: Dict[str, Any], out_dir: Optional[Path]) -> Dict[str
 
 
 def run_step(ch: Optional[Channel], step: Dict[str, Any], port: int,
-             out_dir: Optional[Path] = None) -> Dict[str, Any]:
+             out_dir: Optional[Path] = None,
+             state: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     action = step.get("action")
     rec: Dict[str, Any] = {"action": action}
     t0 = time.time()
@@ -518,8 +580,13 @@ def run_step(ch: Optional[Channel], step: Dict[str, Any], port: int,
                         rec["out_a11y_json"] = str(dst)
                 else:
                     rec["a11y_error"] = a_reply.get("error")
+            if a11y_res is not None and step.get("name") and state is not None:
+                state.setdefault("a11y_ids", {})[step["name"]] = {
+                    element_key(e) for e in element_list(a11y_res) if isinstance(e, dict)}
             if rec.get("ok") and (step.get("crop_rect") or step.get("crop_to_bounds_of")):
                 apply_crop(ch, step, rec, port, a11y_res)
+            elif rec.get("ok") and step.get("crop_to_new_elements_from"):
+                apply_new_elements_crop(step, rec, a11y_res, state)
         else:
             rec["ok"] = False
             rec["error"] = f"unknown action: {action!r}"
@@ -578,8 +645,9 @@ def execute(plan: Dict[str, Any], out_dir: Optional[Path] = None) -> Dict[str, A
         if plan.get("channel", True):  # "channel": false = OS-window-only plan, no control port
             ch = connect(host, port, token, deadline, proc)
         summary["startup_sec"] = round(time.time() - t_start, 3)
+        step_state: Dict[str, Any] = {}
         for step in plan.get("steps", []):
-            rec = run_step(ch, step, port, out_dir)
+            rec = run_step(ch, step, port, out_dir, step_state)
             summary["steps"].append(rec)
             if not rec.get("ok", True) and step.get("optional"):
                 rec["skipped_optional"] = True  # optional step failed: not an error
