@@ -597,10 +597,16 @@ def _extract_ribbon(data: Dict[str, Any]) -> Dict[str, Any]:
         out["ribbon_silent_noop_risk_count"] = sn
         risks = data.get("silent_noop_risks")
         out["ribbon_silent_noop_risks"] = [
-            str(i["cmd"]) + (f" ({i['label']})" if i.get("label") else "")
+            str(i["cmd"])
+            + (f" -> {i['alias_of']}" if isinstance(i.get("alias_of"), str) and i["alias_of"] else "")
+            + (f" ({i['label']})" if i.get("label") else "")
             for i in (risks[:5] if isinstance(risks, list) else [])
             if isinstance(i, dict) and isinstance(i.get("cmd"), str)
         ]
+        # Optional (Wave 164+ reports): silent-noop candidates that actually act immediately.
+        ia = summ.get("immediate_action_count", data.get("immediate_action_count"))
+        if isinstance(ia, int) and not isinstance(ia, bool):
+            out["ribbon_immediate_action_count"] = ia
     return out
 
 
@@ -1373,7 +1379,10 @@ def _key_health_lines(dashboard: Dict[str, Any]) -> List[str]:
         out.append(f"- Menu/UI No-Op Placeholders: {ms['noop_invocations_count']}")
     rp = sec.get("ribbon_parity") if isinstance(sec, dict) else None
     if isinstance(rp, dict) and rp.get("ribbon_silent_noop_risk_count") is not None:
-        out.append(f"- Ribbon Silent-Noop Risks: {rp['ribbon_silent_noop_risk_count']}")
+        extra = ""
+        if rp.get("ribbon_immediate_action_count") is not None:
+            extra = f" (immediate actions: {rp['ribbon_immediate_action_count']})"
+        out.append(f"- Ribbon Silent-Noop Risks: {rp['ribbon_silent_noop_risk_count']}{extra}")
     return out
 
 
