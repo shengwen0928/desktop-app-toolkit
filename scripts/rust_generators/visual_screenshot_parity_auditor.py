@@ -35,6 +35,20 @@ DEFAULT_ZONES: Dict[str, List[float]] = {
     "cmdline": [0.90, 0.96],
     "statusbar": [0.96, 1.00],
 }
+DIALOG_ZONES: Dict[str, List[float]] = {
+    "dialog_titlebar": [0.00, 0.08],
+    "dialog_body": [0.08, 0.88],
+    "dialog_buttons": [0.88, 1.00],
+}
+ZONE_PRESETS = ("main", "dialog")
+
+
+def preset_zones(preset: Optional[str]) -> Optional[Dict[str, List[float]]]:
+    """Zones override for a named preset; None means 'main' (default zone handling, unchanged)."""
+    name = (preset or "main").strip().lower()
+    if name not in ZONE_PRESETS:
+        raise ValueError(f"unknown zone preset {preset!r} (expected one of: {', '.join(ZONE_PRESETS)})")
+    return {k: list(v) for k, v in DIALOG_ZONES.items()} if name == "dialog" else None
 
 
 def load_zones(path: Optional[str]) -> Dict[str, List[float]]:
@@ -940,8 +954,11 @@ def _manifest_path(base_dir: Path, value: str) -> str:
 def audit_manifest(manifest_path: str, max_shift_px: int = 3, top_hotspots: int = 0,
                    tolerance: int = TOL, hotspot_min_density: float = HOTSPOT_MIN_CELL_DENSITY,
                    hotspot_border_margin: int = 8, annotate_hotspots_dir: Optional[str] = None,
-                   diff_dir: Optional[str] = None) -> Dict[str, Any]:
-    """Run the single-pair audit() for every manifest entry; per-screen failures are recorded, not raised."""
+                   diff_dir: Optional[str] = None, zone_preset: str = "main") -> Dict[str, Any]:
+    """Run the single-pair audit() for every manifest entry; per-screen failures are recorded, not raised.
+
+    An entry's ``zone_preset`` ("main"|"dialog") overrides ``zone_preset``; explicit ``zones`` win over both.
+    """
     base_dir = Path(manifest_path).resolve().parent
     per_screen: List[Dict[str, Any]] = []
     failed = 0
@@ -956,6 +973,8 @@ def audit_manifest(manifest_path: str, max_shift_px: int = 3, top_hotspots: int 
                 zones = parse_zones(zraw)
             elif isinstance(zraw, str) and zraw:
                 zones = load_zones(_manifest_path(base_dir, zraw))
+            if zones is None:
+                zones = preset_zones(str(it.get("zone_preset") or zone_preset))
             radius = it.get("align_search_radius")
             shift = max(0, int(radius)) if radius is not None else max_shift_px
             safe = "".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in sid)
@@ -1091,6 +1110,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                    help="batch mode: JSON list or {\"screens\": [...]} of {screen_id, reference, candidate, "
                         "zones (path or inline dict), align_search_radius}; failures are recorded per screen")
     p.add_argument("--zones-json")
+    p.add_argument("--zone-preset", choices=ZONE_PRESETS, default="main",
+                   help="main: 5-zone desktop layout (default); dialog: dialog_titlebar 0-8%%, dialog_body "
+                        "8-88%%, dialog_buttons 88-100%%. Ignored when --zones-json / inline zones are given")
     p.add_argument("--output-json", "--out-json", "--json", dest="output_json", required=True)
     p.add_argument("--output-md", "--out-md", "--markdown", dest="output_md")
     p.add_argument("--output-diff-png")
@@ -1133,7 +1155,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                 raise RuntimeError("Pillow is required (pip install pillow)")
             report = audit_manifest(a.batch_manifest, max(0, a.max_shift_px), max(0, a.top_hotspots),
                                     max(0, a.tolerance), min(1.0, max(0.0, a.hotspot_min_density)),
-                                    max(0, a.hotspot_border_margin), a.annotate_hotspots_dir)
+                                    max(0, a.hotspot_border_margin), a.annotate_hotspots_dir,
+                                    zone_preset=a.zone_preset)
         elif a.pairs_json:
             if Image is None:
                 raise RuntimeError("Pillow is required (pip install pillow)")
@@ -1148,7 +1171,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                            hotspot_min_density=min(1.0, max(0.0, a.hotspot_min_density)),
                            annotate_hotspots_dir=a.annotate_hotspots_dir,
                            hotspot_border_margin=max(0, a.hotspot_border_margin),
-                           profile_zones=a.profile_zone)
+                           profile_zones=a.profile_zone,
+                           zones_override=None if a.zones_json else preset_zones(a.zone_preset))
         if a.baseline_report:
             base = load_baseline(a.baseline_report)
             (apply_baseline_batch if a.pairs_json else apply_baseline_single)(report, base)

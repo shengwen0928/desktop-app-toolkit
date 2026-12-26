@@ -1697,3 +1697,7 @@ WGC 系統授權彈窗游標備援：每 100 ms 檢查前景視窗；若視窗�
 每個 `EVENT_OBJECT_SHOW` 對象需依可見且大於 1×1 的 top-level HWND 列舉計算 window/overlay Z 序索引，並記錄 `onscreen` 和矩形；只有 `shown_window_above_overlay` 且與桌面座標範圍相交才支持該視窗在 overlay 上方，不可用全域首位窗口替代此比較。
 WinEvent 診斷監看 `EVENT_OBJECT_SHOW`、`EVENT_SYSTEM_FOREGROUND` 和 `EVENT_OBJECT_LOCATIONCHANGE`，以捕捉彈窗顯示、切到前景或移動到游標上的情況；事件記錄程序名稱、矩形、可見視窗 Z 序與即時指標。另監看 `EVENT_SYSTEM_DESKTOPSWITCH`，只記錄桌面切換事件，不嘗試跨桌面操作；operator 每 250 ms 以唯讀 `OpenInputDesktop` 取樣輸入桌面名稱，狀態變更時記錄名稱或 Win32 錯誤，不開啟其他桌面輸入控制。show/foreground 事件都記錄，location-change 僅記錄碰到指標或排在 overlay 上方的視窗；若 `SetWindowPos` 回報成功但第一個可見視窗不是 overlay，額外記錄該視窗 HWND/PID/程序/class/矩形與指標重疊。同一事件也應記錄 `GetCursorPos`、彈窗矩形是否包含 pointer，以及 `covers_pointer_above_overlay`；只有 pointer 落在視窗矩形內且該視窗 Z 序在 overlay 前方時，才標記可能遮住工具游標。
 overlay 只繪製 `Connected=true` 且 `LastActivityAt > lastHumanInputAt` 的 AI actor 游標；真人接管後隱藏舊 AI 位置，actor 初始預設位置不能殘留成第二支箭頭。被動 AI-01 mirror 只更新並顯示跟隨 Windows `GetCursorPos` 的 YOU 游標，不會繪製 AI-01 預設位置或「YOU」文字標籤。
+
+## Wave 106：對話框分區預設
+
+- `visual_screenshot_parity_auditor.py`（Wave 106）：新增 `--zone-preset main|dialog`（預設 `main`，既有 5 區輸出完全不變）與 `--batch-manifest` 每筆 `"zone_preset": "dialog"`；`dialog` 將截圖切為 `dialog_titlebar` 0–8%、`dialog_body` 8–88%、`dialog_buttons` 88–100%；明確的 `--zones-json` / 內嵌 `zones` 優先於預設。
