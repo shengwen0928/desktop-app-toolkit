@@ -1,0 +1,292 @@
+#!/usr/bin/env python3
+"""Generic JSON-lines TCP control-channel driver: live UI capture + accessibility collector.
+
+Drives any desktop app that exposes a loopback JSON-lines control port.  A plan file
+describes how to launch (or attach to) the app, and an ordered list of steps
+(rpc / sleep / screenshot).  A summary manifest is written with per-step results,
+PNG sizes, accessibility element counts, timings and errors.  The spawned app is
+always asked to quit and then reaped, so no GUI process is left behind.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+
+def free_port(host: str) -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind((host, 0))
+        return int(s.getsockname()[1])
+
+
+def expand(text: str, port: int) -> str:
+    """Substitute {port} and {localappdata}/{xdg_runtime_dir}/{home} placeholders."""
+    home = str(Path.home())
+    values = {
+        "port": str(port),
+        "localappdata": os.environ.get("LOCALAPPDATA", ""),
+        "xdg_runtime_dir": os.environ.get("XDG_RUNTIME_DIR", "") or str(Path(home) / ".cache"),
+        "home": home,
+    }
+    for key, val in values.items():
+        text = text.replace("{" + key + "}", val)
+    return text
+
+
+class Channel:
+    """One authenticated JSON-lines connection."""
+
+    def __init__(self, host: str, port: int, token: Optional[str], timeout: float):
+        self.token = token
+        self.next_id = 1
+        self.sock = socket.create_connection((host, port), timeout=timeout)
+        self.sock.settimeout(timeout)
+        self.buf = b""
+        # Authenticate with a short ping before any larger request.
+        reply = self.call("ping", {})
+        if not reply.get("ok", False):
+            raise RuntimeError(f"ping/auth failed: {reply.get('error', reply)}")
+
+    def call(self, method: str, params: Optional[Dict[str, Any]] = None,
+             timeout: Optional[float] = None) -> Dict[str, Any]:
+        req: Dict[str, Any] = {"id": self.next_id, "method": method, "params": params or {}}
+        if self.token:
+            req["token"] = self.token
+        self.next_id += 1
+        if timeout is not None:
+            self.sock.settimeout(timeout)
+        self.sock.sendall(json.dumps(req).encode("utf-8") + b"\n")
+        while b"\n" not in self.buf:
+            chunk = self.sock.recv(65536)
+            if not chunk:
+                raise ConnectionError("control channel closed")
+            self.buf += chunk
+        line, self.buf = self.buf.split(b"\n", 1)
+        return json.loads(line.decode("utf-8"))
+
+    def close(self) -> None:
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+
+def wait_token(path: Path, deadline: float, proc: Optional[subprocess.Popen]) -> str:
+    while time.time() < deadline:
+        if path.is_file():
+            try:
+                tok = path.read_text(encoding="utf-8-sig").strip()
+            except OSError:
+                tok = ""
+            if tok:
+                return tok
+        if proc is not None and proc.poll() is not None:
+            raise RuntimeError(f"app exited (code {proc.returncode}) before token file appeared")
+        time.sleep(0.1)
+    raise TimeoutError(f"token file did not appear: {path}")
+
+
+def connect(host: str, port: int, token: Optional[str], deadline: float,
+            proc: Optional[subprocess.Popen]) -> Channel:
+    last: Optional[Exception] = None
+    while time.time() < deadline:
+        if proc is not None and proc.poll() is not None:
+            raise RuntimeError(f"app exited (code {proc.returncode}) before control port opened")
+        try:
+            return Channel(host, port, token, timeout=10.0)
+        except (OSError, RuntimeError, json.JSONDecodeError) as e:
+            last = e
+            time.sleep(0.25)
+    raise TimeoutError(f"could not connect to {host}:{port}: {last}")
+
+
+def save_png(result: Dict[str, Any], out_png: Optional[str]) -> Dict[str, Any]:
+    """Resolve a screenshot result to bytes; return info (size, path, dimensions)."""
+    data: Optional[bytes] = None
+    src = result.get("path")
+    if result.get("pngBase64"):
+        data = base64.b64decode(result["pngBase64"])
+    elif src and Path(src).is_file():
+        data = Path(src).read_bytes()
+    info: Dict[str, Any] = {"width": result.get("width"), "height": result.get("height")}
+    if data is None:
+        info["png_bytes"] = 0
+        info["valid_png"] = False
+        return info
+    info["png_bytes"] = len(data)
+    info["valid_png"] = data.startswith(PNG_MAGIC)
+    if out_png:
+        dst = Path(out_png)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if not (src and Path(src).resolve() == dst.resolve()):
+            dst.write_bytes(data)
+        info["out_png"] = str(dst)
+    return info
+
+
+def count_elements(result: Any) -> int:
+    if isinstance(result, list):
+        return len(result)
+    if isinstance(result, dict):
+        for key in ("elements", "items", "nodes"):
+            if isinstance(result.get(key), list):
+                return len(result[key])
+    return 0
+
+
+def run_step(ch: Channel, step: Dict[str, Any], port: int) -> Dict[str, Any]:
+    action = step.get("action")
+    rec: Dict[str, Any] = {"action": action}
+    t0 = time.time()
+    try:
+        if action == "sleep":
+            time.sleep(float(step.get("seconds", 0.5)))
+        elif action == "rpc":
+            reply = ch.call(step["method"], step.get("params", {}),
+                            timeout=float(step.get("timeout_sec", 60)))
+            rec["method"] = step["method"]
+            rec["ok"] = bool(reply.get("ok"))
+            if not rec["ok"]:
+                rec["error"] = reply.get("error")
+        elif action == "screenshot":
+            rec["name"] = step.get("name")
+            params: Dict[str, Any] = dict(step.get("params", {}))
+            if step.get("out_png") and "path" not in params and step.get("pass_path"):
+                params["path"] = expand(step["out_png"], port)
+            reply = ch.call(step.get("method", "ui.screenshot"), params,
+                            timeout=float(step.get("timeout_sec", 60)))
+            rec["ok"] = bool(reply.get("ok"))
+            if rec["ok"]:
+                out = expand(step["out_png"], port) if step.get("out_png") else None
+                rec.update(save_png(reply.get("result") or {}, out))
+            else:
+                rec["error"] = reply.get("error")
+            if step.get("capture_a11y"):
+                a_reply = ch.call(step.get("a11y_method", "ui.elements"),
+                                  step.get("a11y_params", {}),
+                                  timeout=float(step.get("timeout_sec", 60)))
+                rec["a11y_ok"] = bool(a_reply.get("ok"))
+                if rec["a11y_ok"]:
+                    res = a_reply.get("result")
+                    rec["a11y_elements"] = count_elements(res)
+                    if step.get("out_a11y_json"):
+                        dst = Path(expand(step["out_a11y_json"], port))
+                        dst.parent.mkdir(parents=True, exist_ok=True)
+                        dst.write_text(json.dumps(res, indent=2, ensure_ascii=False) + "\n",
+                                       encoding="utf-8")
+                        rec["out_a11y_json"] = str(dst)
+                else:
+                    rec["a11y_error"] = a_reply.get("error")
+        else:
+            rec["ok"] = False
+            rec["error"] = f"unknown action: {action!r}"
+    except Exception as e:  # noqa: BLE001 - record and continue with the next step
+        rec["ok"] = False
+        rec["error"] = f"{type(e).__name__}: {e}"
+    rec["elapsed_sec"] = round(time.time() - t0, 3)
+    return rec
+
+
+def shutdown(ch: Optional[Channel], quit_method: str, proc: Optional[subprocess.Popen],
+             errors: List[str]) -> None:
+    if ch is not None:
+        try:
+            ch.call(quit_method, {}, timeout=5)
+        except Exception as e:  # noqa: BLE001 - app may close the socket while quitting
+            if not isinstance(e, (ConnectionError, OSError)):
+                errors.append(f"quit: {type(e).__name__}: {e}")
+        ch.close()
+    if proc is not None:
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
+            errors.append("child did not exit after quit; terminated")
+
+
+def execute(plan: Dict[str, Any]) -> Dict[str, Any]:
+    t_start = time.time()
+    host = plan.get("host", "127.0.0.1")
+    port = int(plan.get("port", 0))
+    if port == 0:
+        port = free_port(host)
+    timeout = float(plan.get("startup_timeout_sec", 30))
+    quit_method = plan.get("quit_method", "app.quit")
+    summary: Dict[str, Any] = {"host": host, "port": port, "steps": [], "errors": []}
+    errors: List[str] = summary["errors"]
+    proc: Optional[subprocess.Popen] = None
+    ch: Optional[Channel] = None
+    try:
+        launch = plan.get("launch_cmd")
+        if launch:
+            cmd = [expand(str(a), port) for a in launch]
+            cwd = expand(plan["cwd"], port) if plan.get("cwd") else None
+            proc = subprocess.Popen(cmd, cwd=cwd)
+            summary["spawned"] = True
+        deadline = t_start + timeout
+        token: Optional[str] = plan.get("token")
+        if plan.get("token_file"):
+            token = wait_token(Path(expand(plan["token_file"], port)), deadline, proc)
+        ch = connect(host, port, token, deadline, proc)
+        summary["startup_sec"] = round(time.time() - t_start, 3)
+        for step in plan.get("steps", []):
+            rec = run_step(ch, step, port)
+            summary["steps"].append(rec)
+            if not rec.get("ok", True) and rec.get("error"):
+                errors.append(f"step {len(summary['steps'])} ({rec['action']}): {rec['error']}")
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"{type(e).__name__}: {e}")
+    finally:
+        shutdown(ch, quit_method, proc, errors)
+    shots = [s for s in summary["steps"] if s["action"] == "screenshot"]
+    summary["screenshots"] = len(shots)
+    summary["a11y_elements_total"] = sum(s.get("a11y_elements", 0) for s in shots)
+    summary["elapsed_sec"] = round(time.time() - t_start, 3)
+    summary["ok"] = not errors
+    return summary
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    ap = argparse.ArgumentParser(
+        prog="live-ui-capture",
+        description="Drive a desktop app over a JSON-lines TCP control channel and capture "
+                    "screenshots and accessibility trees.")
+    ap.add_argument("--plan-json", required=True, help="JSON plan file (host, port, launch_cmd, "
+                    "cwd, token_file, startup_timeout_sec, quit_method, steps)")
+    ap.add_argument("--out-json", required=True, help="summary manifest JSON to write")
+    args = ap.parse_args(argv)
+    try:
+        plan = json.loads(Path(args.plan_json).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as e:
+        print(f"error: cannot read --plan-json: {e}", file=sys.stderr)
+        return 2
+    if not isinstance(plan, dict):
+        print("error: plan must be a JSON object", file=sys.stderr)
+        return 2
+    summary = execute(plan)
+    out = Path(args.out_json)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(json.dumps({k: summary[k] for k in
+                      ("ok", "port", "screenshots", "a11y_elements_total", "elapsed_sec")},
+                     indent=2))
+    return 0 if summary["ok"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
