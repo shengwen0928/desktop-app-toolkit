@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 try:
-    from PIL import Image, ImageChops, ImageFilter, ImageStat
+    from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageStat
 except ImportError:  # pragma: no cover
     Image = None  # type: ignore
 
@@ -26,6 +26,8 @@ except ImportError:
     np = None  # type: ignore
 
 TOL = 12
+HOTSPOT_CELL_PX = 8
+HOTSPOT_MIN_CELL_DENSITY = 0.25  # fraction of a cell's pixels that must differ to be active
 DEFAULT_ZONES: Dict[str, List[float]] = {
     "titlebar": [0.00, 0.04],
     "ribbon": [0.04, 0.19],
@@ -219,7 +221,10 @@ def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
           diff_png: Optional[str] = None, max_shift_px: int = 16,
           sub_bands: bool = False, crop_diff_zones_dir: Optional[str] = None,
           zones_override: Optional[Dict[str, List[float]]] = None,
-          top_hotspots: int = 0, tolerance: int = TOL) -> Dict[str, Any]:
+          top_hotspots: int = 0, tolerance: int = TOL,
+          hotspot_min_density: float = HOTSPOT_MIN_CELL_DENSITY,
+          annotate_hotspots_dir: Optional[str] = None,
+          annotate_name: Optional[str] = None) -> Dict[str, Any]:
     if Image is None:
         raise RuntimeError("Pillow is required (pip install pillow)")
     ref = Image.open(ref_path).convert("RGB")
@@ -275,8 +280,15 @@ def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
         exported_strips = export_zone_strips(ref, cand_cmp, zones, crop_diff_zones_dir)
         if sub_bands:
             exported_strips += export_zone_strips(ref, cand_cmp, SUB_BANDS, crop_diff_zones_dir, "sub_")
-    hotspots = find_hotspots(ref, cand_cmp, top_hotspots, tolerance)
+    hotspots = find_hotspots(ref, cand_cmp, top_hotspots, tolerance, min_density=hotspot_min_density)
+    annotated = None
+    if annotate_hotspots_dir and hotspots:
+        annotated = export_hotspot_overlay(ref, cand_cmp, hotspots, annotate_hotspots_dir,
+                                           annotate_name or Path(cand_path).stem)
+    extra = {"annotated_hotspot_png": annotated} if annotated else {}
     return {
+        **extra,
+        "hotspot_min_density": hotspot_min_density,
         "top_hotspots": hotspots,
         "hotspot_tolerance": tolerance,
         "exported_zone_strips": exported_strips,
@@ -302,13 +314,11 @@ def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
     }
 
 
-HOTSPOT_CELL_PX = 8
-HOTSPOT_MIN_CELL_DENSITY = 0.15  # fraction of a cell's pixels that must differ to be active
-
 
 def find_hotspots(ref, cand, top_n: int, tolerance: int = TOL,
-                  cell: int = HOTSPOT_CELL_PX) -> List[Dict[str, Any]]:
-    """Rank 8-connected clusters of differing grid cells by diff energy (sum of max-channel abs diff)."""
+                  cell: int = HOTSPOT_CELL_PX,
+                  min_density: float = HOTSPOT_MIN_CELL_DENSITY) -> List[Dict[str, Any]]:
+    """Rank 4-connected clusters of differing grid cells by diff energy (sum of max-channel abs diff)."""
     if np is None or top_n <= 0:
         return []
     r = np.asarray(ref, dtype="int16")
@@ -320,7 +330,7 @@ def find_hotspots(ref, cand, top_n: int, tolerance: int = TOL,
     padded = np.zeros((gh * cell, gw * cell), dtype=bool)
     padded[:h, :w] = mask
     counts = padded.reshape(gh, cell, gw, cell).sum(axis=(1, 3))
-    active = counts >= max(1, int(math.ceil(HOTSPOT_MIN_CELL_DENSITY * cell * cell)))
+    active = counts >= max(1, int(math.ceil(min_density * cell * cell)))
     seen = np.zeros_like(active)
     comps: List[Tuple[int, int, int, int]] = []
     for sy, sx in zip(*np.nonzero(active)):
@@ -333,11 +343,10 @@ def find_hotspots(ref, cand, top_n: int, tolerance: int = TOL,
         while stack:
             cy, cx = stack.pop()
             y0, y1, x0, x1 = min(y0, cy), max(y1, cy), min(x0, cx), max(x1, cx)
-            for ny in range(max(0, cy - 1), min(gh, cy + 2)):
-                for nx in range(max(0, cx - 1), min(gw, cx + 2)):
-                    if active[ny, nx] and not seen[ny, nx]:
-                        seen[ny, nx] = True
-                        stack.append((ny, nx))
+            for ny, nx in ((cy - 1, cx), (cy + 1, cx), (cy, cx - 1), (cy, cx + 1)):
+                if 0 <= ny < gh and 0 <= nx < gw and active[ny, nx] and not seen[ny, nx]:
+                    seen[ny, nx] = True
+                    stack.append((ny, nx))
         comps.append((y0, y1, x0, x1))
     spots: List[Dict[str, Any]] = []
     for cy0, cy1, cx0, cx1 in comps:
@@ -391,6 +400,37 @@ def export_zone_strips(ref, cand, zones: Dict[str, List[float]], out_dir: str,
         sheet.save(d / fname)
         exported.append({"zone": f"{prefix}{name}", "file": fname, "size": list(sheet.size)})
     return exported
+
+
+HOTSPOT_COLORS = [(255, 64, 64), (255, 160, 0), (255, 235, 0), (0, 220, 120), (0, 190, 255),
+                  (80, 120, 255), (200, 80, 255), (255, 80, 200)]
+
+
+def export_hotspot_overlay(ref, cand, spots: List[Dict[str, Any]], out_dir: str, name: str) -> str:
+    """Write <name>_hotspots.png: Reference | Candidate | 4x diff, with numbered boxes on the last two."""
+    d = Path(out_dir)
+    d.mkdir(parents=True, exist_ok=True)
+    w, h = ref.size
+    amp = ImageChops.difference(ref, cand).point(lambda v: min(255, v * 4))
+    sheet = Image.new("RGB", (w * 3 + SEPARATOR_PX * 2, h), SEPARATOR_RGB)
+    sheet.paste(ref, (0, 0))
+    sheet.paste(cand, (w + SEPARATOR_PX, 0))
+    sheet.paste(amp, (2 * (w + SEPARATOR_PX), 0))
+    draw = ImageDraw.Draw(sheet)
+    for i, s in enumerate(spots, 1):
+        x, y, bw, bh = s["bbox"]
+        col = HOTSPOT_COLORS[(i - 1) % len(HOTSPOT_COLORS)]
+        for panel in (1, 2):
+            ox = panel * (w + SEPARATOR_PX)
+            draw.rectangle([ox + x, y, ox + x + bw - 1, y + bh - 1], outline=col, width=2)
+            label = f"#{i}"
+            tw = 8 * len(label) + 4
+            ty = y - 12 if y >= 12 else y
+            draw.rectangle([ox + x, ty, ox + x + tw, ty + 11], fill=col)
+            draw.text((ox + x + 2, ty), label, fill=(0, 0, 0))
+    fname = f"{name}_hotspots.png"
+    sheet.save(d / fname)
+    return str(d / fname)
 
 
 def write_diff(ref, cand, path: str) -> None:
@@ -488,7 +528,9 @@ def load_pairs(path: str) -> List[Dict[str, Any]]:
 
 
 def audit_batch(pairs_path: str, max_shift_px: int = 16, diff_dir: Optional[str] = None,
-                top_hotspots: int = 0, tolerance: int = TOL) -> Dict[str, Any]:
+                top_hotspots: int = 0, tolerance: int = TOL,
+                hotspot_min_density: float = HOTSPOT_MIN_CELL_DENSITY,
+                annotate_hotspots_dir: Optional[str] = None) -> Dict[str, Any]:
     screens: List[Dict[str, Any]] = []
     for i, it in enumerate(load_pairs(pairs_path)):
         name = str(it.get("name") or f"screen_{i}")
@@ -498,7 +540,9 @@ def audit_batch(pairs_path: str, max_shift_px: int = 16, diff_dir: Optional[str]
         sub = bool(it.get("sub_bands", False)) and mode == "cad_main"
         diff_png = str(Path(diff_dir) / f"{name}_diff.png") if diff_dir else None
         rep = audit(it["reference"], it["candidate"], None, diff_png, max_shift_px, sub,
-                    zones_override=zones, top_hotspots=top_hotspots, tolerance=tolerance)
+                    zones_override=zones, top_hotspots=top_hotspots, tolerance=tolerance,
+                    hotspot_min_density=hotspot_min_density,
+                    annotate_hotspots_dir=annotate_hotspots_dir, annotate_name=name)
         rep["name"] = name
         rep["reference"] = it["reference"]
         rep["candidate"] = it["candidate"]
@@ -577,6 +621,11 @@ def main(argv: Optional[List[str]] = None) -> int:
                    help="report the N highest diff-energy clusters per screen (0 disables)")
     p.add_argument("--tolerance", type=int, default=TOL,
                    help="max-channel abs diff above which a pixel counts as differing (hotspots)")
+    p.add_argument("--hotspot-min-density", type=float, default=HOTSPOT_MIN_CELL_DENSITY,
+                   help="fraction (0-1) of a grid cell's pixels that must differ for the cell to be active")
+    p.add_argument("--annotate-hotspots-dir",
+                   help="export <name>_hotspots.png (Reference | Candidate | 4x diff with numbered hotspot boxes); "
+                        "requires --top-hotspots > 0")
     a = p.parse_args(argv)
     if a.pairs_json and (a.reference_png or a.candidate_png):
         p.error("--pairs-json is mutually exclusive with --reference/--candidate")
@@ -587,11 +636,14 @@ def main(argv: Optional[List[str]] = None) -> int:
             if Image is None:
                 raise RuntimeError("Pillow is required (pip install pillow)")
             report = audit_batch(a.pairs_json, max(0, a.max_shift_px), None,
-                                 max(0, a.top_hotspots), max(0, a.tolerance))
+                                 max(0, a.top_hotspots), max(0, a.tolerance),
+                                 min(1.0, max(0.0, a.hotspot_min_density)), a.annotate_hotspots_dir)
         else:
             report = audit(a.reference_png, a.candidate_png, a.zones_json, a.output_diff_png,
                            max(0, a.max_shift_px), a.sub_bands, a.crop_diff_zones_dir,
-                           top_hotspots=max(0, a.top_hotspots), tolerance=max(0, a.tolerance))
+                           top_hotspots=max(0, a.top_hotspots), tolerance=max(0, a.tolerance),
+                           hotspot_min_density=min(1.0, max(0.0, a.hotspot_min_density)),
+                           annotate_hotspots_dir=a.annotate_hotspots_dir)
     except Exception as exc:  # noqa: BLE001
         print(f"error: {exc}", file=sys.stderr)
         return 2
