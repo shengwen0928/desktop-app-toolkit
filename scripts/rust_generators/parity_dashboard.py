@@ -700,8 +700,66 @@ def _extract_visual(data: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def _extract_visual_manifest_batch(data: Dict[str, Any]) -> Dict[str, Any]:
+    """Flat ``--batch-manifest`` report (``screens_compared`` / ``per_screen``) -> batch section.
+
+    Headline single-pair metrics are the per-screen means, and each screen plays the role of a
+    "zone", so ``worst_zone`` is the worst screen and the shared renderers/baseline rules apply.
+    """
+    label = "visual"
+    per = data.get("per_screen")
+    if not isinstance(per, list) or not all(isinstance(x, dict) for x in per):
+        raise ValueError(f"{label} batch report field 'per_screen' must be a list of objects")
+    ok = [x for x in per if x.get("status", "ok") == "ok"]
+    if not ok:
+        raise ValueError(f"{label} batch report has no successfully compared screens")
+    keys = ("rgb_similarity_pct", "pixel_match_within_tol_pct", "edge_similarity_pct")
+    for x in ok:
+        for k in keys:
+            _require_float(x, k, label)
+    names = [str(x.get("screen_id", "n/a")) for x in ok]
+    align: List[Any] = []
+    for name, x in zip(names, ok):
+        sugg = x.get("alignment_suggestions")
+        for s in sugg if isinstance(sugg, list) else []:
+            if isinstance(s, dict) and isinstance(s.get("zone"), str):
+                align.append({**s, "zone": f"{name}/{s['zone']}"})
+    align.sort(key=lambda s: -float(s["edge_gain_pct"]) if isinstance(s.get("edge_gain_pct"), (int, float)) else 0.0)
+    diffs = [float(x["mean_abs_rgb_diff"]) for x in ok
+             if isinstance(x.get("mean_abs_rgb_diff"), (int, float)) and not isinstance(x["mean_abs_rgb_diff"], bool)]
+    synthetic: Dict[str, Any] = {
+        "resolution_matched": all(x.get("resolution_matched") is True for x in ok),
+        "mean_abs_rgb_diff": sum(diffs) / len(diffs) if diffs else 0.0,
+        "zones": {n: {"rgb_similarity_pct": float(x["rgb_similarity_pct"])} for n, x in zip(names, ok)},
+        "alignment_suggestions": align,
+    }
+    for k in keys:
+        mean_key = "mean_" + k
+        synthetic[k] = _require_float(data, mean_key, label) if mean_key in data else sum(float(x[k]) for x in ok) / len(ok)
+    out = _extract_visual(synthetic)
+    rgbs = [float(x["rgb_similarity_pct"]) for x in ok]
+    ws = data.get("worst_screen")
+    out["mode"] = "batch"
+    out["screen_count"] = len(ok)
+    out["screens_failed"] = len(per) - len(ok)
+    out["mean_rgb_similarity_pct"] = out["rgb_similarity_pct"]
+    out["mean_pixel_match_within_tol_pct"] = out["pixel_match_within_tol_pct"]
+    out["mean_edge_similarity_pct"] = out["edge_similarity_pct"]
+    out["min_rgb_similarity_pct"] = min(rgbs)
+    out["size_matched_count"] = sum(1 for x in ok if x.get("resolution_matched") is True)
+    out["worst_screen"] = str(ws.get("screen_id", "n/a")) if isinstance(ws, dict) else str(ws or out["worst_zone"])
+    out["primary_screen"] = out["worst_screen"]
+    out["screens"] = [
+        {"name": n, **{k: float(x[k]) for k in keys}, "size_match": x.get("resolution_matched") is True}
+        for n, x in zip(names, ok)
+    ]
+    return out
+
+
 def _extract_visual_batch(data: Dict[str, Any]) -> Dict[str, Any]:
     label = "visual"
+    if "per_screen" in data and "summary" not in data:
+        return _extract_visual_manifest_batch(data)
     summary = _require_dict(data, "summary", label)
     screens_raw = data.get("screens")
     if not isinstance(screens_raw, list) or not all(isinstance(x, dict) for x in screens_raw):
