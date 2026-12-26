@@ -1100,6 +1100,7 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
                 "worst_zone": wz,
                 "alignment_suggestions": rep["alignment_suggestions"],
                 "top_hotspots": rep["top_hotspots"][:3],
+                "worst_zone_shifts": worst_zone_shifts(rep.get("zones"), rep.get("alignment_diagnostics")),
                 **({"top_diff_regions": rep["top_diff_regions"][:2]} if rep.get("top_diff_regions") else {}),
                 **({"diff_image": diff_path} if diff_path else {}),
             })
@@ -1138,6 +1139,10 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
                 wzone = s.get("worst_zone")
                 if wzone:
                     entry.append(f"- Worst zone: {wzone['zone']} ({wzone['rgb_similarity_pct']}%)")
+                shifts = s.get("worst_zone_shifts")
+                if shifts:
+                    entry.append("- Top alignment shifts / worst zones: "
+                                 + "; ".join(f["text"] for f in shifts))
                 tdr = s.get("top_diff_regions")
                 if tdr:
                     entry.append(f"- Top hotspot: bbox={tdr[0]['bbox']} (mad={tdr[0]['mad']})")
@@ -1159,6 +1164,28 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
                          if worst else None),
         "per_screen": per_screen,
     }
+
+
+def worst_zone_shifts(zones: Any, align: Any, top_n: int = 2) -> List[Dict[str, Any]]:
+    """Lowest-RGB-similarity zones with their best (dx, dy) shift; degrades to rgb-only without diagnostics."""
+    out: List[Dict[str, Any]] = []
+    if not isinstance(zones, dict):
+        return out
+    align = align if isinstance(align, dict) else {}
+    ranked = sorted((n for n, z in zones.items() if isinstance(z, dict) and "rgb_similarity_pct" in z),
+                    key=lambda n: zones[n]["rgb_similarity_pct"])
+    for name in ranked[:top_n]:
+        rgb = zones[name]["rgb_similarity_pct"]
+        item: Dict[str, Any] = {"zone": name, "rgb_similarity_pct": rgb}
+        text = f"{name} (rgb={rgb:.2f}%"
+        d = align.get(name)
+        if isinstance(d, dict) and "best_dx_px" in d and "best_dy_px" in d:
+            dx, dy = int(d["best_dx_px"]), int(d["best_dy_px"])
+            item.update({"dx": dx, "dy": dy})
+            text += f", dx={dx:+d}, dy={dy:+d}"
+        item["text"] = text + ")"
+        out.append(item)
+    return out
 
 
 def manifest_to_markdown(r: Dict[str, Any]) -> str:
