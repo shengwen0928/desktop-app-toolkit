@@ -705,7 +705,28 @@ def _extract_visual(data: Dict[str, Any]) -> Dict[str, Any]:
         align_top.append(entry)
     out["alignment_shift_count"] = len(align_list)
     out["alignment_suggestions"] = align_top[:4]
+    out["top_hotspots"] = _collect_hotspots([(str(data.get("screen_id", data.get("name", "single"))), data)])
     return out
+
+
+def _collect_hotspots(items: List[Any], limit: int = 5) -> List[Dict[str, Any]]:
+    """Merge ``top_diff_regions`` of (screen, report) pairs into the ``limit`` worst by ``mad``."""
+    rows: List[Dict[str, Any]] = []
+    for screen, rep in items:
+        regions = rep.get("top_diff_regions") if isinstance(rep, dict) else None
+        for r in regions if isinstance(regions, list) else []:
+            if not isinstance(r, dict):
+                continue
+            mad = r.get("mad")
+            if not isinstance(mad, (int, float)) or isinstance(mad, bool):
+                continue
+            row: Dict[str, Any] = {"screen": screen, "box": r.get("box", r.get("bbox")), "mad": float(mad)}
+            pct = r.get("over_tol_pct")
+            if isinstance(pct, (int, float)) and not isinstance(pct, bool):
+                row["over_tol_pct"] = float(pct)
+            rows.append(row)
+    rows.sort(key=lambda r: -r["mad"])
+    return rows[:limit]
 
 
 def _pick_main_screen(screens: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -797,6 +818,7 @@ def _extract_visual_manifest_batch(data: Dict[str, Any]) -> Dict[str, Any]:
         {"name": n, **{k: float(x[k]) for k in keys}, "size_match": x.get("resolution_matched") is True}
         for n, x in zip(names, ok)
     ]
+    out["top_hotspots"] = _collect_hotspots(list(zip(names, ok)))
     _annotate_batch_main(out, _pick_main_screen(ok))
     return out
 
@@ -1436,6 +1458,15 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
             dw, dh = m.get("dw_px"), m.get("dh_px")
             return f"{_escape_md_cell(str(m.get('screen', 'n/a')))} (dw={dw if dw is not None else 'n/a'}, dh={dh if dh is not None else 'n/a'})"
         action_lines.append(f"- **Size mismatches**: {len(mism_rows)} screen(s); " + ", ".join(_mism_item(m) for m in mism_rows))
+    hotspots = (sec.get("visual_parity") or {}).get("top_hotspots") or []
+    if hotspots:
+        action_lines.append(
+            "- **Top visual hotspots**: "
+            + "; ".join(
+                f"{_escape_md_cell(str(h.get('screen', 'n/a')))} box={_escape_md_cell(json.dumps(h.get('box')))} mad={h['mad']:.2f}"
+                for h in hotspots[:3]
+            )
+        )
     if "visual_parity" in sec:
         vp = sec["visual_parity"]
         big = [s for s in vp.get("color_calibration_suggestions", []) if s["median_rgb_delta"] >= 4.0]
