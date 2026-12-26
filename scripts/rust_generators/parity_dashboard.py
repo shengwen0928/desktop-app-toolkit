@@ -23,7 +23,7 @@ import math
 import re
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 
 def _load_json_object(path: Path, label: str) -> Dict[str, Any]:
@@ -1295,6 +1295,37 @@ def build_dashboard(
     return out
 
 
+_ZERO_SHIFT_RE = re.compile(r"dx=[+-]?0(?![\d.])\s*,\s*dy=[+-]?0(?![\d.])")
+
+
+def _zero_shift_counts(screens: Any) -> Tuple[int, int]:
+    """(zero-shift worst zones, total worst zones) across per-screen ``worst_zone_shifts`` strings."""
+    all_shifts = [s for r in (screens or []) if isinstance(r, dict) for s in (r.get("worst_zone_shifts") or []) if isinstance(s, str)]
+    return sum(1 for s in all_shifts if _ZERO_SHIFT_RE.search(s)), len(all_shifts)
+
+
+def _key_health_lines(dashboard: Dict[str, Any]) -> List[str]:
+    """Compact Key Health Indicators; each line appears only when its data exists."""
+    out: List[str] = []
+    sec = dashboard.get("sections") or {}
+    vp = sec.get("visual_parity") if isinstance(sec, dict) else None
+    if isinstance(vp, dict) and vp.get("mode") == "batch" and vp.get("screen_count"):
+        m, t = vp.get("size_matched_count"), vp["screen_count"]
+        if isinstance(m, int) and isinstance(t, int) and t > 0:
+            out.append(f"- Resolution Match: {m}/{t} ({100.0 * m / t:.1f}%)")
+    if isinstance(vp, dict):
+        zk, zn = _zero_shift_counts(vp.get("screens"))
+        if zn:
+            out.append(f"- Zero-Shift Worst Zones: {zk}/{zn}")
+    cs = dashboard.get("control_style_consistency")
+    if isinstance(cs, dict) and isinstance(cs.get("consistency_pct"), (int, float)):
+        out.append(
+            f"- Control Style Consistency: {cs['consistency_pct']:.2f}% "
+            f"(styled={cs.get('styled_count', 0)}, legacy={cs.get('legacy_count', 0)})"
+        )
+    return out
+
+
 def render_markdown(dashboard: Dict[str, Any]) -> str:
     lines: List[str] = [
         f"# {_escape_md_heading(dashboard['app_name'])} — Real-Target Parity Dashboard",
@@ -1307,8 +1338,11 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
             "",
             f"- **Overall parity**: {ov['overall_parity_pct']:.2f}% (mean of {ov['dimensions_measured']} measured dimensions)",
             f"- **Dimensions at 100%**: {ov['dimensions_at_100_pct']}/{ov['dimensions_measured']}",
-            "",
         ])
+        health = _key_health_lines(dashboard)
+        if health:
+            lines.extend(["", "**Key Health Indicators**", ""] + health)
+        lines.append("")
         if ov.get("remaining_gaps"):
             lines.extend(["| Dimension | Score % | Remaining gap |", "|---|---|---|"])
             for g in ov["remaining_gaps"]:
@@ -1734,11 +1768,9 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
         shift_rows = [r for r in sorted(vp_b["screens"], key=lambda r: r["rgb_similarity_pct"]) if r.get("worst_zone_shifts")][:3]
         if shift_rows:
             lines.extend(["", "### Pixel Shift Hints (lowest-similarity screens, worst 2 zones)", ""])
-            zero_shift_re = re.compile(r"dx=[+-]?0(?![\d.])\s*,\s*dy=[+-]?0(?![\d.])")
-            all_shifts = [s for r in vp_b["screens"] for s in (r.get("worst_zone_shifts") or []) if isinstance(s, str)]
-            if all_shifts:
-                zero_k = sum(1 for s in all_shifts if zero_shift_re.search(s))
-                lines.append(f"- Zero-shift worst zones: {zero_k}/{len(all_shifts)}")
+            zero_k, zero_n = _zero_shift_counts(vp_b["screens"])
+            if zero_n:
+                lines.append(f"- Zero-shift worst zones: {zero_k}/{zero_n}")
             for r in shift_rows:
                 hints = "; ".join(_escape_md_cell(s) for s in r["worst_zone_shifts"][:2])
                 lines.append(f"- **{_escape_md_cell(r['name'])}** (rgb={r['rgb_similarity_pct']:.2f}%): {hints}")
