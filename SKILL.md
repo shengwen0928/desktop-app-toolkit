@@ -1840,3 +1840,5 @@ overlay 只繪製 `Connected=true` 且 `LastActivityAt > lastHumanInputAt` 的 A
 `live_ui_capture.py` 新增 `--fail-on-size-mismatch`（預設關閉）。結果 JSON 新增 `size_mismatches`（所有 `size_match` 為 false 的畫面之 `name`、`expected_size`、`size_delta_px`）。開啟旗標且清單非空時，先寫完 JSON，再把摘要印到 stderr 並以 exit code 2 結束，讓 CI 在擷取當下擋下對話框尺寸漂移。
 
 `parity_pipeline.py`（Wave 144）：新增選填 `--dialog-audit-control-style`（full-UI dialog 稽核步驟透傳 `--audit-control-style`）、`--dialog-only-styled-files`（透傳 `--only-styled-files`）與 `--dialog-styled-prefix <prefix>`（透傳 `--styled-prefix`）；後兩者僅在前者啟用時生效。報告含 `control_style_consistency` 時，`SUMMARY` 區段多印一行 `control_style_consistency: XX.XX% (styled=N, legacy=M)`。未給旗標時行為不變。
+
+`visual_screenshot_parity_auditor.py`（Wave 151）：新增選填 `--probe-accent-rect`（預設關閉，向下相容）。於底部 18% 以 `B - R > 60 且 B > 120` 搜尋強調色像素，取最大連通群的外接矩形（忽略寬 <20px 或高 <10px 的雜訊）；參考圖與候選圖皆偵測到時，單圖與批次（`--pairs-json`／`--batch-manifest`／`--capture-manifest`）結果寫入 `primary_button_probe: {reference, candidate, delta_xywh: [dx, dy, dw, dh]}`，Markdown 印一行 `primary_button_probe`。任一側找不到則省略（回傳 `None`）。可用來一次量出主按鈕（如 AutoCAD 2027 標準 19px 高）的位置與尺寸差。

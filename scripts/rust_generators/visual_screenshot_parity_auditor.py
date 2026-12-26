@@ -438,6 +438,68 @@ def window_frame_markdown(diag: Dict[str, Any]) -> List[str]:
     return L
 
 
+def probe_primary_button_rect(rgb_arr, bottom_frac: float = 0.18) -> Optional[Dict[str, int]]:
+    """Bounding rect of the largest accent-coloured (B - R > 60 and B > 120) pixel group in the bottom band.
+
+    Returns {"x","y","w","h"} in full-image coordinates, or None when nothing qualifies
+    (groups narrower than 20px or shorter than 10px are treated as noise).
+    """
+    if np is None or rgb_arr is None or getattr(rgb_arr, "ndim", 0) != 3 or rgb_arr.shape[2] < 3:
+        return None
+    h, w = rgb_arr.shape[:2]
+    y_off = max(0, min(h - 1, int(h * (1.0 - max(0.0, min(1.0, bottom_frac))))))
+    band = rgb_arr[y_off:, :, :3].astype(np.int16)
+    mask = ((band[:, :, 2] - band[:, :, 0]) > 60) & (band[:, :, 2] > 120)
+    if not mask.any():
+        return None
+    mh, mw = mask.shape
+    seen = np.zeros_like(mask, dtype=bool)
+    best: Optional[Tuple[int, int, int, int, int]] = None  # (count, x0, y0, x1, y1)
+    for sy, sx in zip(*np.nonzero(mask)):
+        if seen[sy, sx]:
+            continue
+        stack = [(int(sy), int(sx))]
+        seen[sy, sx] = True
+        cnt, x0, y0, x1, y1 = 0, int(sx), int(sy), int(sx), int(sy)
+        while stack:
+            cy, cx = stack.pop()
+            cnt += 1
+            x0, x1, y0, y1 = min(x0, cx), max(x1, cx), min(y0, cy), max(y1, cy)
+            for ny in (cy - 1, cy, cy + 1):
+                for nx in (cx - 1, cx, cx + 1):
+                    if 0 <= ny < mh and 0 <= nx < mw and mask[ny, nx] and not seen[ny, nx]:
+                        seen[ny, nx] = True
+                        stack.append((ny, nx))
+        bw, bh = x1 - x0 + 1, y1 - y0 + 1
+        if bw < 20 or bh < 10:
+            continue
+        if best is None or cnt > best[0]:
+            best = (cnt, x0, y0, x1, y1)
+    if best is None:
+        return None
+    _, x0, y0, x1, y1 = best
+    return {"x": x0, "y": y0 + y_off, "w": x1 - x0 + 1, "h": y1 - y0 + 1}
+
+
+def primary_button_probe(ref, cand) -> Optional[Dict[str, Any]]:
+    """Probe both images; None unless both yield a primary-button rect."""
+    if np is None:
+        return None
+    r = probe_primary_button_rect(np.asarray(ref))
+    c = probe_primary_button_rect(np.asarray(cand))
+    if r is None or c is None:
+        return None
+    return {"reference": r, "candidate": c,
+            "delta_xywh": [c["x"] - r["x"], c["y"] - r["y"], c["w"] - r["w"], c["h"] - r["h"]]}
+
+
+def probe_markdown_line(name: Optional[str], probe: Dict[str, Any]) -> str:
+    r, c, d = probe["reference"], probe["candidate"], probe["delta_xywh"]
+    who = f"{name}: " if name else ""
+    return (f"- primary_button_probe {who}ref=({r['x']},{r['y']},{r['w']}x{r['h']}) "
+            f"cand=({c['x']},{c['y']},{c['w']}x{c['h']}) delta_xywh={d}")
+
+
 def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
           diff_png: Optional[str] = None, max_shift_px: int = 3,
           sub_bands: bool = False, crop_diff_zones_dir: Optional[str] = None,
@@ -447,7 +509,8 @@ def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
           annotate_hotspots_dir: Optional[str] = None,
           annotate_name: Optional[str] = None,
           hotspot_border_margin: int = 8,
-          profile_zones: Optional[List[str]] = None) -> Dict[str, Any]:
+          profile_zones: Optional[List[str]] = None,
+          probe_accent_rect: bool = False) -> Dict[str, Any]:
     if Image is None:
         raise RuntimeError("Pillow is required (pip install pillow)")
     ref = Image.open(ref_path).convert("RGB")
@@ -516,6 +579,10 @@ def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
         extra["zone_profiles"] = profile_zone_pixels(ref, cand_cmp, zones, profile_zones, tolerance)
     if np is not None:
         extra["top_diff_regions"] = compute_top_diff_regions(ref, cand_cmp, tolerance=tolerance)
+    if probe_accent_rect:
+        pb = primary_button_probe(ref, cand_cmp)
+        if pb:
+            extra["primary_button_probe"] = pb
     return {
         **extra,
         "window_frame_diagnostics": window_frame_diagnostics(ref, cand_cmp, tolerance),
@@ -894,6 +961,8 @@ def to_markdown(r: Dict[str, Any]) -> str:
     if r.get("dimension_delta_px", [0, 0]) != [0, 0]:
         L.append("- " + size_mismatch_line(r["reference_size"], r["candidate_size"], r["dimension_delta_px"]))
     L += window_frame_markdown(r.get("window_frame_diagnostics", {}))
+    if r.get("primary_button_probe"):
+        L.append(probe_markdown_line(None, r["primary_button_probe"]))
     if r.get("top_hotspots"):
         L += ["", "## Top Diff Hotspots", ""] + hotspot_rows(r["top_hotspots"])
     L += ["", "Worst zones: " + ", ".join(f"{w['zone']} ({w['rgb_similarity_pct']})" for w in r["worst_zones"]), ""]
@@ -935,7 +1004,8 @@ def audit_batch(pairs_path: str, max_shift_px: int = 3, diff_dir: Optional[str] 
                 top_hotspots: int = 0, tolerance: int = TOL,
                 hotspot_min_density: float = HOTSPOT_MIN_CELL_DENSITY,
                 annotate_hotspots_dir: Optional[str] = None,
-                hotspot_border_margin: int = 8) -> Dict[str, Any]:
+                hotspot_border_margin: int = 8,
+                probe_accent_rect: bool = False) -> Dict[str, Any]:
     screens: List[Dict[str, Any]] = []
     for i, it in enumerate(load_pairs(pairs_path)):
         name = str(it.get("name") or f"screen_{i}")
@@ -948,7 +1018,8 @@ def audit_batch(pairs_path: str, max_shift_px: int = 3, diff_dir: Optional[str] 
                     zones_override=zones, top_hotspots=top_hotspots, tolerance=tolerance,
                     hotspot_min_density=hotspot_min_density,
                     annotate_hotspots_dir=annotate_hotspots_dir, annotate_name=name,
-                    hotspot_border_margin=hotspot_border_margin)
+                    hotspot_border_margin=hotspot_border_margin,
+                    probe_accent_rect=probe_accent_rect)
         rep["name"] = name
         rep["worst_zone_shifts"] = worst_zone_shifts(rep.get("zones"), rep.get("alignment_diagnostics"))
         rep["reference"] = it["reference"]
@@ -1051,7 +1122,8 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
                    hotspot_border_margin: int = 8, annotate_hotspots_dir: Optional[str] = None,
                    diff_dir: Optional[str] = None, zone_preset: str = "main",
                    entries: Optional[List[Dict[str, Any]]] = None,
-                   emit_diff_dir: Optional[str] = None) -> Dict[str, Any]:
+                   emit_diff_dir: Optional[str] = None,
+                   probe_accent_rect: bool = False) -> Dict[str, Any]:
     """Run the single-pair audit() for every manifest entry; per-screen failures are recorded, not raised.
 
     ``emit_diff_dir`` (created on demand) receives ``<screen>_diff.png`` for every audited screen and each
@@ -1086,7 +1158,8 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
                         zones_override=zones, top_hotspots=top_hotspots, tolerance=tolerance,
                         hotspot_min_density=hotspot_min_density,
                         annotate_hotspots_dir=annotate_hotspots_dir, annotate_name=safe,
-                        hotspot_border_margin=hotspot_border_margin)
+                        hotspot_border_margin=hotspot_border_margin,
+                        probe_accent_rect=probe_accent_rect)
             wz = rep["worst_zones"][0] if rep["worst_zones"] else None
             frame_bad = [{"side": side, "ref_hex": d["ref_median_hex"], "cand_hex": d["cand_median_hex"],
                           "mean_abs_rgb_diff": d["mean_abs_rgb_diff"]}
@@ -1109,6 +1182,8 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
                 "worst_zone_shifts": worst_zone_shifts(rep.get("zones"), rep.get("alignment_diagnostics")),
                 **({"top_diff_regions": rep["top_diff_regions"][:2]} if rep.get("top_diff_regions") else {}),
                 **({"diff_image": diff_path} if diff_path else {}),
+                **({"primary_button_probe": rep["primary_button_probe"]}
+                   if rep.get("primary_button_probe") else {}),
             })
         except Exception as exc:  # noqa: BLE001
             failed += 1
@@ -1225,6 +1300,8 @@ def manifest_to_markdown(r: Dict[str, Any]) -> str:
             continue
         for sg in s["alignment_suggestions"]:
             L.append(f"- {s['screen_id']}: {sg['recommendation']}")
+        if s.get("primary_button_probe"):
+            L.append(probe_markdown_line(s["screen_id"], s["primary_button_probe"]))
         if s["top_hotspots"]:
             L += ["", f"## {s['screen_id']} top hotspots", ""] + hotspot_rows(s["top_hotspots"])
     findings: List[str] = []
@@ -1273,6 +1350,8 @@ def batch_to_markdown(r: Dict[str, Any]) -> str:
                 L.append(f"| {k} | {z['rgb_similarity_pct']} | {z['pixel_match_within_tol_pct']} | "
                          f"{z['mean_abs_rgb_diff']} |")
     for sc in r["screens"]:
+        if sc.get("primary_button_probe"):
+            L.append(probe_markdown_line(sc["name"], sc["primary_button_probe"]))
         if sc.get("top_hotspots"):
             L += ["", f"## {sc['name']} top hotspots", ""] + hotspot_rows(sc["top_hotspots"])
     L += delta_markdown_batch(r)
@@ -1326,6 +1405,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--profile-zone", action="append", dest="profile_zone", metavar="ZONE",
                    help="repeatable: profile the named zone (from --zones-json/default zones) into its "
                         "worst 8 pixel rows and 8 of 16 horizontal column buckets (single-pair mode)")
+    p.add_argument("--probe-accent-rect", action="store_true", default=False,
+                   help="probe the primary (accent-coloured, B-R>60) button bounding rect in the bottom 18%% of "
+                        "reference and candidate; writes primary_button_probe {reference, candidate, delta_xywh}")
     p.add_argument("--baseline-report",
                    help="previous visual audit JSON (single or batch); adds delta_vs_baseline and a Markdown delta table")
     a = p.parse_args(argv)
@@ -1359,14 +1441,16 @@ def main(argv: Optional[List[str]] = None) -> int:
                                     max(0, a.tolerance), min(1.0, max(0.0, a.hotspot_min_density)),
                                     max(0, a.hotspot_border_margin), a.annotate_hotspots_dir,
                                     zone_preset=a.zone_preset, entries=entries,
-                                    emit_diff_dir=a.emit_diff_dir)
+                                    emit_diff_dir=a.emit_diff_dir,
+                                    probe_accent_rect=a.probe_accent_rect)
         elif a.pairs_json:
             if Image is None:
                 raise RuntimeError("Pillow is required (pip install pillow)")
             report = audit_batch(a.pairs_json, max(0, a.max_shift_px), None,
                                  max(0, a.top_hotspots), max(0, a.tolerance),
                                  min(1.0, max(0.0, a.hotspot_min_density)), a.annotate_hotspots_dir,
-                                 max(0, a.hotspot_border_margin))
+                                 max(0, a.hotspot_border_margin),
+                                 probe_accent_rect=a.probe_accent_rect)
         else:
             report = audit(a.reference_png, a.candidate_png, a.zones_json, a.output_diff_png,
                            max(0, a.max_shift_px), a.sub_bands, a.crop_diff_zones_dir,
@@ -1375,6 +1459,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                            annotate_hotspots_dir=a.annotate_hotspots_dir,
                            hotspot_border_margin=max(0, a.hotspot_border_margin),
                            profile_zones=a.profile_zone,
+                           probe_accent_rect=a.probe_accent_rect,
                            zones_override=None if a.zones_json else preset_zones(a.zone_preset))
         if a.baseline_report:
             base = load_baseline(a.baseline_report)
