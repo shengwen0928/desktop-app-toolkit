@@ -764,6 +764,7 @@ _BASELINE_RULES = (
 _VISUAL_TOLERANCES = (
     ("rgb_similarity_pct", 0.2),
     ("pixel_match_within_tol_pct", 0.5),
+    ("edge_similarity_pct", 0.5),
 )
 
 
