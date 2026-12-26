@@ -1705,3 +1705,7 @@ overlay 只繪製 `Connected=true` 且 `LastActivityAt > lastHumanInputAt` 的 A
 ## Wave 107：尺寸差異可行動診斷
 
 - `visual_screenshot_parity_auditor.py`（Wave 107）：單圖與 `--batch-manifest` 每筆結果新增 `dimension_delta_px: [cand_w - ref_w, cand_h - ref_h]`（批次另含 `reference_size`/`candidate_size`）；非 `[0, 0]` 時 Markdown（單圖與 `## Per-Screen Actionable Findings`）輸出 `size mismatch: candidate WxH vs reference RWxRH (dw=+Xpx, dh=+Ypx)`。
+
+## Wave 108：截圖清單輸出
+
+- `live_ui_capture.py`（Wave 108）：摘要 manifest 頂層新增 `screen_inventory`，每個成功的 `screenshot` / `capture_os_window` 步驟一筆 `{name, out_png, size:[w,h]（裁切時用 cropped_size）, cropped, a11y_elements（未擷取則 null）}`，供下游批次視覺／a11y 稽核器直接取用。

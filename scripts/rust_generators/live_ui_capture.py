@@ -597,6 +597,26 @@ def run_step(ch: Optional[Channel], step: Dict[str, Any], port: int,
     return rec
 
 
+def build_screen_inventory(steps: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Compact per-screen list (successful screenshot / capture_os_window steps) for batch auditors."""
+    inventory: List[Dict[str, Any]] = []
+    for rec in steps:
+        if rec.get("action") not in ("screenshot", "capture_os_window") or not rec.get("ok"):
+            continue
+        path = rec.get("out_cropped_png") or rec.get("out_png") or rec.get("output")
+        name = rec.get("name") or (Path(path).stem if path else None)
+        cropped = bool(rec.get("cropped_size"))
+        size = rec.get("cropped_size") if cropped else [rec.get("width"), rec.get("height")]
+        inventory.append({
+            "name": name,
+            "out_png": path,
+            "size": size,
+            "cropped": cropped,
+            "a11y_elements": rec.get("a11y_elements"),
+        })
+    return inventory
+
+
 def shutdown(ch: Optional[Channel], quit_method: str, proc: Optional[subprocess.Popen],
              errors: List[str]) -> None:
     if ch is not None:
@@ -660,6 +680,7 @@ def execute(plan: Dict[str, Any], out_dir: Optional[Path] = None) -> Dict[str, A
     shots = [s for s in summary["steps"] if s["action"] == "screenshot"]
     summary["screenshots"] = len(shots)
     summary["a11y_elements_total"] = sum(s.get("a11y_elements", 0) for s in shots)
+    summary["screen_inventory"] = build_screen_inventory(summary["steps"])
     summary["elapsed_sec"] = round(time.time() - t_start, 3)
     summary["ok"] = not errors
     return summary
