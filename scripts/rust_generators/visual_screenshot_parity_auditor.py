@@ -1073,8 +1073,19 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
         return round(sum(s[key] for s in ok) / len(ok), 4) if ok else 0.0
 
     worst = min(ok, key=lambda s: s["rgb_similarity_pct"]) if ok else None
+    mismatched = [{"screen": s["screen_id"], "candidate_size": s["candidate_size"],
+                   "reference_size": s["reference_size"],
+                   "dw_px": s["dimension_delta_px"][0], "dh_px": s["dimension_delta_px"][1]}
+                  for s in ok if not s["resolution_matched"]]
+    matched_n = len(ok) - len(mismatched)
+    summary = {
+        "resolution_matched_count": matched_n,
+        "resolution_match_rate_pct": round(100.0 * matched_n / len(ok), 2) if ok else 0.0,
+        "size_mismatched_screens": mismatched,
+    }
     return {
         "mode": "batch",
+        "summary": summary,
         "screens_compared": len(ok),
         "screens_failed": failed,
         "mean_rgb_similarity_pct": mean("rgb_similarity_pct"),
@@ -1094,7 +1105,9 @@ def manifest_to_markdown(r: Dict[str, Any]) -> str:
          f"- mean_rgb_similarity_pct: {r['mean_rgb_similarity_pct']}",
          f"- mean_pixel_match_within_tol_pct: {r['mean_pixel_match_within_tol_pct']}",
          f"- mean_edge_similarity_pct: {r['mean_edge_similarity_pct']}",
-         f"- worst_screen: {w['screen_id'] + ' (' + str(w['rgb_similarity_pct']) + ')' if w else 'n/a'}", "",
+         f"- worst_screen: {w['screen_id'] + ' (' + str(w['rgb_similarity_pct']) + ')' if w else 'n/a'}",
+         f"- resolution_match_rate_pct: {r['summary']['resolution_match_rate_pct']} "
+         f"({r['summary']['resolution_matched_count']}/{r['screens_compared']})", "",
          "| screen | status | resolution matched | rgb % | match % | edge % | mad | worst zone |",
          "|---|---|---|---|---|---|---|---|"]
     for s in r["per_screen"]:

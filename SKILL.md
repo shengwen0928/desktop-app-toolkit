@@ -1767,3 +1767,8 @@ overlay 只繪製 `Connected=true` 且 `LastActivityAt > lastHumanInputAt` 的 A
 ## Wave 121
 
 `parity_dashboard.py` 的 Markdown 報告強化：i18n v2 報告（含 `total_command_labels`、`missing_command_labels_count`、`duplicate_keys_count`）會在 UI Localization 備註欄顯示 `cmd_labels=N, dups=N`；visual 為多畫面 batch（超過 1 個畫面）時，新增 `## Multi-Screen Visual Breakdown` 表格逐畫面列出 resolution_matched、rgb_similarity_pct、pixel_match_within_tol_pct、edge_similarity_pct。舊版報告缺少這些欄位時行為不變。
+
+
+## Wave 122
+
+`visual_screenshot_parity_auditor.py` 的多畫面批次報告（`--batch-manifest`、`--capture-manifest` + `--reference-map`）新增 `summary` 尺寸精準度統計：`resolution_matched_count`、`resolution_match_rate_pct`（兩位小數）、`size_mismatched_screens`（每項含 `screen`、`candidate_size`、`reference_size`、`dw_px`、`dh_px`，供自動化流程直接取得修正量）；Markdown 頂部摘要新增 `resolution_match_rate_pct: N (matched/total)` 一行。
