@@ -580,8 +580,14 @@ def _extract_menu_shortcut(data: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _extract_visual(data: Dict[str, Any]) -> Dict[str, Any]:
-    """Live-UI screenshot similarity metrics from a ``visual-parity-auditor`` report."""
+    """Live-UI screenshot similarity metrics from a ``visual-parity-auditor`` report.
+
+    Accepts a single-pair report or a batch (``mode == "batch"``) multi-screen report; for a batch
+    the primary screen's single-pair metrics are carried forward so baseline checks stay comparable.
+    """
     label = "visual"
+    if data.get("mode") == "batch":
+        return _extract_visual_batch(data)
     resolution_matched = data.get("resolution_matched")
     if not isinstance(resolution_matched, bool):
         raise ValueError(f"{label} report field 'resolution_matched' must be a bool")
@@ -637,6 +643,37 @@ def _extract_visual(data: Dict[str, Any]) -> Dict[str, Any]:
         align_top.append({"zone": s["zone"], "best_dy_px": int(dy), "edge_gain_pct": gain})
     out["alignment_shift_count"] = len(align_list)
     out["alignment_suggestions"] = align_top[:4]
+    return out
+
+
+def _extract_visual_batch(data: Dict[str, Any]) -> Dict[str, Any]:
+    label = "visual"
+    summary = _require_dict(data, "summary", label)
+    screens_raw = data.get("screens")
+    if not isinstance(screens_raw, list) or not all(isinstance(x, dict) for x in screens_raw):
+        raise ValueError(f"{label} batch report field 'screens' must be a list of objects")
+    if not screens_raw:
+        raise ValueError(f"{label} batch report has no screens")
+    primary = next((x for x in screens_raw if x.get("zones_mode") == "cad_main"), screens_raw[0])
+    out = _extract_visual(primary)
+    out["mode"] = "batch"
+    out["primary_screen"] = str(primary.get("name", "n/a"))
+    out["screen_count"] = int(_require_float(summary, "screen_count", label))
+    for k in ("mean_rgb_similarity_pct", "min_rgb_similarity_pct", "mean_edge_similarity_pct"):
+        out[k] = _require_float(summary, k, label)
+    out["size_matched_count"] = int(_require_float(summary, "size_matched_count", label))
+    out["worst_screen"] = str(summary.get("worst_screen", "n/a"))
+    rows: List[Dict[str, Any]] = []
+    for x in screens_raw:
+        ov = x.get("overall") if isinstance(x.get("overall"), dict) else x
+        rows.append({
+            "name": str(x.get("name", "n/a")),
+            "rgb_similarity_pct": float(ov.get("rgb_similarity_pct", 0.0)),
+            "pixel_match_within_tol_pct": float(ov.get("pixel_match_within_tol_pct", 0.0)),
+            "edge_similarity_pct": float(ov.get("edge_similarity_pct", 0.0)),
+            "size_match": bool(x.get("size_match", x.get("resolution_matched", False))),
+        })
+    out["screens"] = rows
     return out
 
 
@@ -964,6 +1001,13 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
             f"| pixel_tol={vp['pixel_match_within_tol_pct']:.2f}%, edge={vp['edge_similarity_pct']:.2f}%, "
             f"worst={_escape_md_cell(vp['worst_zone'])} ({vp['worst_zone_rgb_similarity_pct']:.2f}%) |"
         )
+    if "visual_parity" in sec and sec["visual_parity"].get("mode") == "batch":
+        vp = sec["visual_parity"]
+        lines.append(
+            f"| Visual Parity (Multi-Screen) | {vp['screen_count']} screens, mean RGB={vp['mean_rgb_similarity_pct']:.2f}% "
+            f"| min={vp['min_rgb_similarity_pct']:.2f}% (worst={_escape_md_cell(vp['worst_screen'])}), "
+            f"mean edge={vp['mean_edge_similarity_pct']:.2f}%, size_matched={vp['size_matched_count']}/{vp['screen_count']} |"
+        )
     action_lines: List[str] = []
     if "visual_parity" in sec and (
         sec["visual_parity"]["rgb_similarity_pct"] < 99.0 or sec["visual_parity"]["pixel_match_within_tol_pct"] < 95.0
@@ -1130,6 +1174,14 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
         )
     if action_lines:
         lines.extend(["", "## Action Plan", ""] + action_lines)
+    vp_b = sec.get("visual_parity")
+    if isinstance(vp_b, dict) and vp_b.get("mode") == "batch" and vp_b.get("screens"):
+        lines.extend(["", "## Visual Parity Screens", "", "| screen | RGB % | pixel_tol % | edge % | size match |", "|---|---|---|---|---|"])
+        for r in vp_b["screens"]:
+            lines.append(
+                f"| {_escape_md_cell(r['name'])} | {r['rgb_similarity_pct']:.2f} | {r['pixel_match_within_tol_pct']:.2f} "
+                f"| {r['edge_similarity_pct']:.2f} | {'yes' if r['size_match'] else 'no'} |"
+            )
     lines.append("")
     return "\n".join(lines)
 

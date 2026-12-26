@@ -110,6 +110,8 @@ def main() -> int:
                      help="Candidate (our app) screenshot PNG for visual-parity-auditor.")
     six.add_argument("--visual-zones-json", type=Path, default=None,
                      help="Optional zones JSON forwarded to visual-parity-auditor --zones-json.")
+    six.add_argument("--visual-pairs-json", type=Path, default=None,
+                     help="Batch pairs JSON ([{name, reference, candidate, zones}]) forwarded to visual-parity-auditor --pairs-json (multi-screen 13th dimension).")
     six.add_argument("--visual-report", type=Path, default=None,
                      help="Pre-built visual-parity-auditor JSON report (used when --visual-ref-png/--visual-cand-png are not given).")
     six.add_argument("--layout-canvas-width", type=float, default=700.0)
@@ -325,7 +327,16 @@ def main() -> int:
     elif args.menu_shortcut_report is not None:
         dash_args += ["--menu-shortcut-report", str(args.menu_shortcut_report.resolve(strict=True))]
 
-    if args.visual_ref_png is not None and args.visual_cand_png is not None and args.visual_report is None:
+    if args.visual_pairs_json is not None and args.visual_report is None:
+        if args.visual_ref_png is not None or args.visual_cand_png is not None:
+            parser.error("--visual-pairs-json is mutually exclusive with --visual-ref-png/--visual-cand-png")
+        visual_report = rep / f"{pre}visual_parity_batch.json"
+        _run_step(toolkit_py, "visual-parity-auditor", [
+            "--pairs-json", str(args.visual_pairs_json.resolve(strict=True)),
+            "--output-json", str(visual_report),
+        ])
+        dash_args += ["--visual-report", str(visual_report)]
+    elif args.visual_ref_png is not None and args.visual_cand_png is not None and args.visual_report is None:
         visual_report = rep / f"{pre}visual_parity.json"
         visual_args = [
             "--reference-png", str(args.visual_ref_png.resolve(strict=True)),
