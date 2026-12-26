@@ -355,6 +355,40 @@ def profile_markdown(profiles: Dict[str, Any]) -> List[str]:
     return L
 
 
+def window_frame_diagnostics(ref, cand, tolerance: int = TOL) -> Dict[str, Any]:
+    """Compact 1px outer-border diagnostics (top/bottom/left/right) for the full image."""
+    w, h = ref.size
+    out: Dict[str, Any] = {}
+    if w <= 0 or h <= 0:
+        return out
+    rpx, cpx = ref.load(), cand.load()
+    sides = {"top": [(x, 0) for x in range(w)], "bottom": [(x, h - 1) for x in range(w)],
+             "left": [(0, y) for y in range(h)], "right": [(w - 1, y) for y in range(h)]}
+    for side, pts in sides.items():
+        rv = [list(rpx[p]) for p in pts]
+        cv = [list(cpx[p]) for p in pts]
+        diffs = [[abs(a - b) for a, b in zip(r, c)] for r, c in zip(rv, cv)]
+        n = max(1, len(diffs))
+        mad = sum(sum(d) for d in diffs) / (3.0 * n)
+        over = 100.0 * sum(1 for d in diffs if max(d) > tolerance) / n
+        out[side] = {"mean_abs_rgb_diff": round(mad, 4), "pct_over_tol": round(over, 4),
+                     "ref_median_hex": _median_hex(rv), "cand_median_hex": _median_hex(cv),
+                     "mismatch": bool(mad > tolerance)}
+    return out
+
+
+def window_frame_markdown(diag: Dict[str, Any]) -> List[str]:
+    if not any(s.get("mismatch") for s in diag.values()):
+        return []
+    L = ["", "## Window Frame 1px Border Diagnostics", "",
+         "| edge | mean_abs_rgb_diff | % over tol | ref hex | cand hex | mismatch |",
+         "|---|---|---|---|---|---|"]
+    for side, s in diag.items():
+        L.append(f"| {side} | {s['mean_abs_rgb_diff']} | {s['pct_over_tol']} | "
+                 f"{s['ref_median_hex']} | {s['cand_median_hex']} | {s['mismatch']} |")
+    return L
+
+
 def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
           diff_png: Optional[str] = None, max_shift_px: int = 3,
           sub_bands: bool = False, crop_diff_zones_dir: Optional[str] = None,
@@ -433,6 +467,7 @@ def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
         extra["zone_profiles"] = profile_zone_pixels(ref, cand_cmp, zones, profile_zones, tolerance)
     return {
         **extra,
+        "window_frame_diagnostics": window_frame_diagnostics(ref, cand_cmp, tolerance),
         "hotspot_min_density": hotspot_min_density,
         "top_hotspots": hotspots,
         "hotspot_tolerance": tolerance,
@@ -799,6 +834,7 @@ def to_markdown(r: Dict[str, Any]) -> str:
         rows(r["sub_zones"])
     for sg in r.get("alignment_suggestions", []):
         L.append(f"- {sg['recommendation']}")
+    L += window_frame_markdown(r.get("window_frame_diagnostics", {}))
     if r.get("top_hotspots"):
         L += ["", "## Top Diff Hotspots", ""] + hotspot_rows(r["top_hotspots"])
     L += ["", "Worst zones: " + ", ".join(f"{w['zone']} ({w['rgb_similarity_pct']})" for w in r["worst_zones"]), ""]

@@ -591,6 +591,10 @@ python '<TOOLKIT_DIR>\scripts\toolkit.py' managed-decompile-batch `
 
 - `visual_screenshot_parity_auditor.py --profile-zone <zone>`（Wave 101）：每個區域額外輸出 `border_strip_diagnostics`（`top_0`、`top_1`、`bottom_0`、`left_0`、`right_0` 共 5 條 1px 邊界），各含 `mean_abs_rgb_diff`、`pct_over_tol`、`ref_median_hex`、`cand_median_hex`；Markdown 的 `## Zone Pixel Profile: <zone>` 下新增對應精簡表，可立即看出 1px 視窗框／chrome 邊框不一致。
 
+## Wave 102：視窗外框 1px 自動診斷
+
+- `visual_screenshot_parity_auditor.py`（Wave 102）：每次整圖稽核自動輸出 `window_frame_diagnostics`（整張圖最外圍 `top` y=0、`bottom` y=H-1、`left` x=0、`right` x=W-1 共 4 條 1px 邊），各含 `mean_abs_rgb_diff`、`pct_over_tol`、`ref_median_hex`、`cand_median_hex`、`mismatch`（`mean_abs_rgb_diff > tol`）；任一邊 mismatch 時 Markdown 自動加入 `## Window Frame 1px Border Diagnostics` 表，無需 `--profile-zone`。
+
 ## 已累積技術清單（持續擴充）
 | 技術模組 | 類型 | 位置 |
 |---|---|---|
