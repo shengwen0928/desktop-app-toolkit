@@ -570,6 +570,13 @@ def audit_aliases(
         "multi_alias_targets": build_multi_alias_targets(unresolved),
     }
     report["unresolved_by_domain"] = build_unresolved_by_domain(unresolved)
+    cloud_only_unresolved = int(report["unresolved_by_domain"].get("cloud_collab", {}).get("alias_count", 0))
+    local_total = total - cloud_only_unresolved
+    report["cloud_only_unresolved_count"] = cloud_only_unresolved
+    report["local_unresolved_count"] = len(unresolved) - cloud_only_unresolved
+    report["local_total_aliases"] = local_total
+    if local_total > 0:
+        report["local_resolution_pct"] = round(resolved_total / local_total * 100.0, 2)
     if emit_action_plan:
         report["unresolved_action_plan"] = build_unresolved_action_plan(unresolved)
     if baseline_path is not None:

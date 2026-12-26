@@ -142,6 +142,9 @@ def _extract_aliases(data: Dict[str, Any]) -> Dict[str, Any]:
         "resolution_pct": _require_float(data, "resolution_pct", label),
         "near_miss_count": _require_int(data, "near_miss_count", label),
     }
+    if isinstance(data.get("local_resolution_pct"), (int, float)) and not isinstance(data.get("local_resolution_pct"), bool):
+        out["local_resolution_pct"] = float(data["local_resolution_pct"])
+        out["local_unresolved_count"] = _require_int(data, "local_unresolved_count", label)
     if "baseline_delta" in data and data["baseline_delta"] is not None:
         bd = _require_dict(data, "baseline_delta", label)
         out["delta_resolved"] = _require_int(bd, "delta_resolved", f"{label}.baseline_delta")
@@ -836,6 +839,8 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
     if "command_aliases" in sec:
         a = sec["command_aliases"]
         delta_s = f", delta={a['delta_resolved']:+d}" if "delta_resolved" in a else ""
+        if "local_resolution_pct" in a:
+            delta_s += f", local={a['local_resolution_pct']}% (local_unresolved={a['local_unresolved_count']})"
         lines.append(
             f"| Command Aliases | {a['resolved_count']}/{a['total_aliases']} ({a['resolution_pct']}%) | "
             f"engine={a['resolved_engine_count']}, ui={a['resolved_ui_count']}, sysvar={a['resolved_sysvar_count']}, near_miss={a['near_miss_count']}{delta_s} |"
