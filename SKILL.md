@@ -1801,3 +1801,8 @@ overlay 只繪製 `Connected=true` 且 `LastActivityAt > lastHumanInputAt` 的 A
 ## Wave 127
 
 `parity_pipeline.py` 新增選填 `--visual-emit-diff-dir <dir>`：在批次視覺模式（`--visual-batch-manifest`，或 `--visual-capture-manifest` + `--visual-reference-map`）下自動轉發 `--emit-diff-dir <dir>` 給 `visual_screenshot_parity_auditor.py`，產出逐畫面 `<screen>_diff.png` 差異熱圖；未搭配批次模式時報錯。
+
+
+## Wave 128
+
+`visual_screenshot_parity_auditor.py` 批次模式使用 `--emit-diff-dir <dir>` 且至少產出 1 張差異圖時，會自動在該目錄寫出 `diff_gallery.md`：以純相對檔名 `<screen>_diff.png` 內嵌圖片，依 RGB 相似度由低到高排序（最需修的在最前），並列出分數與尺寸匹配狀態；報告 `summary.diff_gallery_md` 記錄其路徑（無差異圖則不產生）。

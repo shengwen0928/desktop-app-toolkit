@@ -1089,6 +1089,22 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
         "resolution_match_rate_pct": round(100.0 * matched_n / len(ok), 2) if ok else 0.0,
         "size_mismatched_screens": mismatched,
     }
+    if emit_diff_dir:
+        shots = [s for s in ok if s.get("diff_image") and Path(s["diff_image"]).is_file()]
+        if shots:
+            lines = ["# Diff Gallery", "",
+                     "Sorted by RGB similarity ascending (lowest first = needs the most work).", ""]
+            for s in sorted(shots, key=lambda x: x["rgb_similarity_pct"]):
+                fname = Path(s["diff_image"]).name
+                size_state = "matched" if s["resolution_matched"] else (
+                    f"MISMATCH dw={s['dimension_delta_px'][0]} dh={s['dimension_delta_px'][1]}")
+                lines += [f"## {s['screen_id']}", "",
+                          f"- RGB similarity: {s['rgb_similarity_pct']}%",
+                          f"- Size: {size_state}", "",
+                          f"![{s['screen_id']}]({fname})", ""]
+            gallery = Path(emit_diff_dir) / "diff_gallery.md"
+            gallery.write_text("\n".join(lines), encoding="utf-8")
+            summary["diff_gallery_md"] = str(gallery)
     return {
         "mode": "batch",
         "summary": summary,
