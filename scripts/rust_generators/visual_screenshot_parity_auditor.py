@@ -498,6 +498,104 @@ def primary_button_probe(ref, cand) -> Optional[Dict[str, Any]]:
             "delta_xywh": [c["x"] - r["x"], c["y"] - r["y"], c["w"] - r["w"], c["h"] - r["h"]]}
 
 
+def _thin_line_runs(mask, min_len: int) -> List[Tuple[int, int, int]]:
+    """Runs of True >= min_len along axis 1 of a 2-D mask -> [(row, start, end_inclusive)].
+
+    Runs in consecutive rows with (nearly) the same extent are one thick line; only its first row is kept.
+    """
+    runs: List[Tuple[int, int, int]] = []
+    prev: List[Tuple[int, int, int]] = []
+    for y in np.nonzero(mask.any(axis=1))[0]:
+        row = np.concatenate(([False], mask[y], [False])).astype(np.int8)
+        edges = np.diff(row)
+        starts, ends = np.nonzero(edges == 1)[0], np.nonzero(edges == -1)[0] - 1
+        cur = [(int(y), int(s), int(e)) for s, e in zip(starts, ends) if e - s + 1 >= min_len]
+        for r in cur:
+            if not any(p[0] == r[0] - 1 and abs(p[1] - r[1]) <= 2 and abs(p[2] - r[2]) <= 2 for p in prev):
+                runs.append(r)
+        prev = cur
+    return runs
+
+
+def probe_groupbox_rects(rgb_arr, min_len: int = 60, top_n: int = 8) -> List[Dict[str, int]]:
+    """Rects of thin-line frames (GroupBox / tab-page borders) as [{"x","y","w","h"}] sorted by (y, x).
+
+    A 1-2px line pixel differs by 15..95 (gray level) from the background 2px away on both of its sides;
+    horizontal/vertical runs >= min_len px are kept. A top edge pairs with the nearest lower horizontal edge of
+    the same x-extent (+-2px); without one, a vertical edge starting at the top-left corner gives the height.
+    """
+    if np is None or rgb_arr is None or getattr(rgb_arr, "ndim", 0) != 3 or rgb_arr.shape[2] < 3:
+        return []
+    g = rgb_arr[:, :, :3].astype(np.int16).mean(axis=2)
+    h, w = g.shape
+    if h < 5 or w < 5:
+        return []
+
+    def line_mask(a):  # a: gray; lines run along axis 1 of the result
+        m = np.zeros(a.shape, dtype=bool)
+        up, dn = np.abs(a[2:-2] - a[:-4]), np.abs(a[2:-2] - a[4:])
+        m[2:-2] = (up >= 15) & (up <= 95) & (dn >= 15) & (dn <= 95)
+        return m
+
+    hruns = _thin_line_runs(line_mask(g), min_len)
+    vruns = _thin_line_runs(line_mask(g.T), min_len)  # (x, y_start, y_end)
+    rects: List[Dict[str, int]] = []
+    for (y0, xs, xe) in hruns:
+        bottoms = [r for r in hruns if r[0] > y0 + 8 and abs(r[1] - xs) <= 2 and abs(r[2] - xe) <= 2]
+        if bottoms:
+            y1 = min(b[0] for b in bottoms)
+        else:
+            sides = [v for v in vruns if abs(v[0] - xs) <= 2 and abs(v[1] - y0) <= 2]
+            if not sides:
+                continue
+            y1 = max(v[2] for v in sides)
+        rect = {"x": xs, "y": y0, "w": xe - xs + 1, "h": y1 - y0 + 1}
+        if rect["h"] >= 8 and not any(abs(r["x"] - rect["x"]) <= 2 and abs(r["y"] - rect["y"]) <= 2
+                                      and abs(r["w"] - rect["w"]) <= 2 for r in rects):
+            rects.append(rect)
+    rects.sort(key=lambda r: (r["y"], r["x"]))
+    return rects[:top_n]
+
+
+def layout_box_probes(ref, cand) -> List[Dict[str, Any]]:
+    """Pair each reference box with the nearest-centre candidate box of similar size (each used once)."""
+    if np is None:
+        return []
+    rb = probe_groupbox_rects(np.asarray(ref))
+    cb = probe_groupbox_rects(np.asarray(cand))
+    used: set = set()
+    out: List[Dict[str, Any]] = []
+    for r in rb:
+        rcx, rcy = r["x"] + r["w"] / 2.0, r["y"] + r["h"] / 2.0
+        best, best_d = None, None
+        for i, c in enumerate(cb):
+            if i in used:
+                continue
+            if abs(c["w"] - r["w"]) > max(24, 0.25 * r["w"]) or abs(c["h"] - r["h"]) > max(24, 0.25 * r["h"]):
+                continue
+            d = math.hypot(c["x"] + c["w"] / 2.0 - rcx, c["y"] + c["h"] / 2.0 - rcy)
+            if best_d is None or d < best_d:
+                best, best_d = i, d
+        if best is None:
+            continue
+        used.add(best)
+        c = cb[best]
+        out.append({"reference": r, "candidate": c,
+                    "delta_xywh": [c["x"] - r["x"], c["y"] - r["y"], c["w"] - r["w"], c["h"] - r["h"]]})
+    return out
+
+
+def layout_box_markdown(name: Optional[str], probes: List[Dict[str, Any]]) -> List[str]:
+    who = f" {name}" if name else ""
+    L = ["", f"## layout_box_probes{who}", "",
+         "| # | ref (x,y,w x h) | cand (x,y,w x h) | delta [dx,dy,dw,dh] |", "|---|---|---|---|"]
+    for i, p in enumerate(probes):
+        r, c = p["reference"], p["candidate"]
+        L.append(f"| {i} | {r['x']},{r['y']},{r['w']}x{r['h']} | {c['x']},{c['y']},{c['w']}x{c['h']} | "
+                 f"{p['delta_xywh']} |")
+    return L
+
+
 def probe_markdown_line(name: Optional[str], probe: Dict[str, Any]) -> str:
     r, c, d = probe["reference"], probe["candidate"], probe["delta_xywh"]
     who = f"{name}: " if name else ""
@@ -515,7 +613,8 @@ def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
           annotate_name: Optional[str] = None,
           hotspot_border_margin: int = 8,
           profile_zones: Optional[List[str]] = None,
-          probe_accent_rect: bool = False) -> Dict[str, Any]:
+          probe_accent_rect: bool = False,
+          probe_layout_boxes: bool = False) -> Dict[str, Any]:
     if Image is None:
         raise RuntimeError("Pillow is required (pip install pillow)")
     ref = Image.open(ref_path).convert("RGB")
@@ -588,6 +687,8 @@ def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
         pb = primary_button_probe(ref, cand_cmp)
         if pb:
             extra["primary_button_probe"] = pb
+    if probe_layout_boxes:
+        extra["layout_box_probes"] = layout_box_probes(ref, cand_cmp)
     return {
         **extra,
         "window_frame_diagnostics": window_frame_diagnostics(ref, cand_cmp, tolerance),
@@ -968,6 +1069,8 @@ def to_markdown(r: Dict[str, Any]) -> str:
     L += window_frame_markdown(r.get("window_frame_diagnostics", {}))
     if r.get("primary_button_probe"):
         L.append(probe_markdown_line(None, r["primary_button_probe"]))
+    if r.get("layout_box_probes"):
+        L += layout_box_markdown(None, r["layout_box_probes"])
     if r.get("top_hotspots"):
         L += ["", "## Top Diff Hotspots", ""] + hotspot_rows(r["top_hotspots"])
     L += ["", "Worst zones: " + ", ".join(f"{w['zone']} ({w['rgb_similarity_pct']})" for w in r["worst_zones"]), ""]
@@ -1010,7 +1113,8 @@ def audit_batch(pairs_path: str, max_shift_px: int = 3, diff_dir: Optional[str] 
                 hotspot_min_density: float = HOTSPOT_MIN_CELL_DENSITY,
                 annotate_hotspots_dir: Optional[str] = None,
                 hotspot_border_margin: int = 8,
-                probe_accent_rect: bool = False) -> Dict[str, Any]:
+                probe_accent_rect: bool = False,
+                probe_layout_boxes: bool = False) -> Dict[str, Any]:
     screens: List[Dict[str, Any]] = []
     for i, it in enumerate(load_pairs(pairs_path)):
         name = str(it.get("name") or f"screen_{i}")
@@ -1024,7 +1128,8 @@ def audit_batch(pairs_path: str, max_shift_px: int = 3, diff_dir: Optional[str] 
                     hotspot_min_density=hotspot_min_density,
                     annotate_hotspots_dir=annotate_hotspots_dir, annotate_name=name,
                     hotspot_border_margin=hotspot_border_margin,
-                    probe_accent_rect=probe_accent_rect)
+                    probe_accent_rect=probe_accent_rect,
+                    probe_layout_boxes=probe_layout_boxes)
         rep["name"] = name
         rep["worst_zone_shifts"] = worst_zone_shifts(rep.get("zones"), rep.get("alignment_diagnostics"))
         rep["reference"] = it["reference"]
@@ -1128,7 +1233,8 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
                    diff_dir: Optional[str] = None, zone_preset: str = "main",
                    entries: Optional[List[Dict[str, Any]]] = None,
                    emit_diff_dir: Optional[str] = None,
-                   probe_accent_rect: bool = False) -> Dict[str, Any]:
+                   probe_accent_rect: bool = False,
+                   probe_layout_boxes: bool = False) -> Dict[str, Any]:
     """Run the single-pair audit() for every manifest entry; per-screen failures are recorded, not raised.
 
     ``emit_diff_dir`` (created on demand) receives ``<screen>_diff.png`` for every audited screen and each
@@ -1164,7 +1270,8 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
                         hotspot_min_density=hotspot_min_density,
                         annotate_hotspots_dir=annotate_hotspots_dir, annotate_name=safe,
                         hotspot_border_margin=hotspot_border_margin,
-                        probe_accent_rect=probe_accent_rect)
+                        probe_accent_rect=probe_accent_rect,
+                        probe_layout_boxes=probe_layout_boxes)
             wz = rep["worst_zones"][0] if rep["worst_zones"] else None
             frame_bad = [{"side": side, "ref_hex": d["ref_median_hex"], "cand_hex": d["cand_median_hex"],
                           "mean_abs_rgb_diff": d["mean_abs_rgb_diff"]}
@@ -1189,6 +1296,7 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
                 **({"diff_image": diff_path} if diff_path else {}),
                 **({"primary_button_probe": rep["primary_button_probe"]}
                    if rep.get("primary_button_probe") else {}),
+                **({"layout_box_probes": rep["layout_box_probes"]} if rep.get("layout_box_probes") else {}),
             })
         except Exception as exc:  # noqa: BLE001
             failed += 1
@@ -1307,6 +1415,8 @@ def manifest_to_markdown(r: Dict[str, Any]) -> str:
             L.append(f"- {s['screen_id']}: {sg['recommendation']}")
         if s.get("primary_button_probe"):
             L.append(probe_markdown_line(s["screen_id"], s["primary_button_probe"]))
+        if s.get("layout_box_probes"):
+            L += layout_box_markdown(s["screen_id"], s["layout_box_probes"])
         if s["top_hotspots"]:
             L += ["", f"## {s['screen_id']} top hotspots", ""] + hotspot_rows(s["top_hotspots"])
     findings: List[str] = []
@@ -1357,6 +1467,8 @@ def batch_to_markdown(r: Dict[str, Any]) -> str:
     for sc in r["screens"]:
         if sc.get("primary_button_probe"):
             L.append(probe_markdown_line(sc["name"], sc["primary_button_probe"]))
+        if sc.get("layout_box_probes"):
+            L += layout_box_markdown(sc["name"], sc["layout_box_probes"])
         if sc.get("top_hotspots"):
             L += ["", f"## {sc['name']} top hotspots", ""] + hotspot_rows(sc["top_hotspots"])
     L += delta_markdown_batch(r)
@@ -1413,6 +1525,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--probe-accent-rect", action="store_true", default=False,
                    help="probe the primary (accent-coloured, B-R>60) button bounding rect in the bottom 18%% of "
                         "reference and candidate; writes primary_button_probe {reference, candidate, delta_xywh}")
+    p.add_argument("--probe-layout-boxes", action="store_true", default=False,
+                   help="probe thin-line GroupBox / tab-page frames (gray-level step 15..95, runs >= 60px, top 8 "
+                        "by (y, x)) in reference and candidate, pair nearest ones; writes layout_box_probes "
+                        "[{reference, candidate, delta_xywh}] and a Markdown table")
     p.add_argument("--baseline-report",
                    help="previous visual audit JSON (single or batch); adds delta_vs_baseline and a Markdown delta table")
     a = p.parse_args(argv)
@@ -1447,7 +1563,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                                     max(0, a.hotspot_border_margin), a.annotate_hotspots_dir,
                                     zone_preset=a.zone_preset, entries=entries,
                                     emit_diff_dir=a.emit_diff_dir,
-                                    probe_accent_rect=a.probe_accent_rect)
+                                    probe_accent_rect=a.probe_accent_rect,
+                                    probe_layout_boxes=a.probe_layout_boxes)
         elif a.pairs_json:
             if Image is None:
                 raise RuntimeError("Pillow is required (pip install pillow)")
@@ -1455,7 +1572,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                                  max(0, a.top_hotspots), max(0, a.tolerance),
                                  min(1.0, max(0.0, a.hotspot_min_density)), a.annotate_hotspots_dir,
                                  max(0, a.hotspot_border_margin),
-                                 probe_accent_rect=a.probe_accent_rect)
+                                 probe_accent_rect=a.probe_accent_rect,
+                                 probe_layout_boxes=a.probe_layout_boxes)
         else:
             report = audit(a.reference_png, a.candidate_png, a.zones_json, a.output_diff_png,
                            max(0, a.max_shift_px), a.sub_bands, a.crop_diff_zones_dir,
@@ -1465,6 +1583,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                            hotspot_border_margin=max(0, a.hotspot_border_margin),
                            profile_zones=a.profile_zone,
                            probe_accent_rect=a.probe_accent_rect,
+                           probe_layout_boxes=a.probe_layout_boxes,
                            zones_override=None if a.zones_json else preset_zones(a.zone_preset))
         if a.baseline_report:
             base = load_baseline(a.baseline_report)

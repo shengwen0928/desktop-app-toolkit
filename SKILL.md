@@ -1844,3 +1844,5 @@ overlay 只繪製 `Connected=true` 且 `LastActivityAt > lastHumanInputAt` 的 A
 `visual_screenshot_parity_auditor.py`（Wave 151）：新增選填 `--probe-accent-rect`（預設關閉，向下相容）。於底部 18% 以 `B - R > 60 且 B > 120` 搜尋強調色像素，取最大連通群的外接矩形（忽略寬 <20px 或高 <10px 的雜訊）；參考圖與候選圖皆偵測到時，單圖與批次（`--pairs-json`／`--batch-manifest`／`--capture-manifest`）結果寫入 `primary_button_probe: {reference, candidate, delta_xywh: [dx, dy, dw, dh]}`，Markdown 印一行 `primary_button_probe`。任一側找不到則省略（回傳 `None`）。可用來一次量出主按鈕（如 AutoCAD 2027 標準 19px 高）的位置與尺寸差。
 
 `parity_pipeline.py`（Wave 153）：新增 `--visual-probe-accent-rect`（`store_true`，預設關閉），於所有視覺審計步驟（capture-manifest、batch-manifest、pairs-json、單圖配對）透傳 `--probe-accent-rect`，報告帶出 `primary_button_probe`。
+
+`visual_screenshot_parity_auditor.py`（Wave 154）：新增選填 `--probe-layout-boxes`（預設關閉，向下相容）。`probe_groupbox_rects(rgb_arr)` 偵測灰線 GroupBox／Tab Page 細框線（與上下 2px 外背景灰階差 15..95、連續水平／垂直長度 >= 60px），回傳前 8 個 `{x,y,w,h}`（依 `(y, x)` 排序）；參考圖與候選圖以中心距離最小且寬高相近配對，輸出 `layout_box_probes: [{reference, candidate, delta_xywh: [dx, dy, dw, dh]}]` 並於 Markdown 列精簡表，一輪校準整張對話框所有 GroupBox 座標與寬高。單圖與批次模式皆支援。
