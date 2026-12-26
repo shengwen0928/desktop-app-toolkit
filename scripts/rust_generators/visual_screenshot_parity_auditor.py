@@ -217,7 +217,7 @@ SUB_BANDS: Dict[str, List[float]] = {
 
 def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
           diff_png: Optional[str] = None, max_shift_px: int = 16,
-          sub_bands: bool = False) -> Dict[str, Any]:
+          sub_bands: bool = False, crop_diff_zones_dir: Optional[str] = None) -> Dict[str, Any]:
     if Image is None:
         raise RuntimeError("Pillow is required (pip install pillow)")
     ref = Image.open(ref_path).convert("RGB")
@@ -268,7 +268,13 @@ def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
         write_diff(ref, cand_cmp, diff_png)
     align = alignment_diagnostics(ref, cand_cmp, zones, max_shift_px)
     sub_zones = alignment_diagnostics(ref, cand_cmp, SUB_BANDS, max_shift_px) if sub_bands else {}
+    exported_strips: List[Dict[str, Any]] = []
+    if crop_diff_zones_dir:
+        exported_strips = export_zone_strips(ref, cand_cmp, zones, crop_diff_zones_dir)
+        if sub_bands:
+            exported_strips += export_zone_strips(ref, cand_cmp, SUB_BANDS, crop_diff_zones_dir, "sub_")
     return {
+        "exported_zone_strips": exported_strips,
         "max_shift_px": max_shift_px,
         "sub_zones": sub_zones,
         "alignment_diagnostics": align,
@@ -289,6 +295,34 @@ def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
         "color_calibration_suggestions": suggestions,
         "worst_zones": [{"zone": k, "rgb_similarity_pct": zones_out[k]["rgb_similarity_pct"]} for k in worst],
     }
+
+
+SEPARATOR_RGB = (0x00, 0xFF, 0x88)
+SEPARATOR_PX = 2
+
+
+def export_zone_strips(ref, cand, zones: Dict[str, List[float]], out_dir: str,
+                       prefix: str = "") -> List[Dict[str, Any]]:
+    """Write <prefix><zone>_strip.png: Reference / Candidate / 4x abs diff stacked vertically."""
+    d = Path(out_dir)
+    d.mkdir(parents=True, exist_ok=True)
+    w, h = ref.size
+    exported: List[Dict[str, Any]] = []
+    for name, (y0f, y1f) in zones.items():
+        y0 = max(0, min(h - 1, int(round(y0f * h))))
+        y1 = max(y0 + 1, min(h, int(round(y1f * h))))
+        box = (0, y0, w, y1)
+        r, c = ref.crop(box), cand.crop(box)
+        amp = ImageChops.difference(r, c).point(lambda v: min(255, v * 4))
+        zh = y1 - y0
+        sheet = Image.new("RGB", (w, zh * 3 + SEPARATOR_PX * 2), SEPARATOR_RGB)
+        sheet.paste(r, (0, 0))
+        sheet.paste(c, (0, zh + SEPARATOR_PX))
+        sheet.paste(amp, (0, 2 * (zh + SEPARATOR_PX)))
+        fname = f"{prefix}{name}_strip.png"
+        sheet.save(d / fname)
+        exported.append({"zone": f"{prefix}{name}", "file": fname, "size": list(sheet.size)})
+    return exported
 
 
 def write_diff(ref, cand, path: str) -> None:
@@ -359,10 +393,12 @@ def main(argv: Optional[List[str]] = None) -> int:
                    help="max horizontal/vertical shift searched per zone (0 disables)")
     p.add_argument("--sub-bands", action="store_true", default=False,
                    help="also emit fine-grained desktop-CAD sub-band alignment diagnostics")
+    p.add_argument("--crop-diff-zones-dir",
+                   help="export per-zone <zone>_strip.png (reference/candidate/4x diff, 2px #00ff88 separators)")
     a = p.parse_args(argv)
     try:
         report = audit(a.reference_png, a.candidate_png, a.zones_json, a.output_diff_png,
-                       max(0, a.max_shift_px), a.sub_bands)
+                       max(0, a.max_shift_px), a.sub_bands, a.crop_diff_zones_dir)
     except Exception as exc:  # noqa: BLE001
         print(f"error: {exc}", file=sys.stderr)
         return 2
