@@ -239,6 +239,100 @@ SUB_BANDS: Dict[str, List[float]] = {
 }
 
 
+PROFILE_TOP_N = 8
+PROFILE_COLUMNS = 16
+
+
+def _median_hex(vals: List[List[int]]) -> str:
+    if not vals:
+        return _hex((0, 0, 0))
+    chans = [sorted(v[i] for v in vals) for i in range(3)]
+    return _hex([c[len(c) // 2] for c in chans])
+
+
+def profile_zone_pixels(ref, cand, zones: Dict[str, List[float]], names: List[str],
+                        tolerance: int = TOL) -> Dict[str, Any]:
+    """Per-row and per-column-bucket diff profile for the named zones."""
+    w, h = ref.size
+    rb, cb = ref.tobytes(), cand.tobytes()
+    if np is not None:
+        ra = np.frombuffer(rb, dtype="uint8").reshape(h, w, 3).astype("int16")
+        ca = np.frombuffer(cb, dtype="uint8").reshape(h, w, 3).astype("int16")
+    out: Dict[str, Any] = {}
+    for name in names:
+        if name not in zones:
+            out[name] = {"error": "zone not found", "available_zones": sorted(zones)}
+            continue
+        y0, y1 = int(round(zones[name][0] * h)), int(round(zones[name][1] * h))
+        if y1 <= y0 or w <= 0:
+            out[name] = {"error": "empty zone"}
+            continue
+        edges = [round(i * w / PROFILE_COLUMNS) for i in range(PROFILE_COLUMNS + 1)]
+
+        def region_stats(ya: int, yb: int, xa: int, xb: int) -> Tuple[float, float, str, str]:
+            if np is not None:
+                rr, cc = ra[ya:yb, xa:xb], ca[ya:yb, xa:xb]
+                d = np.abs(rr - cc)
+                mad = float(d.mean())
+                over = float((d.max(axis=2) > tolerance).mean() * 100.0)
+                rmed = np.median(rr.reshape(-1, 3), axis=0)
+                cmed = np.median(cc.reshape(-1, 3), axis=0)
+                return mad, over, _hex(rmed), _hex(cmed)
+            total, over, rpx, cpx = 0, 0, [], []
+            for y in range(ya, yb):
+                for x in range(xa, xb):
+                    i = (y * w + x) * 3
+                    rp, cp = list(rb[i:i + 3]), list(cb[i:i + 3])
+                    ds = [abs(p - q) for p, q in zip(rp, cp)]
+                    total += sum(ds)
+                    over += 1 if max(ds) > tolerance else 0
+                    rpx.append(rp)
+                    cpx.append(cp)
+            n = max(1, len(rpx))
+            return total / (3.0 * n), 100.0 * over / n, _median_hex(rpx), _median_hex(cpx)
+
+        rows = []
+        for y in range(y0, y1):
+            mad, over, _, _ = region_stats(y, y + 1, 0, w)
+            rows.append({"y": y, "mean_abs_rgb_diff": round(mad, 4), "pct_pixels_over_tol": round(over, 4)})
+        cols = []
+        for i in range(PROFILE_COLUMNS):
+            xa, xb = edges[i], edges[i + 1]
+            if xb <= xa:
+                continue
+            mad, over, rh, ch = region_stats(y0, y1, xa, xb)
+            cols.append({"x0": xa, "x1": xb, "mean_abs_rgb_diff": round(mad, 4),
+                         "pct_pixels_over_tol": round(over, 4),
+                         "ref_median_hex": rh, "cand_median_hex": ch})
+        key = lambda e: (e["mean_abs_rgb_diff"], e["pct_pixels_over_tol"])  # noqa: E731
+        out[name] = {
+            "y0": y0, "y1": y1, "width": w, "tolerance": tolerance,
+            "worst_rows": sorted(rows, key=key, reverse=True)[:PROFILE_TOP_N],
+            "worst_columns": sorted(cols, key=key, reverse=True)[:PROFILE_TOP_N],
+        }
+    return out
+
+
+def profile_markdown(profiles: Dict[str, Any]) -> List[str]:
+    L: List[str] = []
+    for name, p in profiles.items():
+        L += ["", f"## Zone Pixel Profile: {name}", ""]
+        if "error" in p:
+            L.append(f"- {p['error']}" + (f" (available: {', '.join(p['available_zones'])})"
+                                          if p.get("available_zones") else ""))
+            continue
+        L += [f"- y range: {p['y0']}..{p['y1']}, width: {p['width']}, tolerance: {p['tolerance']}", "",
+              "| y | mean_abs_rgb_diff | % over tol |", "|---|---|---|"]
+        for r in p["worst_rows"]:
+            L.append(f"| {r['y']} | {r['mean_abs_rgb_diff']} | {r['pct_pixels_over_tol']} |")
+        L += ["", "| x0 | x1 | mean_abs_rgb_diff | % over tol | ref median | cand median |",
+              "|---|---|---|---|---|---|"]
+        for c in p["worst_columns"]:
+            L.append(f"| {c['x0']} | {c['x1']} | {c['mean_abs_rgb_diff']} | {c['pct_pixels_over_tol']} | "
+                     f"{c['ref_median_hex']} | {c['cand_median_hex']} |")
+    return L
+
+
 def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
           diff_png: Optional[str] = None, max_shift_px: int = 3,
           sub_bands: bool = False, crop_diff_zones_dir: Optional[str] = None,
@@ -247,7 +341,8 @@ def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
           hotspot_min_density: float = HOTSPOT_MIN_CELL_DENSITY,
           annotate_hotspots_dir: Optional[str] = None,
           annotate_name: Optional[str] = None,
-          hotspot_border_margin: int = 8) -> Dict[str, Any]:
+          hotspot_border_margin: int = 8,
+          profile_zones: Optional[List[str]] = None) -> Dict[str, Any]:
     if Image is None:
         raise RuntimeError("Pillow is required (pip install pillow)")
     ref = Image.open(ref_path).convert("RGB")
@@ -312,6 +407,8 @@ def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
     extra = {"annotated_hotspot_png": annotated} if annotated else {}
     if top_hotspots > 0:
         extra["hotspot_border_margin"] = hotspot_border_margin
+    if profile_zones:
+        extra["zone_profiles"] = profile_zone_pixels(ref, cand_cmp, zones, profile_zones, tolerance)
     return {
         **extra,
         "hotspot_min_density": hotspot_min_density,
@@ -683,6 +780,8 @@ def to_markdown(r: Dict[str, Any]) -> str:
     if r.get("top_hotspots"):
         L += ["", "## Top Diff Hotspots", ""] + hotspot_rows(r["top_hotspots"])
     L += ["", "Worst zones: " + ", ".join(f"{w['zone']} ({w['rgb_similarity_pct']})" for w in r["worst_zones"]), ""]
+    if r.get("zone_profiles"):
+        L += profile_markdown(r["zone_profiles"]) + [""]
     if r.get("delta_vs_baseline"):
         L += delta_markdown_single(r["delta_vs_baseline"]) + [""]
     return "\n".join(L)
@@ -819,6 +918,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--annotate-hotspots-dir",
                    help="export <name>_hotspots.png (Reference | Candidate | 4x diff with numbered hotspot boxes); "
                         "requires --top-hotspots > 0")
+    p.add_argument("--profile-zone", action="append", dest="profile_zone", metavar="ZONE",
+                   help="repeatable: profile the named zone (from --zones-json/default zones) into its "
+                        "worst 8 pixel rows and 8 of 16 horizontal column buckets (single-pair mode)")
     p.add_argument("--baseline-report",
                    help="previous visual audit JSON (single or batch); adds delta_vs_baseline and a Markdown delta table")
     a = p.parse_args(argv)
@@ -826,6 +928,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         p.error("--pairs-json is mutually exclusive with --reference/--candidate")
     if not a.pairs_json and not (a.reference_png and a.candidate_png):
         p.error("provide --pairs-json or both --reference and --candidate")
+    if a.pairs_json and a.profile_zone:
+        p.error("--profile-zone is only supported in single-pair mode")
     try:
         if a.pairs_json:
             if Image is None:
@@ -840,7 +944,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                            top_hotspots=max(0, a.top_hotspots), tolerance=max(0, a.tolerance),
                            hotspot_min_density=min(1.0, max(0.0, a.hotspot_min_density)),
                            annotate_hotspots_dir=a.annotate_hotspots_dir,
-                           hotspot_border_margin=max(0, a.hotspot_border_margin))
+                           hotspot_border_margin=max(0, a.hotspot_border_margin),
+                           profile_zones=a.profile_zone)
         if a.baseline_report:
             base = load_baseline(a.baseline_report)
             (apply_baseline_batch if a.pairs_json else apply_baseline_single)(report, base)
