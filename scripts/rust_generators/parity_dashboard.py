@@ -831,6 +831,136 @@ def _compute_improvements(sections: Dict[str, Any], baseline: Dict[str, Any]) ->
     return found
 
 
+def _num(sec: Dict[str, Any], *keys: str) -> Optional[float]:
+    """First real (non-bool, finite) numeric value among ``keys`` in ``sec``, else None."""
+    for k in keys:
+        v = sec.get(k)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v)):
+            return float(v)
+    return None
+
+
+def _clamp_pct(v: float) -> float:
+    return max(0.0, min(100.0, v))
+
+
+def _score_engine_stubs(s: Dict[str, Any]) -> Optional[float]:
+    local = s.get("local_implementable_stubs_count")
+    partial = s.get("partial_impl_count")
+    if not isinstance(local, int) or isinstance(local, bool):
+        return None
+    partial = partial if isinstance(partial, int) and not isinstance(partial, bool) else 0
+    if local == 0 and partial == 0:
+        return 100.0
+    return max(0.0, 100.0 - (local * 1.0 + partial * 0.5))
+
+
+def _score_layout(s: Dict[str, Any]) -> Optional[float]:
+    clean = _num(s, "layout_clean_pct")
+    if clean is None:
+        return None
+    tabs = _num(s, "tab_coverage_pct")
+    return min(clean, tabs) if tabs is not None else clean
+
+
+def _score_menu_shortcut(s: Dict[str, Any]) -> Optional[float]:
+    res, acc = _num(s, "menu_command_resolution_pct"), _num(s, "accelerator_match_pct")
+    if res is None or acc is None:
+        return None
+    conflicts = s.get("own_shortcut_conflicts_count")
+    conflicts = conflicts if isinstance(conflicts, int) and not isinstance(conflicts, bool) else 0
+    return max(0.0, 0.5 * res + 0.5 * acc - 2.0 * conflicts)
+
+
+def _score_visual(s: Dict[str, Any]) -> Optional[float]:
+    rgb, px, edge = (_num(s, k) for k in ("rgb_similarity_pct", "pixel_match_within_tol_pct", "edge_similarity_pct"))
+    if rgb is None or px is None or edge is None:
+        return None
+    return 0.5 * rgb + 0.3 * px + 0.2 * edge
+
+
+#: (section, dimension name, scorer, gap summary builder). Scores use only real dashboard metrics.
+_SCORERS = (
+    ("real_corpus", "file_corpus", lambda s: _num(s, "strict_pct", "roundtrip_lossless_pct", "semantic_lossless_pct")),
+    ("command_aliases", "command_aliases", lambda s: _num(s, "local_resolution_pct", "resolution_pct")),
+    ("system_variables", "sysvars", lambda s: _num(s, "coverage_pct")),
+    ("dialog_bindings", "dialog_controls", lambda s: _num(s, "coverage_pct", "wired_pct")),
+    ("full_ui_dialog_bindings", "full_ui_controls", lambda s: _num(s, "coverage_pct", "wired_pct")),
+    ("engine_stubs", "engine_stubs", _score_engine_stubs),
+    ("icon_parity", "icon_parity", lambda s: _num(s, "exact_pixel_pct")),
+    ("i18n_parity", "i18n_parity", lambda s: _num(s, "coverage_pct")),
+    ("ui_layout_geometry", "ui_layout_geometry", _score_layout),
+    ("theme_parity", "theme_parity", lambda s: _num(s, "contrast_pass_pct")),
+    ("ribbon_parity", "ribbon_parity", lambda s: _num(s, "command_resolution_pct")),
+    ("menu_shortcut_parity", "menu_shortcut_parity", _score_menu_shortcut),
+    ("visual_parity", "visual_parity", _score_visual),
+    ("a11y_tree", "a11y_tree", lambda s: _num(s, "a11y_health_pct")),
+)
+
+
+def _gap_summary(dim: str, s: Dict[str, Any]) -> str:
+    """Short factual description of what remains, from the section's own counts."""
+    def i(k: str) -> int:
+        v = s.get(k)
+        return v if isinstance(v, int) and not isinstance(v, bool) else 0
+
+    if dim == "file_corpus":
+        return f"{i('roundtrip_attempted') - i('roundtrip_lossless')} of {i('roundtrip_attempted')} round-trips not strictly lossless"
+    if dim == "command_aliases":
+        return f"{s.get('local_unresolved_count', i('unresolved_count'))} aliases unresolved"
+    if dim == "sysvars":
+        return f"{i('missing_from_engine_count')} catalog sysvars missing from engine"
+    if dim in ("dialog_controls", "full_ui_controls"):
+        return f"{i('unwired_controls')} controls unwired"
+    if dim == "engine_stubs":
+        return f"{i('local_implementable_stubs_count')} local stubs, {i('partial_impl_count')} honest partials"
+    if dim == "icon_parity":
+        return f"{i('pixel_mismatches_count')} icons differ in pixels, {i('missing_referenced_count')} missing"
+    if dim == "i18n_parity":
+        return f"{i('missing_keys_count')} UI keys untranslated"
+    if dim == "ui_layout_geometry":
+        return f"{i('out_of_bounds_count')} out-of-bounds, {i('overlap_count')} overlaps"
+    if dim == "theme_parity":
+        return f"{i('failing_pairs_count')} contrast pairs failing"
+    if dim == "ribbon_parity":
+        return f"{i('commands_unresolved_count')} ribbon commands unresolved"
+    if dim == "menu_shortcut_parity":
+        return (f"{i('menu_commands_unresolved')} menu commands unresolved, "
+                f"{i('accelerators_total') - i('accelerators_matched')} accelerators unmatched, "
+                f"{i('own_shortcut_conflicts_count')} conflicts")
+    if dim == "visual_parity":
+        return f"worst zone {s.get('worst_zone', 'n/a')}"
+    if dim == "a11y_tree":
+        return f"{i('critical_defects')} critical a11y defects"
+    return "below 100%"
+
+
+def compute_overall_summary(sections: Dict[str, Any]) -> Dict[str, Any]:
+    """Average of per-dimension completion scores (each clamped to [0, 100]) over measured dimensions."""
+    scores: Dict[str, float] = {}
+    gaps: List[Dict[str, Any]] = []
+    for sec_name, dim, scorer in _SCORERS:
+        sec = sections.get(sec_name)
+        if not isinstance(sec, dict):
+            continue
+        raw = scorer(sec)
+        if raw is None:
+            continue
+        score = round(_clamp_pct(raw), 2)
+        scores[dim] = score
+        if score < 100.0:
+            gaps.append({"dimension": dim, "score_pct": score, "gap_summary": _gap_summary(dim, sec)})
+    gaps.sort(key=lambda g: (g["score_pct"], g["dimension"]))
+    measured = len(scores)
+    return {
+        "dimensions_measured": measured,
+        "dimensions_at_100_pct": sum(1 for v in scores.values() if v >= 100.0),
+        "overall_parity_pct": round(sum(scores.values()) / measured, 2) if measured else 0.0,
+        "dimension_scores": scores,
+        "remaining_gaps": gaps,
+    }
+
+
 def build_dashboard(
     corpus_report: Optional[Path] = None,
     alias_report: Optional[Path] = None,
@@ -921,6 +1051,7 @@ def build_dashboard(
         "dimensions_reported": len(sections),
         "input_reports": {k: str(Path(v).resolve()) for k, v in passed_reports.items() if v is not None},
         "sections": sections,
+        "overall_summary": compute_overall_summary(sections),
     }
     if baseline_dashboard is not None:
         base = _load_json_object(baseline_dashboard, "baseline dashboard")
@@ -937,6 +1068,22 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
         f"# {_escape_md_heading(dashboard['app_name'])} — Real-Target Parity Dashboard",
         "",
     ]
+    ov = dashboard.get("overall_summary")
+    if isinstance(ov, dict) and ov.get("dimensions_measured"):
+        lines.extend([
+            "## Overall Parity Score & Remaining Gaps",
+            "",
+            f"- **Overall parity**: {ov['overall_parity_pct']:.2f}% (mean of {ov['dimensions_measured']} measured dimensions)",
+            f"- **Dimensions at 100%**: {ov['dimensions_at_100_pct']}/{ov['dimensions_measured']}",
+            "",
+        ])
+        if ov.get("remaining_gaps"):
+            lines.extend(["| Dimension | Score % | Remaining gap |", "|---|---|---|"])
+            for g in ov["remaining_gaps"]:
+                lines.append(f"| {_escape_md_cell(g['dimension'])} | {g['score_pct']:.2f} | {_escape_md_cell(g['gap_summary'])} |")
+        else:
+            lines.append("All measured dimensions are at 100%.")
+        lines.append("")
     if dashboard.get("regressions"):
         lines.append("> **REGRESSION DETECTED**: " + "; ".join(_escape_md_cell(r) for r in dashboard["regressions"]))
         lines.append("")
