@@ -782,6 +782,14 @@ def _extract_visual_manifest_batch(data: Dict[str, Any]) -> Dict[str, Any]:
     out["size_matched_count"] = sum(1 for x in ok if x.get("resolution_matched") is True)
     out["worst_screen"] = str(ws.get("screen_id", "n/a")) if isinstance(ws, dict) else str(ws or out["worst_zone"])
     out["primary_screen"] = out["worst_screen"]
+    msum = data.get("summary")
+    if isinstance(msum, dict):
+        rate = msum.get("resolution_match_rate_pct")
+        if isinstance(rate, (int, float)) and not isinstance(rate, bool):
+            out["resolution_match_rate_pct"] = float(rate)
+        mism = msum.get("size_mismatched_screens")
+        if isinstance(mism, list):
+            out["size_mismatched_screens"] = [x for x in mism if isinstance(x, dict)]
     out["screens"] = [
         {"name": n, **{k: float(x[k]) for k in keys}, "size_match": x.get("resolution_matched") is True}
         for n, x in zip(names, ok)
@@ -1382,7 +1390,9 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
         lines.append(
             f"| Visual Parity (Multi-Screen) | {vp['screen_count']} screens, mean RGB={vp['mean_rgb_similarity_pct']:.2f}% "
             f"| min={vp['min_rgb_similarity_pct']:.2f}% (worst={_escape_md_cell(vp['worst_screen'])}), "
-            f"mean edge={vp['mean_edge_similarity_pct']:.2f}%, size_matched={vp['size_matched_count']}/{vp['screen_count']} |"
+            f"mean edge={vp['mean_edge_similarity_pct']:.2f}%, size_matched={vp['size_matched_count']}/{vp['screen_count']}"
+            + (f", res_match={vp['resolution_match_rate_pct']:.2f}%" if "resolution_match_rate_pct" in vp else "")
+            + " |"
         )
     if "a11y_tree" in sec:
         a = sec["a11y_tree"]

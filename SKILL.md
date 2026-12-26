@@ -1777,3 +1777,12 @@ overlay 只繪製 `Connected=true` 且 `LastActivityAt > lastHumanInputAt` 的 A
 ## Wave 123
 
 `parity_dashboard.py` 消費 Wave 122 的批次 `summary` 新欄位：`visual_parity` 區段新增 `resolution_match_rate_pct` 與 `size_mismatched_screens`（欄位不存在時略過，向後相容）；`## Action Plan` 在有尺寸不合畫面時新增 `- **Size mismatches**: ...` 一行，逐一列出 `screen (dw=..., dh=...)`。
+
+
+## Wave 124
+
+`parity_dashboard.py` 的 `_extract_visual_manifest_batch` 同樣讀取 `summary.resolution_match_rate_pct` 與 `summary.size_mismatched_screens`（`--capture-manifest` + `--reference-map` 報告），因此 `## Action Plan` 的 `- **Size mismatches**: ...` 對此類報告也會自動顯示；總表 Visual Parity (Multi-Screen) 細節欄在欄位存在時附上 `res_match=<pct>
+
+## Wave 124
+
+`parity_dashboard.py` 的 `_extract_visual_manifest_batch` 同樣讀取 `summary.resolution_match_rate_pct` 與 `summary.size_mismatched_screens`（`--capture-manifest` + `--reference-map` 報告），因此 `## Action Plan` 的 `- **Size mismatches**: ...` 對此類報告也會自動顯示；總表 Visual Parity (Multi-Screen) 細節欄在欄位存在時附上 `res_match=<pct>%`。
