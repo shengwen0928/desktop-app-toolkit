@@ -125,9 +125,15 @@ def main() -> int:
     six.add_argument("--app-name", default="Target App")
     six.add_argument("--baseline-dashboard", type=Path, default=None)
     six.add_argument("--fail-on-regression", action="store_true")
+    six.add_argument("--inherit-from-baseline", action="store_true",
+                     help="Forward --inherit-from-baseline to parity-dashboard (needs --baseline-dashboard): dimensions not refreshed this run inherit the baseline's report paths.")
+    six.add_argument("--live-capture-plan", type=Path, default=None,
+                     help="live-ui-capture plan JSON; run FIRST (before visual/a11y auditors), writing <reports-dir>/<prefix>_live_capture_manifest.json.")
     args = parser.parse_args()
     if args.fail_on_regression and args.baseline_dashboard is None:
         parser.error("--fail-on-regression requires --baseline-dashboard")
+    if args.inherit_from_baseline and args.baseline_dashboard is None:
+        parser.error("--inherit-from-baseline requires --baseline-dashboard")
     if args.i18n_report is None and (args.i18n_ui_dir is None) != (args.i18n_tsv is None):
         parser.error("--i18n-ui-dir and --i18n-tsv must be given together")
 
@@ -139,6 +145,13 @@ def main() -> int:
     rep = args.reports_dir.resolve()
     (bridge / "src").mkdir(parents=True, exist_ok=True)
     rep.mkdir(parents=True, exist_ok=True)
+    pre = f"{args.report_prefix}_" if args.report_prefix else ""
+
+    if args.live_capture_plan is not None:
+        _run_step(toolkit_py, "live-ui-capture", [
+            "--plan-json", str(args.live_capture_plan.resolve(strict=True)),
+            "--out-json", str(rep / f"{pre}live_capture_manifest.json"),
+        ])
 
     _run_step(toolkit_py, "command-spec-extract", [
         "--unpacked-root", str(unpacked),
@@ -248,7 +261,6 @@ def main() -> int:
         if val is not None:
             dash_args += [flag, str(val.resolve(strict=True))]
 
-    pre = f"{args.report_prefix}_" if args.report_prefix else ""
     if args.i18n_report is not None:
         dash_args += ["--i18n-report", str(args.i18n_report.resolve(strict=True))]
     elif args.i18n_ui_dir is not None and args.i18n_tsv is not None:
@@ -374,6 +386,8 @@ def main() -> int:
                       "--output-md", str(rep / f"{pre}parity_dashboard.md")]
         if args.baseline_dashboard is not None:
             dash_args += ["--baseline-dashboard", str(args.baseline_dashboard.resolve(strict=True))]
+        if args.inherit_from_baseline:
+            dash_args.append("--inherit-from-baseline")
         if args.fail_on_regression:
             dash_args.append("--fail-on-regression")
         _run_step(toolkit_py, "parity-dashboard", dash_args)
