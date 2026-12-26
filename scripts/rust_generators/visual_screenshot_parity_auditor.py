@@ -251,6 +251,8 @@ def alignment_diagnostics(ref, cand, zones, max_shift_px: int) -> Dict[str, Any]
             "best_edge_similarity_pct": round(best, 4),
             "edge_gain_pct": round(best - base, 4),
             "rgb_gain_pct": round(rgb_gain, 4),
+            "search_radius_px": max_shift_px,
+            "shift_saturated": abs(best_dx) == max_shift_px or abs(best_dy) == max_shift_px,
         }
     return out
 
@@ -265,11 +267,14 @@ def alignment_suggestions(diag: Dict[str, Any]) -> List[Dict[str, Any]]:
                 parts.append(f"{abs(dy)}px {'up' if dy > 0 else 'down'}")
             if dx:
                 parts.append(f"{abs(dx)}px {'left' if dx > 0 else 'right'}")
+            rec = (f"Move {name} content " + " and ".join(parts) +
+                   f" (candidate offset dx={dx:+d}, dy={dy:+d} vs reference); "
+                   f"edge similarity {d['base_edge_similarity_pct']} -> {d['best_edge_similarity_pct']}")
+            if d.get("shift_saturated"):
+                rec += f" [saturated at ±{d.get('search_radius_px')}px; consider --align-max-shift]"
             sugg.append({
                 "zone": name, "best_dx_px": dx, "best_dy_px": dy, "edge_gain_pct": d["edge_gain_pct"],
-                "recommendation": (f"Move {name} content " + " and ".join(parts) +
-                                   f" (candidate offset dx={dx:+d}, dy={dy:+d} vs reference); "
-                                   f"edge similarity {d['base_edge_similarity_pct']} -> {d['best_edge_similarity_pct']}"),
+                "recommendation": rec,
             })
     sugg.sort(key=lambda x: x["edge_gain_pct"], reverse=True)
     return sugg
@@ -1297,7 +1302,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--output-json", "--out-json", "--json", dest="output_json", required=True)
     p.add_argument("--output-md", "--out-md", "--markdown", dest="output_md")
     p.add_argument("--output-diff-png")
-    p.add_argument("--max-shift-px", "--align-search-radius", dest="max_shift_px", type=int, default=3,
+    p.add_argument("--max-shift-px", "--align-search-radius", "--align-max-shift", dest="max_shift_px", type=int, default=3,
                    help="2D alignment grid search radius in px: all (dx, dy) in [-r, r]^2 per zone (0 disables)")
     p.add_argument("--sub-bands", action="store_true", default=False,
                    help="also emit fine-grained desktop-CAD sub-band alignment diagnostics")

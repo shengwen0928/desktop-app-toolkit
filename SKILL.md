@@ -568,7 +568,7 @@ python '<TOOLKIT_DIR>\scripts\toolkit.py' managed-decompile-batch `
   - `--profile-zone`（Wave 93）：依區域設定檔限縮稽核範圍。
   - 執行期 `KeyboardShortcut` 表（`(sc(<mods>, Key::X), "cmd_id")`）擷取納入自身快捷鍵（Wave 94）。
   - 別名感知正規化（Wave 95）：記錄引擎 `.alias(&[...])` 的 `alias -> canonical_cmd_id`，`canonical_base` 去除 `ui.` 後再經別名解析（如 `redo` ↔ `mredo` 同綁 `CTRL+Y` 歸入 `own_shortcut_wrapper_pairs`）；兩個相異命令的真衝突仍列於 `own_shortcut_conflicts`。
-- `visual-parity-auditor --align-search-radius <N>`：對各區域做完整 2D `(dx, dy)` 對齊網格搜尋，建議輸出 `best_dx_px`、`best_dy_px`、`edge_gain_pct` 與 `rgb_gain_pct`；`parity-dashboard` 於 Action Plan 顯示如 `titlebar dx=+0px dy=-1px (+8.25% edge)`，缺少 `best_dx_px`／`rgb_gain_pct` 的舊報告維持原格式。
+- `visual-parity-auditor --align-search-radius <N>`：對各區域做完整 2D `(dx, dy)` 對齊網格搜尋，建議輸出 `best_dx_px`、`best_dy_px`、`edge_gain_pct` 與 `rgb_gain_pct`；`parity-dashboard` 於 Action Plan 顯示如 `titlebar dx=+0px dy=-1px (+8.25% edge)`，缺少 `best_dx_px`／`rgb_gain_pct` 的舊報告維持原格式。Wave 148：新增同義旗標 `--align-max-shift`（等同 `--max-shift-px`，預設 3）；當最佳偏移撞到搜尋邊界，`alignment_diagnostics` 該分區標記 `shift_saturated: true`（並記錄 `search_radius_px`），建議字串尾端補 ` [saturated at ±Npx; consider --align-max-shift]`，避免把飽和值誤當真實偏移。
 - `stub-closure-auditor`（Wave 96）：相鄰的 `.params(...)` 呼叫繼承 `external_service` 範圍，不再把外部服務命令的參數宣告誤判為本地 stub。
 - `sysvar-parity-auditor`（Wave 97）：參考目錄中含 `*` 的萬用字元項目（如 `*_TOOLPALETTEPATH`，對應帶設定檔前綴的登錄鍵）以 `fnmatch.fnmatchcase` 或去除前導 `*` 後的字尾比對已實作系統變數；命中項計入 `implemented_in_catalog`、不再列為缺漏，並於 JSON `wildcard_matched_vars`（萬用項 → 命中變數清單）透明記錄。
 - `stub-closure-auditor --baseline-report <prev.json>`：新增 `closed_hard_stubs`、`closed_honest_partials`（相對基線已關閉的清單與計數）。
