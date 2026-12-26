@@ -146,7 +146,9 @@ def collect_engine_commands(root: Path) -> Dict[str, Set[str]]:
 
 
 _INTERACTIVE_RE = re.compile(r"\.\s*interactive\s*\(|\.\s*transparent\s*\(\s*\)")
-_ARM_RE = re.compile(r'((?:' + _STR + r'\s*\|?\s*)+)=>')
+# ``pat_1 | pat_2 [if <guard>] =>``: group 1 holds only the pattern side, so string
+# literals inside the guard expression are never captured.
+_ARM_RE = re.compile(r'((?:' + _STR + r'\s*\|?\s*)+)(?:\bif\b[^;{}]*?)?=>')
 _MATCHES_RE = re.compile(r"\bmatches!\s*\(")
 
 
