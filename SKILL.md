@@ -538,6 +538,14 @@ python '<TOOLKIT_DIR>\scripts\toolkit.py' managed-decompile-batch `
 - `parity-dashboard` 現為 14 維度：新增 `--a11y-report`，區段 `a11y_tree` 與「Accessibility Tree」列；搭配 `--baseline-dashboard` 時，`a11y_health_pct` 下降或 `critical_defects` 增加即視為回歸。
 - `parity_pipeline.py`：新增 `--a11y-input-json`（與選用 `--a11y-viewport WxH`），自動執行 `a11y-tree-auditor` 並把報告交給儀表板；視覺維度沿用 `--visual-pairs-json`。
 
+## Wave 71–79：待辦分域、主題對比修正、實機擷取與儀表板防線
+
+- `stub_closure_auditor.py`：新增 `--group-by-domain` 與輸出欄位 `domain_breakdown`（依領域彙整佔位數）；每個佔位附上外圍 `fn` 定位（enclosing function）；新增 `analysis_geometry`、`render_visual` 兩種分類，以區分分析幾何與渲染視覺類待辦。
+- `theme_parity_auditor.py`：對不達 WCAG 2.1 AA 的前景色，以最小位移演算法產生 `suggested_fg_hex`（4.5:1 文字／3:1 控制項）；新增 `--output-md` 輸出 Markdown 報告。
+- `live_ui_capture.py`（計畫 JSON 步驟）：`wait_ready`（等待應用就緒後才擷取）；`click_element` 支援 `any_contains`（名稱含任一子字串即匹配）與 `optional`（找不到時略過而非失敗）；`crop_rect`（固定矩形裁切）與 `crop_to_bounds_of`（依指定元素邊界裁切）。
+- `parity_dashboard.py`：新增 Edge 相似度回歸防線（Edge 分數低於基線即視為回歸）、`input_reports` 清單（記錄各維度輸入報告來源）、`--inherit-from-baseline`（缺少的維度報告沿用基線值）、「Engine Backlog by Domain」迷你表。
+- `parity_pipeline.py`：新增 `--live-capture-plan`（先以 `live_ui_capture.py` 實機擷取，再餵入視覺與無障礙稽核）與 `--inherit-from-baseline`，端到端執行 14 維度。
+
 ## 已累積技術清單（持續擴充）
 | 技術模組 | 類型 | 位置 |
 |---|---|---|
