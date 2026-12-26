@@ -83,11 +83,14 @@ def iter_rs(root: Path) -> List[Path]:
 
 
 def collect_engine(
-    cmd_dir: Path, locs: Optional[Dict[str, str]] = None
+    cmd_dir: Path,
+    locs: Optional[Dict[str, str]] = None,
+    alias_map: Optional[Dict[str, str]] = None,
 ) -> Tuple[Set[str], Set[str], Dict[str, str]]:
     """Return (ids, aliases, id -> registry shortcut).
 
     When ``locs`` is given it is filled with ``id -> "file:line"`` of each ``.key(...)`` shortcut.
+    When ``alias_map`` is given it is filled with ``alias -> canonical command id``.
     """
     ids: Set[str] = set()
     aliases: Set[str] = set()
@@ -104,11 +107,15 @@ def collect_engine(
         for m in ALIAS_RE.finditer(clean):
             for lit in STR_LIT_RE.findall(m.group(1)):
                 aliases.add(lit.lower())
+                events.append((m.start(), "alias", lit.lower()))
         current: Optional[str] = None
         for pos, kind, val in sorted(events):
             if kind == "id":
                 current = val
                 ids.add(val)
+            elif kind == "alias":
+                if alias_map is not None and current is not None:
+                    alias_map[val] = current
             elif current is not None:
                 shortcuts[current] = val
                 if locs is not None:
@@ -301,7 +308,8 @@ def audit(
     sample_limit: int = 50,
 ) -> Dict[str, Any]:
     engine_locs: Dict[str, str] = {}
-    ids, aliases, engine_keys = collect_engine(engine_cmd_dir, engine_locs)
+    alias_to_canonical: Dict[str, str] = {}
+    ids, aliases, engine_keys = collect_engine(engine_cmd_dir, engine_locs, alias_to_canonical)
     ui_cmds: Dict[str, Optional[str]] = {}
     ui_locs: Dict[str, str] = {}
     for f in menu_files:
@@ -380,7 +388,8 @@ def audit(
             record(combo, m.group("cid"), "+".join(mods + [key]), "runtime", f"{f.name}:{line_of(clean, m.start())}")
 
     def canonical_base(cmd_id: str) -> str:
-        return (cmd_id[3:] if cmd_id.lower().startswith("ui.") else cmd_id).lower()
+        base = (cmd_id[3:] if cmd_id.lower().startswith("ui.") else cmd_id).lower()
+        return alias_to_canonical.get(base, base)
 
     # An engine command and its `ui.` wrapper sharing one combo are ONE logical
     # command bound across two layers, not a real conflict.
