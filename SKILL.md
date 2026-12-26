@@ -530,6 +530,14 @@ python '<TOOLKIT_DIR>\scripts\toolkit.py' managed-decompile-batch `
   -OutFile 'work\autocad-managed-typedef-source-coverage.json'
 ```
 
+## Wave 61–70：即時 UI 視覺／無障礙樹對標（14 維度儀表板）
+
+- `visual-parity-auditor`（第 13 維度）新增旗標：`--pairs-json`（批次多畫面）、`--crop-diff-zones-dir`（每區 reference/candidate/4x diff 長條圖）、`--top-hotspots N`（前 N 個差異能量叢集）、`--hotspot-border-margin`（忽略四邊像素，預設 8）、`--annotate-hotspots-dir`（輸出標註熱點方框的 `<name>_hotspots.png`，需 `--top-hotspots > 0`）、`--baseline-report`（與前次稽核比較，產生 `delta_vs_baseline`）。
+- `live-ui-capture`：依 `--plan-json` 啟動並操作兩個執行中的應用程式，擷取 UI 截圖與元素樹，輸出 `--out-json` 摘要清單，供視覺與無障礙稽核使用。
+- `a11y-tree-auditor`（第 14 維度）：`--input-json <accessibility tree / ui.elements>`、`--viewport WxH`、`--out-json/--out-md`、`--fail-on-issues`；檢查未標示名稱的互動元素、缺角色、重複 id、退化矩形、超出視埠，並計算 `a11y_health_pct` 與 `critical_defects`。
+- `parity-dashboard` 現為 14 維度：新增 `--a11y-report`，區段 `a11y_tree` 與「Accessibility Tree」列；搭配 `--baseline-dashboard` 時，`a11y_health_pct` 下降或 `critical_defects` 增加即視為回歸。
+- `parity_pipeline.py`：新增 `--a11y-input-json`（與選用 `--a11y-viewport WxH`），自動執行 `a11y-tree-auditor` 並把報告交給儀表板；視覺維度沿用 `--visual-pairs-json`。
+
 ## 已累積技術清單（持續擴充）
 | 技術模組 | 類型 | 位置 |
 |---|---|---|

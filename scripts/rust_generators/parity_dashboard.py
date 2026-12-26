@@ -579,6 +579,30 @@ def _extract_menu_shortcut(data: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def _extract_a11y(data: Dict[str, Any]) -> Dict[str, Any]:
+    """Accessibility-tree metrics from an ``a11y-tree-auditor`` report (14th dimension)."""
+    s = data.get("summary")
+    if not isinstance(s, dict):
+        raise ValueError("a11y report missing 'summary' object")
+    out: Dict[str, Any] = {}
+    for key, src in (
+        ("total_elements", "total_elements"),
+        ("visible_interactive", "visible_interactive_count"),
+        ("a11y_health_pct", "a11y_health_pct"),
+        ("unlabeled_interactive", "unlabeled_interactive"),
+        ("missing_role_interactive", "missing_role_interactive"),
+        ("duplicate_ids", "duplicate_ids"),
+        ("degenerate_rects", "degenerate_rects"),
+        ("out_of_viewport", "out_of_viewport"),
+        ("critical_defects", "critical_defects"),
+    ):
+        v = s.get(src, s.get(key))
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            raise ValueError(f"a11y report summary.{src} must be a number")
+        out[key] = v
+    return out
+
+
 def _extract_visual(data: Dict[str, Any]) -> Dict[str, Any]:
     """Live-UI screenshot similarity metrics from a ``visual-parity-auditor`` report.
 
@@ -708,6 +732,8 @@ _BASELINE_RULES = (
     ("menu_shortcut_parity", "menu_command_resolution_pct", "down_bad"),
     ("menu_shortcut_parity", "menu_commands_unresolved", "up_bad"),
     ("menu_shortcut_parity", "accelerator_match_pct", "down_bad"),
+    ("a11y_tree", "a11y_health_pct", "down_bad"),
+    ("a11y_tree", "critical_defects", "up_bad"),
 )
 
 
@@ -762,6 +788,7 @@ def build_dashboard(
     ribbon_report: Optional[Path] = None,
     menu_shortcut_report: Optional[Path] = None,
     visual_report: Optional[Path] = None,
+    a11y_report: Optional[Path] = None,
 ) -> Dict[str, Any]:
     sections: Dict[str, Any] = {}
     regressions: List[str] = []
@@ -817,8 +844,12 @@ def build_dashboard(
         d = _load_json_object(visual_report, "visual")
         sections["visual_parity"] = _extract_visual(d)
         regressions.extend(_collect_regressions(d, "visual_parity"))
+    if a11y_report is not None:
+        d = _load_json_object(a11y_report, "a11y")
+        sections["a11y_tree"] = _extract_a11y(d)
+        regressions.extend(_collect_regressions(d, "a11y_tree"))
     if not sections:
-        raise ValueError("At least one report input (--corpus-report, --alias-report, --sysvar-report, --dialog-report, --stub-report, --icon-report, --i18n-report, --layout-report, --theme-report, --ribbon-report, --menu-shortcut-report, or --visual-report) is required")
+        raise ValueError("At least one report input (--corpus-report, --alias-report, --sysvar-report, --dialog-report, --stub-report, --icon-report, --i18n-report, --layout-report, --theme-report, --ribbon-report, --menu-shortcut-report, --visual-report, or --a11y-report) is required")
     out: Dict[str, Any] = {
         "app_name": app_name,
         "dimensions_reported": len(sections),
@@ -1007,6 +1038,15 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
             f"| Visual Parity (Multi-Screen) | {vp['screen_count']} screens, mean RGB={vp['mean_rgb_similarity_pct']:.2f}% "
             f"| min={vp['min_rgb_similarity_pct']:.2f}% (worst={_escape_md_cell(vp['worst_screen'])}), "
             f"mean edge={vp['mean_edge_similarity_pct']:.2f}%, size_matched={vp['size_matched_count']}/{vp['screen_count']} |"
+        )
+    if "a11y_tree" in sec:
+        a = sec["a11y_tree"]
+        lines.append(
+            f"| Accessibility Tree | health={a['a11y_health_pct']:.2f}% "
+            f"| elements={a['total_elements']}, visible_interactive={a['visible_interactive']}, "
+            f"critical={a['critical_defects']} (unlabeled={a['unlabeled_interactive']}, "
+            f"no_role={a['missing_role_interactive']}, dup_ids={a['duplicate_ids']}, "
+            f"degenerate={a['degenerate_rects']}, offscreen={a['out_of_viewport']}) |"
         )
     action_lines: List[str] = []
     if "visual_parity" in sec and (
@@ -1199,6 +1239,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--ribbon-report", default=None, help="Optional JSON report from ribbon-parity-auditor (11th dimension).")
     parser.add_argument("--menu-shortcut-report", default=None, help="Optional JSON report from menu-shortcut-parity-auditor (12th dimension).")
     parser.add_argument("--visual-report", default=None, help="Optional JSON report from visual-parity-auditor (13th dimension).")
+    parser.add_argument("--a11y-report", default=None, help="Optional JSON report from a11y-tree-auditor (14th dimension).")
     parser.add_argument("--stub-report", default="", help="JSON report from stub-closure-auditor.")
     parser.add_argument("--icon-report", default="", help="Optional JSON report from icon-parity-sync (6th dimension).")
     parser.add_argument("--i18n-report", default="", help="Optional JSON report from asset-i18n-sync --audit-ui-dir (7th dimension).")
@@ -1225,6 +1266,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             ribbon_report=Path(args.ribbon_report) if args.ribbon_report else None,
             menu_shortcut_report=Path(args.menu_shortcut_report) if args.menu_shortcut_report else None,
             visual_report=Path(args.visual_report) if args.visual_report else None,
+            a11y_report=Path(args.a11y_report) if args.a11y_report else None,
         )
     except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)

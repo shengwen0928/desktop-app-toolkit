@@ -114,6 +114,10 @@ def main() -> int:
                      help="Batch pairs JSON ([{name, reference, candidate, zones}]) forwarded to visual-parity-auditor --pairs-json (multi-screen 13th dimension).")
     six.add_argument("--visual-report", type=Path, default=None,
                      help="Pre-built visual-parity-auditor JSON report (used when --visual-ref-png/--visual-cand-png are not given).")
+    six.add_argument("--a11y-input-json", type=Path, default=None,
+                     help="Accessibility tree / ui.elements JSON audited by a11y-tree-auditor; its report feeds the dashboard (14th dimension).")
+    six.add_argument("--a11y-viewport", default=None,
+                     help="WxH viewport forwarded to a11y-tree-auditor --viewport for out-of-bounds checks.")
     six.add_argument("--layout-canvas-width", type=float, default=700.0)
     six.add_argument("--layout-canvas-height", type=float, default=560.0)
     six.add_argument("--report-prefix", default="",
@@ -351,6 +355,19 @@ def main() -> int:
         dash_args += ["--visual-report", str(args.visual_report.resolve(strict=True))]
     elif (args.visual_ref_png is None) != (args.visual_cand_png is None):
         parser.error("--visual-ref-png and --visual-cand-png must be given together")
+
+    if args.a11y_viewport is not None and args.a11y_input_json is None:
+        parser.error("--a11y-viewport requires --a11y-input-json")
+    if args.a11y_input_json is not None:
+        a11y_report = rep / f"{pre}a11y_tree.json"
+        a11y_args = [
+            "--input-json", str(args.a11y_input_json.resolve(strict=True)),
+            "--out-json", str(a11y_report),
+        ]
+        if args.a11y_viewport is not None:
+            a11y_args += ["--viewport", args.a11y_viewport]
+        _run_step(toolkit_py, "a11y-tree-auditor", a11y_args)
+        dash_args += ["--a11y-report", str(a11y_report)]
 
     if len(dash_args) > 2 or args.baseline_dashboard is not None:
         dash_args += ["--output-json", str(rep / f"{pre}parity_dashboard.json"),
