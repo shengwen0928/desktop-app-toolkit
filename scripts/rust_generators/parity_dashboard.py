@@ -729,6 +729,21 @@ def _collect_hotspots(items: List[Any], limit: int = 5) -> List[Dict[str, Any]]:
     return rows[:limit]
 
 
+def _screen_hotspot(rep: Any) -> str:
+    """Worst ``top_diff_regions`` entry of one screen as ``[x0,y0,x1,y1] (mad=N)``, else ``n/a``."""
+    regions = rep.get("top_diff_regions") if isinstance(rep, dict) else None
+    best: Any = None
+    for r in regions if isinstance(regions, list) else []:
+        mad = r.get("mad") if isinstance(r, dict) else None
+        if isinstance(mad, (int, float)) and not isinstance(mad, bool) and (best is None or mad > best[0]):
+            best = (float(mad), r.get("box", r.get("bbox")))
+    if best is None:
+        return "n/a"
+    box = best[1]
+    box_s = "[" + ",".join(str(v) for v in box) + "]" if isinstance(box, (list, tuple)) else str(box)
+    return f"{box_s} (mad={best[0]:.1f})"
+
+
 def _pick_main_screen(screens: List[Dict[str, Any]]) -> Dict[str, Any]:
     """Pick the main (non-dialog) screen of a batch: explicit main/full_screen id, else first non-dialog."""
     def _ident(x: Dict[str, Any]) -> str:
@@ -815,7 +830,8 @@ def _extract_visual_manifest_batch(data: Dict[str, Any]) -> Dict[str, Any]:
         if isinstance(mism, list):
             out["size_mismatched_screens"] = [x for x in mism if isinstance(x, dict)]
     out["screens"] = [
-        {"name": n, **{k: float(x[k]) for k in keys}, "size_match": x.get("resolution_matched") is True}
+        {"name": n, **{k: float(x[k]) for k in keys}, "size_match": x.get("resolution_matched") is True,
+         "top_hotspot": _screen_hotspot(x)}
         for n, x in zip(names, ok)
     ]
     out["top_hotspots"] = _collect_hotspots(list(zip(names, ok)))
@@ -858,6 +874,7 @@ def _extract_visual_batch(data: Dict[str, Any]) -> Dict[str, Any]:
             "pixel_match_within_tol_pct": float(ov.get("pixel_match_within_tol_pct", 0.0)),
             "edge_similarity_pct": float(ov.get("edge_similarity_pct", 0.0)),
             "size_match": bool(x.get("size_match", x.get("resolution_matched", False))),
+            "top_hotspot": _screen_hotspot(x if "top_diff_regions" in x else ov),
         })
     out["screens"] = rows
     _annotate_batch_main(out, primary)
@@ -1631,11 +1648,12 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
         lines.extend(["", "## Action Plan", ""] + action_lines)
     vp_b = sec.get("visual_parity")
     if isinstance(vp_b, dict) and vp_b.get("mode") == "batch" and len(vp_b.get("screens") or []) > 1:
-        lines.extend(["", "## Multi-Screen Visual Breakdown", "", "| screen | resolution_matched | rgb_similarity_pct | pixel_match_within_tol_pct | edge_similarity_pct |", "|---|---|---|---|---|"])
+        lines.extend(["", "## Multi-Screen Visual Breakdown", "", "| screen | resolution_matched | rgb_similarity_pct | pixel_match_within_tol_pct | edge_similarity_pct | top_hotspot |", "|---|---|---|---|---|---|"])
         for r in vp_b["screens"]:
             lines.append(
                 f"| {_escape_md_cell(r['name'])} | {'yes' if r['size_match'] else 'no'} | {r['rgb_similarity_pct']:.2f} "
-                f"| {r['pixel_match_within_tol_pct']:.2f} | {r['edge_similarity_pct']:.2f} |"
+                f"| {r['pixel_match_within_tol_pct']:.2f} | {r['edge_similarity_pct']:.2f} "
+                f"| {_escape_md_cell(r.get('top_hotspot', 'n/a'))} |"
             )
     lines.append("")
     return "\n".join(lines)

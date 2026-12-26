@@ -1825,3 +1825,8 @@ overlay 只繪製 `Connected=true` 且 `LastActivityAt > lastHumanInputAt` 的 A
 ## Wave 132
 
 `live_ui_capture.py` 的 `screenshot` 與 `capture_os_window` 步驟新增選填欄位 `"expected_size": [w, h]`。成功擷取後以實際尺寸（裁切時用 `cropped_size`，否則 `[width, height]`）比對，並在步驟結果與 `screen_inventory` 條目寫入 `expected_size`、`size_match`、`size_delta_px`（實際減預期）。未提供時行為不變。
+
+
+## Wave 133
+
+`parity_dashboard.py` 的 `## Multi-Screen Visual Breakdown` 表格新增第 6 欄 `top_hotspot`。每個 `visual_parity.screens` 條目附帶 `top_hotspot` 字串（該畫面 `top_diff_regions` 中 `mad` 最大者，例如 `[245,110,368,219] (mad=60.2)`），無 `top_diff_regions` 時為 `n/a`。
