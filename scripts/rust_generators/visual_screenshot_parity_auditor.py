@@ -139,11 +139,17 @@ SHIFT_GAIN_THRESHOLD = 2.0
 
 
 def alignment_diagnostics(ref, cand, zones, max_shift_px: int) -> Dict[str, Any]:
-    """Per-zone vertical shift search. dy > 0 means the candidate content sits dy px lower."""
+    """Per-zone full 2D (dx, dy) grid search over [-r, r] x [-r, r].
+
+    ref (y, x) corresponds to candidate (y + dy, x + dx); dy > 0 means the candidate content sits lower.
+    Edge similarity picks the best offset; rgb_gain_pct is the RGB-similarity change at that offset vs (0, 0).
+    """
     if np is None or max_shift_px <= 0:
         return {}
-    er = _gray_edges_np(np.asarray(ref, dtype="int16"))
-    ec = _gray_edges_np(np.asarray(cand, dtype="int16"))
+    ra = np.asarray(ref, dtype="int16")
+    ca = np.asarray(cand, dtype="int16")
+    er = _gray_edges_np(ra)
+    ec = _gray_edges_np(ca)
     h, w = er.shape
     out: Dict[str, Any] = {}
     for name, (y0, y1) in zones.items():
@@ -151,37 +157,53 @@ def alignment_diagnostics(ref, cand, zones, max_shift_px: int) -> Dict[str, Any]
         if b <= a:
             continue
 
-        def sim(dy: int, dx: int = 0) -> Optional[float]:
-            # ref (y, x) corresponds to candidate (y + dy, x + dx); both stay inside the band
+        def window(dy: int, dx: int):
             lo, hi = max(a, a - dy), min(b, b - dy)
             if hi - lo < max(4, (b - a) // 2):
                 return None
             x0, x1 = max(0, -dx), min(w, w - dx)
             if x1 - x0 < w // 2:
                 return None
+            return lo, hi, x0, x1
+
+        def edge_sim(dy: int, dx: int) -> Optional[float]:
+            win = window(dy, dx)
+            if win is None:
+                return None
+            lo, hi, x0, x1 = win
             r = er[lo:hi, x0:x1]
             c = ec[lo + dy:hi + dy, x0 + dx:x1 + dx]
             return _edge_similarity(0, 0, float((r * c).sum()), float((r * r).sum()), float((c * c).sum()))
 
-        base = sim(0)
+        def rgb_sim(dy: int, dx: int) -> Optional[float]:
+            win = window(dy, dx)
+            if win is None:
+                return None
+            lo, hi, x0, x1 = win
+            d = np.abs(ra[lo:hi, x0:x1] - ca[lo + dy:hi + dy, x0 + dx:x1 + dx])
+            return 100.0 * (1.0 - float(d.mean()) / 255.0)
+
+        base = edge_sim(0, 0)
         if base is None:
             continue
-        best_dy, best = 0, base
+        best_dx, best_dy, best = 0, 0, base
         for dy in range(-max_shift_px, max_shift_px + 1):
-            s = sim(dy)
-            if s is not None and s > best + 1e-9:
-                best_dy, best = dy, s
-        best_dx = 0
-        for dx in range(-max_shift_px, max_shift_px + 1):
-            s = sim(best_dy, dx)
-            if s is not None and s > best + 1e-9:
-                best_dx, best = dx, s
+            for dx in range(-max_shift_px, max_shift_px + 1):
+                if dy == 0 and dx == 0:
+                    continue
+                s = edge_sim(dy, dx)
+                if s is not None and s > best + 1e-9:
+                    best_dx, best_dy, best = dx, dy, s
+        rgb_base = rgb_sim(0, 0)
+        rgb_best = rgb_sim(best_dy, best_dx)
+        rgb_gain = (rgb_best - rgb_base) if rgb_base is not None and rgb_best is not None else 0.0
         out[name] = {
             "best_dx_px": best_dx,
             "best_dy_px": best_dy,
             "base_edge_similarity_pct": round(base, 4),
             "best_edge_similarity_pct": round(best, 4),
             "edge_gain_pct": round(best - base, 4),
+            "rgb_gain_pct": round(rgb_gain, 4),
         }
     return out
 
@@ -218,7 +240,7 @@ SUB_BANDS: Dict[str, List[float]] = {
 
 
 def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
-          diff_png: Optional[str] = None, max_shift_px: int = 16,
+          diff_png: Optional[str] = None, max_shift_px: int = 3,
           sub_bands: bool = False, crop_diff_zones_dir: Optional[str] = None,
           zones_override: Optional[Dict[str, List[float]]] = None,
           top_hotspots: int = 0, tolerance: int = TOL,
@@ -640,18 +662,19 @@ def to_markdown(r: Dict[str, Any]) -> str:
                  f"{sg['median_rgb_delta']} | {sg['mean_rgb_delta']} |")
     if not r.get("color_calibration_suggestions"):
         L.append("| (none) | | | | |")
-    hdr = ["| Zone | Base Edge % | Best dx (px) | Best dy (px) | Shifted Edge % | Gain % |",
-           "|---|---|---|---|---|---|"]
+    hdr = ["| Zone | Base Edge % | best_dx_px | best_dy_px | Shifted Edge % | Gain % | rgb_gain_pct |",
+           "|---|---|---|---|---|---|---|"]
 
     def rows(diag):
         for k, d in diag.items():
             L.append(f"| {k} | {d['base_edge_similarity_pct']} | {d.get('best_dx_px', 0):+d} | "
-                     f"{d['best_dy_px']:+d} | {d['best_edge_similarity_pct']} | {d['edge_gain_pct']} |")
+                     f"{d['best_dy_px']:+d} | {d['best_edge_similarity_pct']} | {d['edge_gain_pct']} | "
+                     f"{d.get('rgb_gain_pct', 0.0)} |")
 
     L += ["", "## 2D Alignment Shift Diagnostics", ""] + hdr
     rows(r.get("alignment_diagnostics", {}))
     if not r.get("alignment_diagnostics"):
-        L.append("| (disabled or numpy unavailable) | | | | | |")
+        L.append("| (disabled or numpy unavailable) | | | | | | |")
     if r.get("sub_zones"):
         L += ["", "## Fine-Grained Sub-Band Diagnostics", ""] + hdr
         rows(r["sub_zones"])
@@ -692,7 +715,7 @@ def load_pairs(path: str) -> List[Dict[str, Any]]:
     return items
 
 
-def audit_batch(pairs_path: str, max_shift_px: int = 16, diff_dir: Optional[str] = None,
+def audit_batch(pairs_path: str, max_shift_px: int = 3, diff_dir: Optional[str] = None,
                 top_hotspots: int = 0, tolerance: int = TOL,
                 hotspot_min_density: float = HOTSPOT_MIN_CELL_DENSITY,
                 annotate_hotspots_dir: Optional[str] = None,
@@ -779,8 +802,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--output-json", "--out-json", dest="output_json", required=True)
     p.add_argument("--output-md", "--out-md", dest="output_md")
     p.add_argument("--output-diff-png")
-    p.add_argument("--max-shift-px", type=int, default=16,
-                   help="max horizontal/vertical shift searched per zone (0 disables)")
+    p.add_argument("--max-shift-px", "--align-search-radius", dest="max_shift_px", type=int, default=3,
+                   help="2D alignment grid search radius in px: all (dx, dy) in [-r, r]^2 per zone (0 disables)")
     p.add_argument("--sub-bands", action="store_true", default=False,
                    help="also emit fine-grained desktop-CAD sub-band alignment diagnostics")
     p.add_argument("--crop-diff-zones-dir",
