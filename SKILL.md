@@ -1772,3 +1772,8 @@ overlay 只繪製 `Connected=true` 且 `LastActivityAt > lastHumanInputAt` 的 A
 ## Wave 122
 
 `visual_screenshot_parity_auditor.py` 的多畫面批次報告（`--batch-manifest`、`--capture-manifest` + `--reference-map`）新增 `summary` 尺寸精準度統計：`resolution_matched_count`、`resolution_match_rate_pct`（兩位小數）、`size_mismatched_screens`（每項含 `screen`、`candidate_size`、`reference_size`、`dw_px`、`dh_px`，供自動化流程直接取得修正量）；Markdown 頂部摘要新增 `resolution_match_rate_pct: N (matched/total)` 一行。
+
+
+## Wave 123
+
+`parity_dashboard.py` 消費 Wave 122 的批次 `summary` 新欄位：`visual_parity` 區段新增 `resolution_match_rate_pct` 與 `size_mismatched_screens`（欄位不存在時略過，向後相容）；`## Action Plan` 在有尺寸不合畫面時新增 `- **Size mismatches**: ...` 一行，逐一列出 `screen (dw=..., dh=...)`。

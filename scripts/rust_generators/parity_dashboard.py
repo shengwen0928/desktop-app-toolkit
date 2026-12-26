@@ -809,6 +809,12 @@ def _extract_visual_batch(data: Dict[str, Any]) -> Dict[str, Any]:
         out[k] = _require_float(summary, k, label)
     out["size_matched_count"] = int(_require_float(summary, "size_matched_count", label))
     out["worst_screen"] = str(summary.get("worst_screen", "n/a"))
+    rate = summary.get("resolution_match_rate_pct")
+    if isinstance(rate, (int, float)) and not isinstance(rate, bool):
+        out["resolution_match_rate_pct"] = float(rate)
+    mism = summary.get("size_mismatched_screens")
+    if isinstance(mism, list):
+        out["size_mismatched_screens"] = [x for x in mism if isinstance(x, dict)]
     rows: List[Dict[str, Any]] = []
     for x in screens_raw:
         ov = x.get("overall") if isinstance(x.get("overall"), dict) else x
@@ -1410,6 +1416,12 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
             f"(delta {100.0 - vp['worst_zone_rgb_similarity_pct']:.2f}%); overall RGB={vp['rgb_similarity_pct']:.2f}%, "
             f"pixel_tol={vp['pixel_match_within_tol_pct']:.2f}%"
         )
+    mism_rows = (sec.get("visual_parity") or {}).get("size_mismatched_screens") or []
+    if mism_rows:
+        def _mism_item(m: Dict[str, Any]) -> str:
+            dw, dh = m.get("dw_px"), m.get("dh_px")
+            return f"{_escape_md_cell(str(m.get('screen', 'n/a')))} (dw={dw if dw is not None else 'n/a'}, dh={dh if dh is not None else 'n/a'})"
+        action_lines.append(f"- **Size mismatches**: {len(mism_rows)} screen(s); " + ", ".join(_mism_item(m) for m in mism_rows))
     if "visual_parity" in sec:
         vp = sec["visual_parity"]
         big = [s for s in vp.get("color_calibration_suggestions", []) if s["median_rgb_delta"] >= 4.0]
