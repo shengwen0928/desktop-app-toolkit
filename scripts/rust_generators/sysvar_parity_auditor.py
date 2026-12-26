@@ -20,6 +20,7 @@ Features:
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import json
 import re
 import sys
@@ -679,9 +680,24 @@ def audit(
         catalog = load_catalog(catalog_path)
         catalog_set = set(catalog)
 
-    in_catalog = sorted(implemented & catalog_set) if catalog_set else []
-    missing = sorted(catalog_set - implemented) if catalog_set else []
-    extra = sorted(implemented - catalog_set) if catalog_set else []
+    # Wildcard catalog entries (e.g. "*_TOOLPALETTEPATH" = profile-prefixed registry keys)
+    # are matched against implemented vars by fnmatch or by suffix after stripping leading '*'.
+    wildcard_matched: Dict[str, List[str]] = {}
+    for cat in sorted(c for c in catalog_set if "*" in c):
+        cat_upper = cat.upper()
+        suffix = cat_upper.lstrip("*")
+        hits = sorted(
+            v for v in implemented
+            if fnmatch.fnmatchcase(v.upper(), cat_upper)
+            or (suffix and not suffix.strip("_") == "" and v.upper().endswith(suffix.lstrip("_")))
+        )
+        if hits:
+            wildcard_matched[cat] = hits
+    wildcard_hit_vars = {v for hits in wildcard_matched.values() for v in hits}
+
+    in_catalog = sorted((implemented & catalog_set) | set(wildcard_matched)) if catalog_set else []
+    missing = sorted(catalog_set - implemented - set(wildcard_matched)) if catalog_set else []
+    extra = sorted(implemented - catalog_set - wildcard_hit_vars) if catalog_set else []
     coverage_pct = round((len(in_catalog) / len(catalog_set)) * 100.0, 2) if catalog_set else 0.0
 
     universe = catalog_set | implemented
@@ -706,6 +722,7 @@ def audit(
         "options_wired_count": len(options_wired),
         "options_wired_vars": options_wired,
         "implemented_in_catalog": in_catalog,
+        "wildcard_matched_vars": wildcard_matched,
         "missing_sample": missing[:sample_missing_limit],
         "extra_engine_vars_count": len(extra),
     }
