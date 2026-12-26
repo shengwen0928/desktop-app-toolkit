@@ -874,9 +874,17 @@ def build_dashboard(
         regressions.extend(_collect_regressions(d, "a11y_tree"))
     if not sections:
         raise ValueError("At least one report input (--corpus-report, --alias-report, --sysvar-report, --dialog-report, --stub-report, --icon-report, --i18n-report, --layout-report, --theme-report, --ribbon-report, --menu-shortcut-report, --visual-report, or --a11y-report) is required")
+    passed_reports = {
+        "corpus_report": corpus_report, "alias_report": alias_report, "sysvar_report": sysvar_report,
+        "dialog_report": dialog_report, "full_ui_dialog_report": full_ui_dialog_report,
+        "stub_report": stub_report, "icon_report": icon_report, "i18n_report": i18n_report,
+        "layout_report": layout_report, "theme_report": theme_report, "ribbon_report": ribbon_report,
+        "menu_shortcut_report": menu_shortcut_report, "visual_report": visual_report, "a11y_report": a11y_report,
+    }
     out: Dict[str, Any] = {
         "app_name": app_name,
         "dimensions_reported": len(sections),
+        "input_reports": {k: str(Path(v).resolve()) for k, v in passed_reports.items() if v is not None},
         "sections": sections,
     }
     if baseline_dashboard is not None:
@@ -1283,7 +1291,24 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--fail-on-regression", action="store_true", help="Exit 1 if any input report or baseline comparison contains regressions.")
     parser.add_argument("--output-json", default="", help="Optional output JSON dashboard path.")
     parser.add_argument("--output-md", default="", help="Optional output Markdown scorecard path.")
+    parser.add_argument("--inherit-from-baseline", action="store_true", help="With --baseline-dashboard, inherit omitted report paths from the baseline's input_reports; explicit flags override.")
     args = parser.parse_args(argv)
+
+    if args.inherit_from_baseline:
+        if not args.baseline_dashboard:
+            print("error: --inherit-from-baseline requires --baseline-dashboard", file=sys.stderr)
+            return 2
+        try:
+            inherited = _load_json_object(Path(args.baseline_dashboard), "baseline dashboard").get("input_reports")
+        except (OSError, ValueError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        if not isinstance(inherited, dict) or not inherited:
+            print("error: baseline dashboard has no 'input_reports' to inherit", file=sys.stderr)
+            return 2
+        for key, value in inherited.items():
+            if hasattr(args, key) and key.endswith("_report") and not getattr(args, key) and isinstance(value, str):
+                setattr(args, key, value)
 
     try:
         dash = build_dashboard(
