@@ -1012,8 +1012,12 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
                    tolerance: int = TOL, hotspot_min_density: float = HOTSPOT_MIN_CELL_DENSITY,
                    hotspot_border_margin: int = 8, annotate_hotspots_dir: Optional[str] = None,
                    diff_dir: Optional[str] = None, zone_preset: str = "main",
-                   entries: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+                   entries: Optional[List[Dict[str, Any]]] = None,
+                   emit_diff_dir: Optional[str] = None) -> Dict[str, Any]:
     """Run the single-pair audit() for every manifest entry; per-screen failures are recorded, not raised.
+
+    ``emit_diff_dir`` (created on demand) receives ``<screen>_diff.png`` for every audited screen and each
+    per_screen entry records its ``diff_image`` path.
 
     An entry's ``zone_preset`` ("main"|"dialog") overrides ``zone_preset``; explicit ``zones`` win over both.
     ``entries`` supplies pre-built entries (absolute paths) instead of reading ``manifest_path``.
@@ -1037,9 +1041,10 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
             radius = it.get("align_search_radius")
             shift = max(0, int(radius)) if radius is not None else max_shift_px
             safe = "".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in sid)
+            diff_path = str(Path(emit_diff_dir or diff_dir) / f"{safe}_diff.png") if (emit_diff_dir or diff_dir) else None
             rep = audit(_manifest_path(base_dir, str(it["reference"])),
                         _manifest_path(base_dir, str(it["candidate"])), None,
-                        str(Path(diff_dir) / f"{safe}_diff.png") if diff_dir else None, shift,
+                        diff_path, shift,
                         zones_override=zones, top_hotspots=top_hotspots, tolerance=tolerance,
                         hotspot_min_density=hotspot_min_density,
                         annotate_hotspots_dir=annotate_hotspots_dir, annotate_name=safe,
@@ -1063,6 +1068,7 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
                 "worst_zone": wz,
                 "alignment_suggestions": rep["alignment_suggestions"],
                 "top_hotspots": rep["top_hotspots"][:3],
+                **({"diff_image": diff_path} if diff_path else {}),
             })
         except Exception as exc:  # noqa: BLE001
             failed += 1
@@ -1217,6 +1223,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--annotate-hotspots-dir",
                    help="export <name>_hotspots.png (Reference | Candidate | 4x diff with numbered hotspot boxes); "
                         "requires --top-hotspots > 0")
+    p.add_argument("--emit-diff-dir",
+                   help="batch modes (--batch-manifest / --capture-manifest): write <screen>_diff.png "
+                        "(Reference | Candidate | 4x diff) for every audited screen into this directory "
+                        "(created if missing) and record it as per_screen[].diff_image")
     p.add_argument("--profile-zone", action="append", dest="profile_zone", metavar="ZONE",
                    help="repeatable: profile the named zone (from --zones-json/default zones) into its "
                         "worst 8 pixel rows and 8 of 16 horizontal column buckets (single-pair mode)")
@@ -1252,7 +1262,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             report = audit_manifest(a.batch_manifest, max(0, a.max_shift_px), max(0, a.top_hotspots),
                                     max(0, a.tolerance), min(1.0, max(0.0, a.hotspot_min_density)),
                                     max(0, a.hotspot_border_margin), a.annotate_hotspots_dir,
-                                    zone_preset=a.zone_preset, entries=entries)
+                                    zone_preset=a.zone_preset, entries=entries,
+                                    emit_diff_dir=a.emit_diff_dir)
         elif a.pairs_json:
             if Image is None:
                 raise RuntimeError("Pillow is required (pip install pillow)")
