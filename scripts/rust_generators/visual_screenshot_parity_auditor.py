@@ -218,7 +218,8 @@ SUB_BANDS: Dict[str, List[float]] = {
 def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
           diff_png: Optional[str] = None, max_shift_px: int = 16,
           sub_bands: bool = False, crop_diff_zones_dir: Optional[str] = None,
-          zones_override: Optional[Dict[str, List[float]]] = None) -> Dict[str, Any]:
+          zones_override: Optional[Dict[str, List[float]]] = None,
+          top_hotspots: int = 0, tolerance: int = TOL) -> Dict[str, Any]:
     if Image is None:
         raise RuntimeError("Pillow is required (pip install pillow)")
     ref = Image.open(ref_path).convert("RGB")
@@ -274,7 +275,10 @@ def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
         exported_strips = export_zone_strips(ref, cand_cmp, zones, crop_diff_zones_dir)
         if sub_bands:
             exported_strips += export_zone_strips(ref, cand_cmp, SUB_BANDS, crop_diff_zones_dir, "sub_")
+    hotspots = find_hotspots(ref, cand_cmp, top_hotspots, tolerance)
     return {
+        "top_hotspots": hotspots,
+        "hotspot_tolerance": tolerance,
         "exported_zone_strips": exported_strips,
         "max_shift_px": max_shift_px,
         "sub_zones": sub_zones,
@@ -296,6 +300,69 @@ def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
         "color_calibration_suggestions": suggestions,
         "worst_zones": [{"zone": k, "rgb_similarity_pct": zones_out[k]["rgb_similarity_pct"]} for k in worst],
     }
+
+
+HOTSPOT_CELL_PX = 8
+HOTSPOT_MIN_CELL_DENSITY = 0.15  # fraction of a cell's pixels that must differ to be active
+
+
+def find_hotspots(ref, cand, top_n: int, tolerance: int = TOL,
+                  cell: int = HOTSPOT_CELL_PX) -> List[Dict[str, Any]]:
+    """Rank 8-connected clusters of differing grid cells by diff energy (sum of max-channel abs diff)."""
+    if np is None or top_n <= 0:
+        return []
+    r = np.asarray(ref, dtype="int16")
+    c = np.asarray(cand, dtype="int16")
+    d = np.abs(r - c).max(axis=2)
+    mask = d > tolerance
+    h, w = mask.shape
+    gh, gw = -(-h // cell), -(-w // cell)
+    padded = np.zeros((gh * cell, gw * cell), dtype=bool)
+    padded[:h, :w] = mask
+    counts = padded.reshape(gh, cell, gw, cell).sum(axis=(1, 3))
+    active = counts >= max(1, int(math.ceil(HOTSPOT_MIN_CELL_DENSITY * cell * cell)))
+    seen = np.zeros_like(active)
+    comps: List[Tuple[int, int, int, int]] = []
+    for sy, sx in zip(*np.nonzero(active)):
+        if seen[sy, sx]:
+            continue
+        seen[sy, sx] = True
+        stack = [(int(sy), int(sx))]
+        y0 = y1 = int(sy)
+        x0 = x1 = int(sx)
+        while stack:
+            cy, cx = stack.pop()
+            y0, y1, x0, x1 = min(y0, cy), max(y1, cy), min(x0, cx), max(x1, cx)
+            for ny in range(max(0, cy - 1), min(gh, cy + 2)):
+                for nx in range(max(0, cx - 1), min(gw, cx + 2)):
+                    if active[ny, nx] and not seen[ny, nx]:
+                        seen[ny, nx] = True
+                        stack.append((ny, nx))
+        comps.append((y0, y1, x0, x1))
+    spots: List[Dict[str, Any]] = []
+    for cy0, cy1, cx0, cx1 in comps:
+        py0, py1 = cy0 * cell, min(h, (cy1 + 1) * cell)
+        px0, px1 = cx0 * cell, min(w, (cx1 + 1) * cell)
+        sub = mask[py0:py1, px0:px1]
+        rows, cols = np.nonzero(sub.any(axis=1))[0], np.nonzero(sub.any(axis=0))[0]
+        by0, by1 = py0 + int(rows[0]), py0 + int(rows[-1]) + 1
+        bx0, bx1 = px0 + int(cols[0]), px0 + int(cols[-1]) + 1
+        bd = d[by0:by1, bx0:bx1]
+        area = (bx1 - bx0) * (by1 - by0)
+        mad = float(bd.mean())
+        rmed = np.median(r[by0:by1, bx0:bx1].reshape(-1, 3), axis=0)
+        cmed = np.median(c[by0:by1, bx0:bx1].reshape(-1, 3), axis=0)
+        spots.append({
+            "bbox": [bx0, by0, bx1 - bx0, by1 - by0],
+            "area_px": int(area),
+            "diff_pixels": int(mask[by0:by1, bx0:bx1].sum()),
+            "mean_abs_diff": round(mad, 4),
+            "diff_energy": round(mad * area, 2),
+            "ref_median_hex": _hex(rmed),
+            "cand_median_hex": _hex(cmed),
+        })
+    spots.sort(key=lambda s: s["diff_energy"], reverse=True)
+    return spots[:top_n]
 
 
 SEPARATOR_RGB = (0x00, 0xFF, 0x88)
@@ -339,6 +406,15 @@ def write_diff(ref, cand, path: str) -> None:
     sheet.save(out)
 
 
+def hotspot_rows(spots: List[Dict[str, Any]]) -> List[str]:
+    L = ["| # | bbox [x,y,w,h] | area px | diff px | mean abs diff | energy | ref median | cand median |",
+         "|---|---|---|---|---|---|---|---|"]
+    for i, s in enumerate(spots, 1):
+        L.append(f"| {i} | {s['bbox']} | {s['area_px']} | {s['diff_pixels']} | {s['mean_abs_diff']} | "
+                 f"{s['diff_energy']} | {s['ref_median_hex']} | {s['cand_median_hex']} |")
+    return L
+
+
 def to_markdown(r: Dict[str, Any]) -> str:
     L = ["# Visual Screenshot Parity Audit", "",
          f"- Reference: `{r['reference_png']}` {r['reference_size']}",
@@ -378,6 +454,8 @@ def to_markdown(r: Dict[str, Any]) -> str:
         rows(r["sub_zones"])
     for sg in r.get("alignment_suggestions", []):
         L.append(f"- {sg['recommendation']}")
+    if r.get("top_hotspots"):
+        L += ["", "## Top Diff Hotspots", ""] + hotspot_rows(r["top_hotspots"])
     L += ["", "Worst zones: " + ", ".join(f"{w['zone']} ({w['rgb_similarity_pct']})" for w in r["worst_zones"]), ""]
     return "\n".join(L)
 
@@ -409,7 +487,8 @@ def load_pairs(path: str) -> List[Dict[str, Any]]:
     return items
 
 
-def audit_batch(pairs_path: str, max_shift_px: int = 16, diff_dir: Optional[str] = None) -> Dict[str, Any]:
+def audit_batch(pairs_path: str, max_shift_px: int = 16, diff_dir: Optional[str] = None,
+                top_hotspots: int = 0, tolerance: int = TOL) -> Dict[str, Any]:
     screens: List[Dict[str, Any]] = []
     for i, it in enumerate(load_pairs(pairs_path)):
         name = str(it.get("name") or f"screen_{i}")
@@ -419,7 +498,7 @@ def audit_batch(pairs_path: str, max_shift_px: int = 16, diff_dir: Optional[str]
         sub = bool(it.get("sub_bands", False)) and mode == "cad_main"
         diff_png = str(Path(diff_dir) / f"{name}_diff.png") if diff_dir else None
         rep = audit(it["reference"], it["candidate"], None, diff_png, max_shift_px, sub,
-                    zones_override=zones)
+                    zones_override=zones, top_hotspots=top_hotspots, tolerance=tolerance)
         rep["name"] = name
         rep["reference"] = it["reference"]
         rep["candidate"] = it["candidate"]
@@ -471,6 +550,9 @@ def batch_to_markdown(r: Dict[str, Any]) -> str:
             for k, z in sc["zones"].items():
                 L.append(f"| {k} | {z['rgb_similarity_pct']} | {z['pixel_match_within_tol_pct']} | "
                          f"{z['mean_abs_rgb_diff']} |")
+    for sc in r["screens"]:
+        if sc.get("top_hotspots"):
+            L += ["", f"## {sc['name']} top hotspots", ""] + hotspot_rows(sc["top_hotspots"])
     L.append("")
     return "\n".join(L)
 
@@ -491,6 +573,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                    help="also emit fine-grained desktop-CAD sub-band alignment diagnostics")
     p.add_argument("--crop-diff-zones-dir",
                    help="export per-zone <zone>_strip.png (reference/candidate/4x diff, 2px #00ff88 separators)")
+    p.add_argument("--top-hotspots", type=int, default=0,
+                   help="report the N highest diff-energy clusters per screen (0 disables)")
+    p.add_argument("--tolerance", type=int, default=TOL,
+                   help="max-channel abs diff above which a pixel counts as differing (hotspots)")
     a = p.parse_args(argv)
     if a.pairs_json and (a.reference_png or a.candidate_png):
         p.error("--pairs-json is mutually exclusive with --reference/--candidate")
@@ -500,10 +586,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         if a.pairs_json:
             if Image is None:
                 raise RuntimeError("Pillow is required (pip install pillow)")
-            report = audit_batch(a.pairs_json, max(0, a.max_shift_px))
+            report = audit_batch(a.pairs_json, max(0, a.max_shift_px), None,
+                                 max(0, a.top_hotspots), max(0, a.tolerance))
         else:
             report = audit(a.reference_png, a.candidate_png, a.zones_json, a.output_diff_png,
-                           max(0, a.max_shift_px), a.sub_bands, a.crop_diff_zones_dir)
+                           max(0, a.max_shift_px), a.sub_bands, a.crop_diff_zones_dir,
+                           top_hotspots=max(0, a.top_hotspots), tolerance=max(0, a.tolerance))
     except Exception as exc:  # noqa: BLE001
         print(f"error: {exc}", file=sys.stderr)
         return 2
