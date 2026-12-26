@@ -82,14 +82,20 @@ def iter_rs(root: Path) -> List[Path]:
     return [root] if root.is_file() else sorted(p for p in root.rglob("*.rs") if p.is_file())
 
 
-def collect_engine(cmd_dir: Path) -> Tuple[Set[str], Set[str], Dict[str, str]]:
-    """Return (ids, aliases, id -> registry shortcut)."""
+def collect_engine(
+    cmd_dir: Path, locs: Optional[Dict[str, str]] = None
+) -> Tuple[Set[str], Set[str], Dict[str, str]]:
+    """Return (ids, aliases, id -> registry shortcut).
+
+    When ``locs`` is given it is filled with ``id -> "file:line"`` of each ``.key(...)`` shortcut.
+    """
     ids: Set[str] = set()
     aliases: Set[str] = set()
     shortcuts: Dict[str, str] = {}
     for f in iter_rs(cmd_dir):
         clean = read_clean(f)
         events: List[Tuple[int, str, str]] = []
+        key_lines = {m.start(): line_of(clean, m.start()) for m in KEY_RE.finditer(clean)}
         for rx in (SPEC_NEW_RE, SPEC_STRUCT_RE):
             for m in rx.finditer(clean):
                 events.append((m.start(), "id", m.group(1).lower()))
@@ -99,17 +105,24 @@ def collect_engine(cmd_dir: Path) -> Tuple[Set[str], Set[str], Dict[str, str]]:
             for lit in STR_LIT_RE.findall(m.group(1)):
                 aliases.add(lit.lower())
         current: Optional[str] = None
-        for _, kind, val in sorted(events):
+        for pos, kind, val in sorted(events):
             if kind == "id":
                 current = val
                 ids.add(val)
             elif current is not None:
                 shortcuts[current] = val
+                if locs is not None:
+                    locs[current] = f"{f.name}:{key_lines.get(pos, 0)}"
     return ids, aliases, shortcuts
 
 
-def collect_ui_table(clean: str) -> Tuple[Dict[str, Optional[str]], Set[str]]:
-    """UI-only command table entries: id -> shortcut or None, plus identifiers used as ids."""
+def collect_ui_table(
+    clean: str, locs: Optional[Dict[str, int]] = None
+) -> Tuple[Dict[str, Optional[str]], Set[str]]:
+    """UI-only command table entries: id -> shortcut or None, plus identifiers used as ids.
+
+    When ``locs`` is given it is filled with ``id -> line`` of each table entry.
+    """
     out: Dict[str, Optional[str]] = {}
     consts: Dict[str, str] = {}
     for m in re.finditer(r'\bpub\s+const\s+([A-Z][A-Z0-9_]*)\s*:\s*&str\s*=\s*"([^"]+)"\s*;|\bconst\s+([A-Z][A-Z0-9_]*)\s*:\s*&str\s*=\s*"([^"]+)"\s*;', clean):
@@ -121,6 +134,8 @@ def collect_ui_table(clean: str) -> Tuple[Dict[str, Optional[str]], Set[str]]:
                 continue
             sc = em.group("sc")
             out[ident.lower()] = None if sc == "None" else STR_LIT_RE.search(sc).group(1)  # type: ignore[union-attr]
+            if locs is not None:
+                locs[ident.lower()] = line_of(clean, tm.start("body") + em.start())
     return out, set(consts.values())
 
 
@@ -231,8 +246,26 @@ def load_accelerators(path: Path) -> List[Dict[str, str]]:
             continue
         mods = (kc.get("accKeys") or "").split("+")
         macro = acc.find("./MenuItem/MacroRef")
-        out.append({"combo": norm_combo(mods, key), "macro": (macro.get("MenuMacroID") if macro is not None else "") or ""})
+        macro_id = (macro.get("MenuMacroID") if macro is not None else "") or ""
+        label = (acc.get("Name") or acc.get("Label") or "") if acc is not None else ""
+        out.append(
+            {
+                "combo": norm_combo(mods, key),
+                "shortcut": "+".join([m for m in mods if m] + [key]),
+                "macro": macro_id,
+                "command": macro_id,
+                "label": label or macro_id,
+            }
+        )
     return out
+
+
+def equivalent_commands(macro: str, known: Set[str]) -> List[str]:
+    """AIWCAD ids/aliases/UI ids equal to the macro id with its ``ID_``/``MM_`` prefix stripped."""
+    base = re.sub(r"^(?:ID_|MM_|ID)", "", macro, flags=re.IGNORECASE).lower().replace("_", "")
+    if not base:
+        return []
+    return sorted(k for k in known if k.replace("_", "").replace(".", "") == base or k.split(".")[-1].replace("_", "") == base)
 
 
 def audit(
@@ -242,11 +275,15 @@ def audit(
     accelerator_xml: Optional[Path] = None,
     sample_limit: int = 50,
 ) -> Dict[str, Any]:
-    ids, aliases, engine_keys = collect_engine(engine_cmd_dir)
+    engine_locs: Dict[str, str] = {}
+    ids, aliases, engine_keys = collect_engine(engine_cmd_dir, engine_locs)
     ui_cmds: Dict[str, Optional[str]] = {}
+    ui_locs: Dict[str, str] = {}
     for f in menu_files:
-        table, _ = collect_ui_table(read_clean(f))
+        line_map: Dict[str, int] = {}
+        table, _ = collect_ui_table(read_clean(f), line_map)
         ui_cmds.update(table)
+        ui_locs.update({k: f"{f.name}:{v}" for k, v in line_map.items()})
     sysvars = load_sysvars(sysvar_report) if sysvar_report else set()
 
     invocations: List[Dict[str, Any]] = []
@@ -289,10 +326,14 @@ def audit(
 
     # Shortcuts defined by the port.
     ours: Dict[str, List[str]] = {}
-    for cid, sc in list(engine_keys.items()) + [(c, s) for c, s in ui_cmds.items() if s]:
+    ours_detail: Dict[str, List[Dict[str, str]]] = {}
+    sources = [(c, s, "engine", engine_locs.get(c, "")) for c, s in engine_keys.items()]
+    sources += [(c, s, "ui", ui_locs.get(c, "")) for c, s in ui_cmds.items() if s]
+    for cid, sc, origin, loc in sources:
         combo = norm_registry_shortcut(sc)
         if combo:
             ours.setdefault(combo, []).append(cid)
+            ours_detail.setdefault(combo, []).append({"command": cid, "shortcut": sc, "origin": origin, "source": loc})
 
     report: Dict[str, Any] = {
         "menu_files": [str(p) for p in menu_files],
@@ -309,6 +350,9 @@ def audit(
         "own_shortcuts_total": sum(len(v) for v in ours.values()),
         "own_shortcut_combos_total": len(ours),
         "own_shortcut_conflicts": {c: v for c, v in sorted(ours.items()) if len(v) > 1},
+        "own_shortcut_conflict_details": [
+            {"combo": c, "entries": d} for c, d in sorted(ours_detail.items()) if len(d) > 1
+        ],
     }
     if accelerator_xml is not None:
         acc = load_accelerators(accelerator_xml)
@@ -320,6 +364,14 @@ def audit(
                 "accelerators_matched": len(matched),
                 "accelerator_match_pct": round(len(matched) / len(acc) * 100.0, 2) if acc else 0.0,
                 "missing_accelerators_sample": missing[:sample_limit],
+                "missing_accelerators": [
+                    dict(
+                        a,
+                        aiwcad_equivalents=equivalent_commands(a["macro"], known_ids | aliases),
+                        has_aiwcad_equivalent=bool(equivalent_commands(a["macro"], known_ids | aliases)),
+                    )
+                    for a in missing
+                ],
                 "matched_accelerators_sample": [dict(a, ours=ours[a["combo"]]) for a in matched[:sample_limit]],
             }
         )
@@ -342,12 +394,27 @@ def to_markdown(r: Dict[str, Any]) -> str:
         lines += [f"| `{u['id']}` | {u['file']}:{u['line']} | {u['via']} |" for u in r["unresolved_commands"]]
     else:
         lines.append("None.")
-    if "missing_accelerators_sample" in r:
-        lines += ["", "## Reference accelerators without a matching shortcut (sample)", "", "| combo | macro |", "|---|---|"]
-        lines += [f"| `{a['combo']}` | {a['macro']} |" for a in r["missing_accelerators_sample"]]
-    if r["own_shortcut_conflicts"]:
-        lines += ["", "## Own shortcut conflicts", ""]
-        lines += [f"- `{c}`: {', '.join(v)}" for c, v in r["own_shortcut_conflicts"].items()]
+    if "missing_accelerators" in r:
+        lines += ["", "## Missing Reference Accelerators", ""]
+        if r["missing_accelerators"]:
+            lines += ["| shortcut | macro/command | label | AIWCAD equivalent exists |", "|---|---|---|---|"]
+            for a in r["missing_accelerators"]:
+                eq = ", ".join(f"`{e}`" for e in a["aiwcad_equivalents"]) if a["has_aiwcad_equivalent"] else "no"
+                lines.append(f"| `{a['shortcut']}` | {a['command']} | {a['label']} | {eq} |")
+        else:
+            lines.append("None.")
+    lines += ["", "## Own Shortcut Conflicts", ""]
+    if r["own_shortcut_conflict_details"]:
+        lines += ["| shortcut | command A | command B | source A | source B |", "|---|---|---|---|---|"]
+        for c in r["own_shortcut_conflict_details"]:
+            e = c["entries"]
+            for i in range(len(e)):
+                for j in range(i + 1, len(e)):
+                    lines.append(
+                        f"| `{c['combo']}` | `{e[i]['command']}` | `{e[j]['command']}` | {e[i]['source'] or e[i]['origin']} | {e[j]['source'] or e[j]['origin']} |"
+                    )
+    else:
+        lines.append("None.")
     return "\n".join(lines) + "\n"
 
 
