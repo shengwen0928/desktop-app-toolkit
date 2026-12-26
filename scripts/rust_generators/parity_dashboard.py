@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -1733,6 +1734,11 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
         shift_rows = [r for r in sorted(vp_b["screens"], key=lambda r: r["rgb_similarity_pct"]) if r.get("worst_zone_shifts")][:3]
         if shift_rows:
             lines.extend(["", "### Pixel Shift Hints (lowest-similarity screens, worst 2 zones)", ""])
+            zero_shift_re = re.compile(r"dx=[+-]?0(?![\d.])\s*,\s*dy=[+-]?0(?![\d.])")
+            all_shifts = [s for r in vp_b["screens"] for s in (r.get("worst_zone_shifts") or []) if isinstance(s, str)]
+            if all_shifts:
+                zero_k = sum(1 for s in all_shifts if zero_shift_re.search(s))
+                lines.append(f"- Zero-shift worst zones: {zero_k}/{len(all_shifts)}")
             for r in shift_rows:
                 hints = "; ".join(_escape_md_cell(s) for s in r["worst_zone_shifts"][:2])
                 lines.append(f"- **{_escape_md_cell(r['name'])}** (rgb={r['rgb_similarity_pct']:.2f}%): {hints}")
