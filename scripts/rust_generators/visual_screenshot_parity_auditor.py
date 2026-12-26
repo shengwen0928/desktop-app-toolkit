@@ -1306,10 +1306,9 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
                 zones = parse_zones(zraw)
             elif isinstance(zraw, str) and zraw:
                 zones = load_zones(_manifest_path(base_dir, zraw))
-            eff_preset = None
+            eff_preset = str(it.get("zone_preset") or zone_preset or "") or None
             if zones is None:
-                eff_preset = str(it.get("zone_preset") or zone_preset)
-                zones = preset_zones(eff_preset)
+                zones = preset_zones(eff_preset or zone_preset)
             radius = it.get("align_search_radius")
             shift = max(0, int(radius)) if radius is not None else max_shift_px
             safe = "".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in sid)
@@ -1381,7 +1380,8 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
             lines += [f"- Zero-shift worst zones: {zero_shift}/{len(all_shifts)}",
                       f"- Resolution match: {summary['resolution_matched_count']}/{len(ok)} "
                       f"({summary['resolution_match_rate_pct']:.1f}%)"]
-            probed = [s["primary_button_probe"]["delta_xywh"] for s in shots if s.get("primary_button_probe")]
+            probed = [s["primary_button_probe"]["delta_xywh"] for s in shots
+                      if s.get("primary_button_probe") and s.get("zone_preset") != "main"]
             if probed:
                 aligned = sum(1 for d in probed if abs(d[0]) <= 1 and abs(d[1]) <= 1)
                 lines.append(f"- Primary button alignment (|dx|,|dy|<=1px): {aligned}/{len(probed)}")
