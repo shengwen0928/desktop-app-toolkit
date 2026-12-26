@@ -753,6 +753,13 @@ def build_screen_inventory(steps: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return inventory
 
 
+def collect_size_mismatches(inventory: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Every screen whose size_match is False: name, expected_size and size_delta_px."""
+    return [{"name": e.get("name"), "expected_size": e.get("expected_size"),
+             "size_delta_px": e.get("size_delta_px")}
+            for e in inventory if e.get("size_match") is False]
+
+
 def shutdown(ch: Optional[Channel], quit_method: str, proc: Optional[subprocess.Popen],
              errors: List[str]) -> None:
     if ch is not None:
@@ -819,6 +826,7 @@ def execute(plan: Dict[str, Any], out_dir: Optional[Path] = None) -> Dict[str, A
     summary["screenshots"] = len(shots) + len(os_shots)
     summary["a11y_elements_total"] = sum(s.get("a11y_elements", 0) for s in shots)
     summary["screen_inventory"] = build_screen_inventory(summary["steps"])
+    summary["size_mismatches"] = collect_size_mismatches(summary["screen_inventory"])
     summary["elapsed_sec"] = round(time.time() - t_start, 3)
     summary["ok"] = not errors
     return summary
@@ -834,6 +842,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--out-json", required=True, help="summary manifest JSON to write")
     ap.add_argument("--out-dir", default=None, help="base directory for relative step outputs "
                     "(capture_os_window); default: current directory")
+    ap.add_argument("--fail-on-size-mismatch", action="store_true",
+                    help="exit 2 (after writing --out-json) when any step has size_match false "
+                    "(default: off)")
     args = ap.parse_args(argv)
     try:
         plan = json.loads(Path(args.plan_json).read_text(encoding="utf-8-sig"))
@@ -850,6 +861,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     print(json.dumps({k: summary[k] for k in
                       ("ok", "port", "screenshots", "a11y_elements_total", "elapsed_sec")},
                      indent=2))
+    mismatches = summary.get("size_mismatches") or []
+    if args.fail_on_size_mismatch and mismatches:
+        print(f"error: {len(mismatches)} size mismatch(es):", file=sys.stderr)
+        for m in mismatches:
+            print(f"  {m['name']}: expected={m['expected_size']} delta={m['size_delta_px']}",
+                  file=sys.stderr)
+        return 2
     return 0 if summary["ok"] else 1
 
 

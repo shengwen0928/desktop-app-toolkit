@@ -1830,3 +1830,8 @@ overlay 只繪製 `Connected=true` 且 `LastActivityAt > lastHumanInputAt` 的 A
 ## Wave 133
 
 `parity_dashboard.py` 的 `## Multi-Screen Visual Breakdown` 表格新增第 6 欄 `top_hotspot`。每個 `visual_parity.screens` 條目附帶 `top_hotspot` 字串（該畫面 `top_diff_regions` 中 `mad` 最大者，例如 `[245,110,368,219] (mad=60.2)`），無 `top_diff_regions` 時為 `n/a`。
+
+
+## Wave 134
+
+`live_ui_capture.py` 新增 `--fail-on-size-mismatch`（預設關閉）。結果 JSON 新增 `size_mismatches`（所有 `size_match` 為 false 的畫面之 `name`、`expected_size`、`size_delta_px`）。開啟旗標且清單非空時，先寫完 JSON，再把摘要印到 stderr 並以 exit code 2 結束，讓 CI 在擷取當下擋下對話框尺寸漂移。
