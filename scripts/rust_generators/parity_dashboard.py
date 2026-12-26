@@ -384,7 +384,30 @@ def _extract_stubs(data: Dict[str, Any]) -> Dict[str, Any]:
         v = data.get(key)
         if isinstance(v, int) and not isinstance(v, bool):
             out[key] = v
+    out.update(_extract_stubs_domains(data))
     return out
+
+
+def _extract_stubs_domains(data: Dict[str, Any]) -> Dict[str, Any]:
+    """Carry forward compact per-domain backlog rows (dict or list form), if present."""
+    db = data.get("domain_breakdown")
+    if isinstance(db, dict):
+        items = [(str(k), v) for k, v in db.items()]
+    elif isinstance(db, list):
+        items = [(str(v.get("domain")), v) for v in db if isinstance(v, dict) and v.get("domain") is not None]
+    else:
+        return {}
+    keys = ("local_hard_stubs", "external_service_stubs", "honest_partials", "total")
+    rows = []
+    for dom, v in items:
+        if not isinstance(v, dict):
+            continue
+        row: Dict[str, Any] = {"domain": dom}
+        for k in keys:
+            n = v.get(k, 0)
+            row[k] = n if isinstance(n, int) and not isinstance(n, bool) else 0
+        rows.append(row)
+    return {"domain_breakdown": rows} if rows else {}
 
 
 def _opt_int(data: Dict[str, Any], key: str, label: str, default: int = 0) -> int:
@@ -1048,6 +1071,18 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
             f"no_role={a['missing_role_interactive']}, dup_ids={a['duplicate_ids']}, "
             f"degenerate={a['degenerate_rects']}, offscreen={a['out_of_viewport']}) |"
         )
+    if "engine_stubs" in sec and sec["engine_stubs"].get("domain_breakdown"):
+        lines.append("")
+        lines.append("### Engine Backlog by Domain")
+        lines.append("")
+        lines.append("| Domain | Local hard stubs | External-service stubs | Honest partials | Total |")
+        lines.append("|---|---:|---:|---:|---:|")
+        for r in sec["engine_stubs"]["domain_breakdown"]:
+            lines.append(
+                f"| {_escape_md_cell(r['domain'])} | {r['local_hard_stubs']} | {r['external_service_stubs']} "
+                f"| {r['honest_partials']} | {r['total']} |"
+            )
+        lines.append("")
     action_lines: List[str] = []
     if "visual_parity" in sec and (
         sec["visual_parity"]["rgb_similarity_pct"] < 99.0 or sec["visual_parity"]["pixel_match_within_tol_pct"] < 95.0

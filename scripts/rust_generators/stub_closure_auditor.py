@@ -65,7 +65,9 @@ def classify_blocker_scope(text: str) -> str:
 # Functional domains: (domain, path-keywords, message-keywords). Path keywords are
 # checked first (first match wins); message keywords are the fallback.
 DOMAIN_RULES = [
-    ("ucs_3d", ("ucs", "walk3d", "quickview"), ("ucs", "world coordinate")),
+    ("analysis_geometry", ("analysis",), ("curvature", "draft angle", "zebra")),
+    ("render_visual", ("quickview",), ("qvdrawing", "qvlayout", "newshot", "navsmotion", "allplay", "sequenceplay")),
+    ("ucs_3d", ("ucs", "walk3d"), ("ucs", "world coordinate")),
     ("exchange_import", ("exchange", "dgn", "pdfimport", "import", "export"), ("import", "export", "dgn", "pdf", "step", "iges", "sat ", "fbx")),
     ("blocks_refedit", ("block", "refedit", "xref", "dynblock", "groups"), ("block", "refedit", "xref", "attribute")),
     ("surface_mesh", ("surface", "mesh", "cvspline", "polysolid"), ("surface", "mesh", "nurbs", "loft")),
