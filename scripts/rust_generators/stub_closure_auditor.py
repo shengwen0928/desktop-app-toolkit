@@ -62,6 +62,86 @@ def classify_blocker_scope(text: str) -> str:
     return "external_service" if EXTERNAL_SERVICE_RE.search(text) else "local_implementable"
 
 
+# Functional domains: (domain, path-keywords, message-keywords). Path keywords are
+# checked first (first match wins); message keywords are the fallback.
+DOMAIN_RULES = [
+    ("ucs_3d", ("ucs", "walk3d", "quickview"), ("ucs", "world coordinate")),
+    ("exchange_import", ("exchange", "dgn", "pdfimport", "import", "export"), ("import", "export", "dgn", "pdf", "step", "iges", "sat ", "fbx")),
+    ("blocks_refedit", ("block", "refedit", "xref", "dynblock", "groups"), ("block", "refedit", "xref", "attribute")),
+    ("surface_mesh", ("surface", "mesh", "cvspline", "polysolid"), ("surface", "mesh", "nurbs", "loft")),
+    ("3d_modeling", ("modeling3d", "section", "flatshot", "print3d", "solid"), ("solid", "extrude", "revolve", "sweep", "boolean", "3d")),
+    ("render_visual", ("render", "lighting", "materials", "viewstyle", "graphics_nav", "view"), ("render", "shade", "light", "material", "visual style", "viewport")),
+    ("plotting_layout", ("plot", "layout", "publish", "sheet"), ("plot", "layout", "publish", "sheet set", "paper")),
+    ("database_standards", ("dbconnect", "standards", "audit", "dimstyle", "table", "options", "settings"), ("database", "standard", "dbconnect", "sql", "odbc", "audit")),
+]
+
+
+def classify_domain(file: str, text: str) -> str:
+    """Map a finding's file path and message to a generic functional domain."""
+    low_file = file.lower()
+    for domain, path_kw, _ in DOMAIN_RULES:
+        if any(k in low_file for k in path_kw):
+            return domain
+    low_text = text.lower()
+    for domain, _, msg_kw in DOMAIN_RULES:
+        if any(k in low_text for k in msg_kw):
+            return domain
+    return "other"
+
+
+def build_domain_breakdown(
+    findings: List[Dict[str, Any]], partials: List[Dict[str, Any]]
+) -> Dict[str, Any]:
+    """Per-domain counts and function lists, sorted by total descending."""
+    rows: Dict[str, Dict[str, Any]] = {}
+
+    def row(domain: str) -> Dict[str, Any]:
+        return rows.setdefault(
+            domain,
+            {"local_hard_stubs": 0, "external_service_stubs": 0, "honest_partials": 0, "total": 0, "items": []},
+        )
+
+    for it in findings:
+        r = row(classify_domain(it["file"], it["snippet"]))
+        key = "external_service_stubs" if it.get("blocker_scope") == "external_service" else "local_hard_stubs"
+        r[key] += 1
+        r["items"].append({"type": "hard_stub", "file": it["file"], "line": it["line"], "function": it["function"]})
+    for it in partials:
+        r = row(classify_domain(it["file"], it["snippet"]))
+        r["honest_partials"] += 1
+        r["items"].append({"type": "honest_partial", "file": it["file"], "line": it["line"], "function": it["function"]})
+    for r in rows.values():
+        r["total"] = r["local_hard_stubs"] + r["external_service_stubs"] + r["honest_partials"]
+    ordered = sorted(rows.items(), key=lambda kv: (-kv[1]["total"], kv[0]))
+    return dict(ordered)
+
+
+def render_markdown(report: Dict[str, Any]) -> str:
+    lines = [
+        "# Stub Closure Report",
+        "",
+        f"- Total hard stubs: {report['total_stubs']} "
+        f"(local {report['local_implementable_stubs_count']}, external {report['external_service_stubs_count']})",
+        f"- Honest partials: {report.get('partial_impl_count', 0)}",
+        "",
+        "## Domain Backlog Summary",
+        "",
+        "| Domain | Local hard stubs | External-service stubs | Honest partials | Total |",
+        "|---|---:|---:|---:|---:|",
+    ]
+    for dom, r in report["domain_breakdown"].items():
+        lines.append(
+            f"| {dom} | {r['local_hard_stubs']} | {r['external_service_stubs']} | {r['honest_partials']} | {r['total']} |"
+        )
+    lines += ["", "## Findings by Domain (file:line fn)", ""]
+    for dom, r in report["domain_breakdown"].items():
+        lines.append(f"### {dom} ({r['total']})")
+        for it in r["items"]:
+            lines.append(f"- [{it['type']}] `{it['file']}:{it['line']}` `fn {it['function']}`")
+        lines.append("")
+    return "\n".join(lines) + "\n"
+
+
 FN_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)")
 CODE_EXTS = {".rs", ".py", ".ts", ".tsx", ".js", ".cpp", ".cc", ".c", ".h", ".hpp", ".cs"}
 
@@ -240,13 +320,15 @@ def main(argv: List[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Audit unimplemented stubs and placeholders across a codebase."
     )
-    parser.add_argument("--source-dir", required=True, help="Root directory or file to scan.")
+    parser.add_argument("--source-dir", "--cmd-dir", dest="source_dir", required=True, help="Root directory or file to scan.")
+    parser.add_argument("--group-by-domain", action="store_true", help="Accepted for clarity; domain_breakdown is always emitted.")
+    parser.add_argument("--out-md", default="", help="Optional Markdown report output path (Domain Backlog Summary).")
     parser.add_argument("--include-tests", action="store_true", help="Include test modules/files in scan.")
     parser.add_argument("--exclude-dirs", nargs="*", default=[], help="Directory names to skip (e.g. parity_generated vendor).")
     parser.add_argument("--baseline", default="", help="Optional previous JSON report to compute closure delta.")
     parser.add_argument("--emit-action-plan", action="store_true", help="Include per-file module action plan in the JSON report.")
     parser.add_argument("--fail-on-regression", action="store_true", help="Exit 1 if total_stubs increases compared to --baseline.")
-    parser.add_argument("--output-report", default="", help="Optional JSON report output path.")
+    parser.add_argument("--output-report", "--out-json", dest="output_report", default="", help="Optional JSON report output path.")
     parser.add_argument("--no-partial", action="store_true", help="Disable honest partial-implementation tracking.")
     args = parser.parse_args(argv)
 
@@ -290,6 +372,11 @@ def main(argv: List[str] | None = None) -> int:
         report["partial_by_kind"] = dict(sorted(partial_by_kind.items()))
         report["partial_top_files"] = [{"file": k, "count": v} for k, v in partial_by_file.most_common(10)]
         report["partial_findings"] = partials
+    report["domain_breakdown"] = build_domain_breakdown(findings, [] if args.no_partial else partials)
+    if args.out_md:
+        md = Path(args.out_md)
+        md.parent.mkdir(parents=True, exist_ok=True)
+        md.write_text(render_markdown(report), encoding="utf-8")
     if args.emit_action_plan:
         report["stubs_by_module"] = build_action_plan(findings)
 
