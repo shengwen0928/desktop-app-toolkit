@@ -1171,6 +1171,9 @@ def _gap_summary(dim: str, s: Dict[str, Any]) -> str:
     return "below 100%"
 
 
+_PERFECT_PCT = 99.999
+
+
 def compute_overall_summary(sections: Dict[str, Any]) -> Dict[str, Any]:
     """Average of per-dimension completion scores (each clamped to [0, 100]) over measured dimensions."""
     scores: Dict[str, float] = {}
@@ -1184,13 +1187,20 @@ def compute_overall_summary(sections: Dict[str, Any]) -> Dict[str, Any]:
             continue
         score = round(_clamp_pct(raw), 2)
         scores[dim] = score
-        if score < 100.0:
-            gaps.append({"dimension": dim, "score_pct": score, "gap_summary": _gap_summary(dim, sec)})
-    gaps.sort(key=lambda g: (g["score_pct"], g["dimension"]))
+        if score < _PERFECT_PCT:
+            gaps.append({
+                "dimension": dim,
+                "score_pct": score,
+                "gap_to_100": round(100.0 - score, 2),
+                "gap_summary": _gap_summary(dim, sec),
+            })
+    gaps.sort(key=lambda g: (-g["gap_to_100"], g["dimension"]))
     measured = len(scores)
     return {
         "dimensions_measured": measured,
-        "dimensions_at_100_pct": sum(1 for v in scores.values() if v >= 100.0),
+        "dimensions_at_100_pct": sum(1 for v in scores.values() if v >= _PERFECT_PCT),
+        "perfect_dimensions_count": sum(1 for v in scores.values() if v >= _PERFECT_PCT),
+        "total_dimensions_count": measured,
         "overall_parity_pct": round(sum(scores.values()) / measured, 2) if measured else 0.0,
         "dimension_scores": scores,
         "remaining_gaps": gaps,
@@ -1355,6 +1365,15 @@ def _primary_button_alignment_counts(screens: Any) -> Tuple[int, int]:
 def _key_health_lines(dashboard: Dict[str, Any]) -> List[str]:
     """Compact Key Health Indicators; each line appears only when its data exists."""
     out: List[str] = []
+    ovs = dashboard.get("overall_summary")
+    if isinstance(ovs, dict) and ovs.get("total_dimensions_count"):
+        rem = ", ".join(
+            f"{g['dimension']} (-{g['gap_to_100']:.2f}%)" for g in ovs.get("remaining_gaps") or []
+        )
+        out.append(
+            f"- Perfect Dimensions: {ovs['perfect_dimensions_count']}/{ovs['total_dimensions_count']}"
+            f" (remaining gaps: {rem or 'none'})"
+        )
     sec = dashboard.get("sections") or {}
     vp = sec.get("visual_parity") if isinstance(sec, dict) else None
     if isinstance(vp, dict) and vp.get("mode") == "batch" and vp.get("screen_count"):
