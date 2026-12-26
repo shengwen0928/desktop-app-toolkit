@@ -1811,3 +1811,8 @@ overlay 只繪製 `Connected=true` 且 `LastActivityAt > lastHumanInputAt` 的 A
 ## Wave 129
 
 `diff_gallery.md` 每個畫面段落新增 `Pixel match`、`Edge similarity` 兩項百分比，並在該畫面有最差區域時加上 `Worst zone: <zone> (<pct>%)`；仍維持純相對檔名與依 RGB 相似度由低到高排序。
+
+
+## Wave 130
+
+視覺稽核新增通用網格熱區定位 `compute_top_diff_regions(ref_arr, cand_arr, grid=4, top_k=3)`（僅 numpy 路徑）：將影像切成 grid×grid 子格，計算每格平均絕對 RGB 差異 `mad` 與超出容差像素比例 `over_tol_pct`，回傳 mad 最高的前 top_k 個 `{grid_cell, bbox, mad, over_tol_pct}`。單畫面結果寫入 `top_diff_regions`（無 numpy 則略過），批次 `per_screen` 保留前 2 個，`diff_gallery.md` 每個畫面附 `- Top hotspot: bbox=[x1,y1,x2,y2] (mad=...)`。

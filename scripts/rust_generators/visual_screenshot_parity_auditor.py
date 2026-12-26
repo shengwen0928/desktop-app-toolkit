@@ -124,6 +124,36 @@ def compute_np(ref: "Image.Image", cand: "Image.Image", zones):
     return mad, match, edge, zr
 
 
+def compute_top_diff_regions(ref_arr, cand_arr, grid: int = 4, top_k: int = 3,
+                             tolerance: int = TOL) -> List[Dict[str, Any]]:
+    """Split the image into grid x grid cells; return the top_k cells by mean abs RGB diff (numpy only)."""
+    if np is None:
+        return []
+    r = np.asarray(ref_arr, dtype="int16")
+    c = np.asarray(cand_arr, dtype="int16")
+    if r.ndim != 3 or r.shape != c.shape or grid < 1:
+        return []
+    h, w = r.shape[:2]
+    diff = np.abs(r - c)
+    ys = [int(round(i * h / grid)) for i in range(grid + 1)]
+    xs = [int(round(i * w / grid)) for i in range(grid + 1)]
+    cells: List[Dict[str, Any]] = []
+    for row in range(grid):
+        for col in range(grid):
+            y1, y2, x1, x2 = ys[row], ys[row + 1], xs[col], xs[col + 1]
+            if y2 <= y1 or x2 <= x1:
+                continue
+            d = diff[y1:y2, x1:x2]
+            cells.append({
+                "grid_cell": [row, col],
+                "bbox": [x1, y1, x2, y2],
+                "mad": round(float(d.mean()), 4),
+                "over_tol_pct": round(float((d.max(axis=2) > tolerance).mean() * 100.0), 4),
+            })
+    cells.sort(key=lambda x: x["mad"], reverse=True)
+    return cells[:max(0, top_k)]
+
+
 def compute_pil(ref, cand, zones):
     w, h = ref.size
 
@@ -479,6 +509,8 @@ def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
         extra["hotspot_border_margin"] = hotspot_border_margin
     if profile_zones:
         extra["zone_profiles"] = profile_zone_pixels(ref, cand_cmp, zones, profile_zones, tolerance)
+    if np is not None:
+        extra["top_diff_regions"] = compute_top_diff_regions(ref, cand_cmp, tolerance=tolerance)
     return {
         **extra,
         "window_frame_diagnostics": window_frame_diagnostics(ref, cand_cmp, tolerance),
@@ -1068,6 +1100,7 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
                 "worst_zone": wz,
                 "alignment_suggestions": rep["alignment_suggestions"],
                 "top_hotspots": rep["top_hotspots"][:3],
+                **({"top_diff_regions": rep["top_diff_regions"][:2]} if rep.get("top_diff_regions") else {}),
                 **({"diff_image": diff_path} if diff_path else {}),
             })
         except Exception as exc:  # noqa: BLE001
@@ -1105,6 +1138,9 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
                 wzone = s.get("worst_zone")
                 if wzone:
                     entry.append(f"- Worst zone: {wzone['zone']} ({wzone['rgb_similarity_pct']}%)")
+                tdr = s.get("top_diff_regions")
+                if tdr:
+                    entry.append(f"- Top hotspot: bbox={tdr[0]['bbox']} (mad={tdr[0]['mad']})")
                 entry += [f"- Size: {size_state}", "",
                           f"![{s['screen_id']}]({fname})", ""]
                 lines += entry
