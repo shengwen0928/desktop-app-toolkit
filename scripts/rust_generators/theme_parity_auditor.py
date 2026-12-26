@@ -196,6 +196,35 @@ def contrast_ratio(fg: RGBA, bg: RGBA) -> float:
     return (hi + 0.05) / (lo + 0.05)
 
 
+def suggest_min_shift(fg: RGBA, bg: RGBA, min_ratio: float, margin: float = 0.1) -> Tuple[str, float]:
+    """Minimal-shift opaque fg that reaches ``min_ratio + margin`` against ``bg``.
+
+    Binary-searches a linear blend of ``fg`` toward white (bg luminance < 0.5) or black
+    (otherwise), evaluating the 8-bit rounded colour so the reported ratio is exact.
+    If even the pure target colour falls short, that extreme is returned.
+    """
+    bg_o = composite(bg, (0, 0, 0, 255)) if bg[3] < 255 else bg
+    fg_o = composite(fg, bg_o) if fg[3] < 255 else fg
+    target = 255 if relative_luminance(bg_o) < 0.5 else 0
+    goal = min_ratio + margin
+
+    def at(t: float) -> RGBA:
+        return tuple(round(fg_o[i] + (target - fg_o[i]) * t) for i in range(3)) + (255,)  # type: ignore[return-value]
+
+    if contrast_ratio(at(1.0), bg_o) < goal:
+        best = at(1.0)
+    else:
+        lo, hi = 0.0, 1.0
+        for _ in range(40):
+            mid = (lo + hi) / 2
+            if contrast_ratio(at(mid), bg_o) >= goal:
+                hi = mid
+            else:
+                lo = mid
+        best = at(hi)
+    return _hex(best), round(contrast_ratio(best, bg_o), 2)
+
+
 def _pick(cols: Dict[str, RGBA], role: str) -> Optional[Tuple[str, RGBA]]:
     for cand in ROLES.get(role, [role]):
         if cand in cols:
@@ -220,12 +249,15 @@ def audit(src_text: str, min_text: float, min_ctrl: float) -> Dict[str, Any]:
                 continue
             ratio = contrast_ratio(fg[1], bg[1])
             need = min_text if kind == "text" else min_ctrl
-            checks.append({
+            entry = {
                 "theme": t, "pair": label, "kind": kind,
                 "fg_token": fg[0], "bg_token": bg[0],
                 "fg": _hex(fg[1]), "bg": _hex(bg[1]),
                 "ratio": round(ratio, 2), "required": need, "pass": ratio + 1e-9 >= need,
-            })
+            }
+            if not entry["pass"]:
+                entry["suggested_fg_hex"], entry["suggested_ratio"] = suggest_min_shift(fg[1], bg[1], need)
+            checks.append(entry)
 
     asym: List[Dict[str, Any]] = []
     sym_pct = 100.0
@@ -272,12 +304,33 @@ def audit(src_text: str, min_text: float, min_ctrl: float) -> Dict[str, Any]:
     }
 
 
+def render_markdown(report: Dict[str, Any]) -> str:
+    sm = report["summary"]
+    lines = ["# Theme Parity & WCAG Contrast Report", "",
+             f"- Themes: {', '.join(sm['themes_detected'])}",
+             f"- Symmetry: {sm['theme_symmetry_pct']}%",
+             f"- Contrast: {sm['contrast_pairs_passed']}/{sm['contrast_pairs_checked']} passed "
+             f"({sm['contrast_pass_pct']}%), {sm['failing_pairs_count']} failing", ""]
+    lines += ["## Suggested Minimal Fixes", ""]
+    fails = report["failing_pairs"]
+    if not fails:
+        lines.append("None - all checked pairs pass.")
+    else:
+        lines += ["| Theme | Pair | fg token | bg | Current | Ratio | Need | Suggested fg | New ratio |",
+                  "|---|---|---|---|---|---|---|---|---|"]
+        for c in fails:
+            lines.append(f"| {c['theme']} | {c['pair']} | {c['fg_token']} | {c['bg']} | {c['fg']} | "
+                         f"{c['ratio']} | {c['required']} | {c['suggested_fg_hex']} | {c['suggested_ratio']} |")
+    return "\n".join(lines) + "\n"
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(description="Generic Theme Colour & Accessibility-Contrast Auditor.")
     p.add_argument("--source-file", required=True, help="Rust theme source file to audit.")
     p.add_argument("--min-text-contrast", type=float, default=4.5, help="Minimum text contrast ratio (default 4.5).")
     p.add_argument("--min-control-contrast", type=float, default=3.0, help="Minimum control contrast ratio (default 3.0).")
     p.add_argument("--output-report", required=True, help="Path of the JSON report to write.")
+    p.add_argument("--output-md", help="Optional path of a Markdown report with the Suggested Minimal Fixes table.")
     args = p.parse_args(argv)
 
     src = Path(args.source_file)
@@ -293,6 +346,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     out = Path(args.output_report)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    if args.output_md:
+        md = Path(args.output_md)
+        md.parent.mkdir(parents=True, exist_ok=True)
+        md.write_text(render_markdown(report), encoding="utf-8")
     print(json.dumps(report["summary"], indent=2, ensure_ascii=False))
     return 0
 
