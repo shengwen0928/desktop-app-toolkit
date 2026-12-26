@@ -1725,3 +1725,7 @@ overlay 只繪製 `Connected=true` 且 `LastActivityAt > lastHumanInputAt` 的 A
 ## Wave 112：多畫面 batch 與單畫面 baseline 的公平比對
 
 - `parity_dashboard.py`（Wave 112）：batch 視覺報告的 `visual_parity` 新增 `main_screen_score_pct`（及 `main_screen_pixel_match_within_tol_pct`／`main_screen_edge_similarity_pct`、`main_screen_name`）與 `batch_screen_count`。與 baseline 的畫面數不同時，於該維度註記 `comparison_mode`（`batch_vs_single` 或 `batch_count_changed`）與 `baseline_screen_count`，回歸判定改以主畫面分數比對，不再把含對話框的 batch 平均誤判為單一主畫面回歸；實際平均分數仍如實顯示。
+
+## Wave 113
+
+`live_ui_capture.py` 的 screenshot 步驟新增選填 `"auto_trim_border": true`（搭配 `crop_to_new_elements_from`）：以 a11y 差異 bbox 加擴大的搜尋邊界（`crop_pad` 與 `trim_search_pad`，預設 48px 取較大者）作為初始區域，再與 baseline 步驟已存的 PNG 逐像素比對（`max(|ΔR|,|ΔG|,|ΔB|) > trim_diff_threshold`，預設 8），裁切到差異像素的精確外接矩形。baseline PNG 缺失、尺寸不同或無差異時安全退回原 a11y bbox + `crop_pad` 裁切。結果記錄 `auto_trimmed` 與最終 `crop_box`。

@@ -280,6 +280,7 @@ def apply_new_elements_crop(step: Dict[str, Any], rec: Dict[str, Any], a11y_res:
     """Crop to the padded bbox of elements absent from the `crop_to_new_elements_from` step."""
     base_name = str(step["crop_to_new_elements_from"])
     base_ids = (state or {}).get("a11y_ids", {}).get(base_name)
+    # a11y_ids are recorded per named step; png_paths lets auto_trim_border diff pixels
     if base_ids is None:
         rec["crop_error"] = f"no a11y baseline recorded for step {base_name!r}"
         return
@@ -312,6 +313,10 @@ def apply_new_elements_crop(step: Dict[str, Any], rec: Dict[str, Any], a11y_res:
         return
     pl, pt, pr, pb = (list(step.get("crop_pad", [12, 32, 12, 12])) + [0, 0, 0, 0])[:4]
     scale = float(step.get("crop_scale", 1.0))
+    auto_trim = bool(step.get("auto_trim_border"))
+    if auto_trim:  # widen the search region so the true window frame is inside it
+        pad_min = int(step.get("trim_search_pad", 48))
+        pl, pt, pr, pb = max(pl, pad_min), max(pt, pad_min), max(pr, pad_min), max(pb, pad_min)
     with Image.open(src) as img:
         img.load()
         iw, ih = img.size
@@ -321,10 +326,55 @@ def apply_new_elements_crop(step: Dict[str, Any], rec: Dict[str, Any], a11y_res:
         if x1 <= x0 or y1 <= y0:
             rec["crop_error"] = f"empty crop box {[x0, y0, x1, y1]} for image {iw}x{ih}"
             return
+        rec["auto_trimmed"] = False
+        if auto_trim:
+            base_png = (state or {}).get("png_paths", {}).get(base_name)
+            tb = trim_box_by_baseline(img, base_png, (x0, y0, x1, y1),
+                                      int(step.get("trim_diff_threshold", 8)))
+            if tb is not None:
+                x0, y0, x1, y1 = tb
+                rec["auto_trimmed"] = True
+            else:
+                # safe fallback: the plain a11y bbox + the step's own crop_pad
+                spl, spt, spr, spb = (list(step.get("crop_pad", [12, 32, 12, 12]))
+                                      + [0, 0, 0, 0])[:4]
+                x0, y0 = max(0, int(box[0] * scale - spl)), max(0, int(box[1] * scale - spt))
+                x1 = min(iw, int(round(box[2] * scale + spr)))
+                y1 = min(ih, int(round(box[3] * scale + spb)))
+                if x1 <= x0 or y1 <= y0:
+                    rec["crop_error"] = f"empty crop box {[x0, y0, x1, y1]} for image {iw}x{ih}"
+                    return
         cropped = img.crop((x0, y0, x1, y1))
     cropped.save(src, format="PNG")
     rec["cropped_bbox"] = [x0, y0, x1, y1]
+    rec["crop_box"] = [x0, y0, x1, y1]
     rec["cropped_size"] = [x1 - x0, y1 - y0]
+
+
+def trim_box_by_baseline(img: Any, base_png: Optional[str], region: tuple,
+                         threshold: int) -> Optional[tuple]:
+    """Exact bbox (x0, y0, x1, y1; max exclusive) of pixels inside `region` that differ from the
+    baseline PNG by more than `threshold`; None if baseline is unusable, size differs or no diff."""
+    if not base_png or not Path(base_png).is_file():
+        return None
+    try:
+        from PIL import Image, ImageChops
+        with Image.open(base_png) as b:
+            b.load()
+            if b.size != img.size:
+                return None
+            x0, y0, x1, y1 = region
+            diff = ImageChops.difference(img.convert("RGB").crop(region),
+                                         b.convert("RGB").crop(region))
+            r, g, bl = diff.split()
+            mx = ImageChops.lighter(ImageChops.lighter(r, g), bl)
+            mask = mx.point(lambda v: 255 if v > threshold else 0)
+            bb = mask.getbbox()
+    except Exception:  # noqa: BLE001 - any failure falls back to the a11y crop
+        return None
+    if bb is None:
+        return None
+    return x0 + bb[0], y0 + bb[1], x0 + bb[2], y0 + bb[3]
 
 
 def _png_size(path: Path) -> Optional[List[int]]:
@@ -618,6 +668,9 @@ def run_step(ch: Optional[Channel], step: Dict[str, Any], port: int,
                 apply_crop(ch, step, rec, port, a11y_res)
             elif rec.get("ok") and step.get("crop_to_new_elements_from"):
                 apply_new_elements_crop(step, rec, a11y_res, state)
+            if rec.get("ok") and rec.get("out_png") and step.get("name") and state is not None:
+                # recorded after cropping so a later diff compares same-sized images
+                state.setdefault("png_paths", {})[step["name"]] = rec["out_png"]
         else:
             rec["ok"] = False
             rec["error"] = f"unknown action: {action!r}"
