@@ -70,6 +70,9 @@ UI_ENTRY_RE = re.compile(
 CONSUSE_BODY_RE = re.compile(r"\b(?:item|items|activate|find_command|run)\s*\(")
 
 
+NOOP_IDS = {"ui.noop", "noop"}
+
+
 def read_clean(path: Path) -> str:
     return strip_cfg_test_blocks(strip_rust_comments(path.read_text(encoding="utf-8", errors="replace")))
 
@@ -351,6 +354,13 @@ def audit(
         if u["kind"] is None:
             unresolved.append({"id": low, "file": u["first"].rsplit(":", 1)[0], "line": int(u["first"].rsplit(":", 1)[1]), "via": u["via"], "sites": u["sites"][:5]})
 
+    # Idle placeholder invocations (buttons not yet wired to a real feature).
+    noop_invocations = [
+        {"file": inv["file"], "line": inv["line"], "command": inv["id"]}
+        for inv in invocations
+        if inv["id"].lower() in NOOP_IDS
+    ]
+
     total = len(unique)
     res_n = total - len(unresolved)
     kinds: Dict[str, int] = {}
@@ -413,6 +423,8 @@ def audit(
         "menu_command_resolution_pct": round(res_n / total * 100.0, 2) if total else 0.0,
         "resolved_by_kind": dict(sorted(kinds.items())),
         "unresolved_commands": unresolved,
+        "noop_invocations_count": len(noop_invocations),
+        "noop_invocations": noop_invocations,
         "own_shortcuts_total": sum(len(v) for v in ours.values()),
         "own_shortcut_combos_total": len(ours),
         "own_shortcut_conflicts": {c: v for c, v in sorted(ours.items()) if len(v) > 1 and c not in wrapper_combos},
@@ -453,6 +465,10 @@ def to_markdown(r: Dict[str, Any]) -> str:
         f"- Invocation sites: {r['menu_invocation_sites']}; engine commands: {r['engine_commands_total']}; UI commands: {r['ui_commands_total']}",
         f"- Resolved by kind: {r['resolved_by_kind']}",
     ]
+    if r.get("noop_invocations_count", 0) > 0:
+        locs = [f"{n['file']}:{n['line']}" for n in r["noop_invocations"]]
+        shown = ", ".join(locs[:10]) + (f", ... +{len(locs) - 10} more" if len(locs) > 10 else "")
+        lines.append(f"- No-op placeholder invocations: {r['noop_invocations_count']} ({shown})")
     if "accelerators_total" in r:
         lines.append(f"- Accelerators: {r['accelerators_matched']}/{r['accelerators_total']} matched ({r['accelerator_match_pct']}%)")
     lines += ["", "## Unresolved (dead) menu commands", ""]
