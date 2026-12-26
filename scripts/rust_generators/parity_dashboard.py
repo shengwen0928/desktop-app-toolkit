@@ -1230,12 +1230,24 @@ def _extract_control_style(d: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         if isinstance(e, dict) and _i(e.get("legacy_count")) > 0:
             top.append({"file": str(e.get("file", "")), "legacy_count": _i(e.get("legacy_count")), "styled_count": _i(e.get("styled_count"))})
     top.sort(key=lambda e: (-e["legacy_count"], e["file"]))
+    samples: List[str] = []
+    for loc in cs.get("unmigrated_locations") or []:
+        if len(samples) >= 5:
+            break
+        if isinstance(loc, dict) and loc.get("file"):
+            s = f"{loc['file']}:{loc.get('line', '?')}"
+            if loc.get("widget"):
+                s += f" ({loc['widget']})"
+            samples.append(s)
+        elif isinstance(loc, str) and loc.strip():
+            samples.append(loc.strip())
     return {
         "styled_prefix": cs.get("styled_prefix"),
         "styled_count": styled,
         "legacy_count": legacy,
         "consistency_pct": pct,
         "top_files": top[:5],
+        "unmigrated_locations": samples,
     }
 
 
@@ -1908,6 +1920,9 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
                 f"- Control style consistency: {cs_pct_s} (styled={cs_sum.get('styled_count', 0)}, legacy={cs_sum['legacy_count']})"
                 + (f" — top files: {cs_top}" if cs_top else "")
             )
+            cs_locs = ", ".join(f"`{_escape_md_cell(s)}`" for s in cs_sum.get("unmigrated_locations", [])[:5])
+            if cs_locs:
+                action_lines.append(f"  - Remaining legacy controls: {cs_locs}")
         elif cs_sum.get("styled_count", 0) > 0:
             action_lines.append(f"- Control style consistency: 100.00% (styled={cs_sum['styled_count']}, legacy=0)")
     vp_lb = sec.get("visual_parity")
