@@ -14,17 +14,29 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
-from .asset_i18n_sync import (
-    _unescape_rust,
-    audit_ui_keys,
-    collect_ui_keys,
-    is_test_path,
-    load_tsv_keys,
-    strip_cfg_test_blocks,
-)
+if __package__:
+    from .asset_i18n_sync import (
+        _unescape_rust,
+        audit_ui_keys,
+        collect_ui_keys,
+        is_test_path,
+        load_tsv_keys,
+        strip_cfg_test_blocks,
+    )
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from rust_generators.asset_i18n_sync import (
+        _unescape_rust,
+        audit_ui_keys,
+        collect_ui_keys,
+        is_test_path,
+        load_tsv_keys,
+        strip_cfg_test_blocks,
+    )
 
 DEFAULT_LABEL_REGEX = r'\blabel:\s*"((?:[^"\\]|\\.)*)"'
 

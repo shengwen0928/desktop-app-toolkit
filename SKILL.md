@@ -1733,3 +1733,7 @@ overlay 只繪製 `Connected=true` 且 `LastActivityAt > lastHumanInputAt` 的 A
 ## Wave 114
 
 `rust_generators/i18n_parity_auditor.py`（`python -m scripts.rust_generators.i18n_parity_auditor`，重用 `asset_i18n_sync` 的掃描與 TSV 載入）：參數 `--audit-ui-dir`/`--tsv`/`--output-report` 與 `asset-i18n-sync --audit-ui-dir` 相同；新增 `--extra-source-dirs`（可重複或逗號分隔）與 `--label-regex`（預設 `label:\s*"([^"]+)"` 的等價式，需一個捕獲群組），將引擎/後端指令規格的 `label` 也納入待翻譯清單。報告分開回報 `missing_ui_keys` 與 `missing_command_labels`（另有各自計數與 `missing_command_labels_by_file`），`missing_keys_count`/`coverage_pct` 為兩類聯集。未傳 `--extra-source-dirs` 時輸出與舊報告完全相同（schema 與欄位不變）。
+
+## Wave 115
+
+`i18n_parity_auditor.py` 的 `asset_i18n_sync` 匯入新增 fallback（`__package__` 為空時把腳本目錄加入 `sys.path`），同時支援 `python .../i18n_parity_auditor.py` 與 `python -m scripts.rust_generators.i18n_parity_auditor`。`toolkit.py` 新增 `i18n-parity-audit` 子指令，轉發至該稽核器，參數同 Wave 114。

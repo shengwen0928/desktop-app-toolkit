@@ -77,6 +77,7 @@ Routes a single command (`python toolkit.py <subcommand> ...`) across all evolve
   menu-shortcut-parity-auditor -> Generic Menu / Context-Menu Command Resolution & Keyboard Accelerator Parity Auditor.
   visual-parity-auditor -> Generic Visual Screenshot Parity Auditor (global + per-zone RGB/pixel/edge similarity, diff heatmap).
   parity-dashboard -> Generic Real-Target Parity Dashboard Aggregator (combines corpus/alias/sysvar/dialog/stub reports).
+  i18n-parity-audit -> Generic i18n Parity Auditor (UI macro keys + optional command-label sources vs locale TSV).
   pe-rsrc-dialog-batch -> Generic Parallel PE Dialog/DIALOGEX Batch Re-Extractor (full font, style, ex_style, help_id, DLU).
   binary-asset-rust -> Generic Auxiliary Binary & Script Asset (.qm/.woff2/.ttf/.js/.onnx/.mnr/.xls/.xmx) Rust Registry Generator.
   egui-dialog-codegen -> Generic Interactive Dialog Renderer & State Code Generator (UI-backend-agnostic + optional egui adapter).
@@ -171,6 +172,7 @@ ROUTES = {
     "live-ui-capture": ("python_module", "rust_generators.live_ui_capture"),
     "a11y-tree-auditor": ("python_module", "rust_generators.a11y_tree_auditor"),
     "parity-dashboard": ("python_module", "rust_generators.parity_dashboard"),
+    "i18n-parity-audit": ("python_module", "rust_generators.i18n_parity_auditor"),
     "pe-rsrc-dialog-batch": ("python_module", "rust_generators.pe_rsrc_dialog_batch"),
     "binary-asset-rust": ("python_module", "rust_generators.binary_asset_indexer"),
     "egui-dialog-codegen": ("python_module", "rust_generators.egui_dialog_codegen"),
