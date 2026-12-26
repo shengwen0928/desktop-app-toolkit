@@ -266,6 +266,30 @@ def strip_comments(line: str, ext: str, in_block_comment: bool) -> tuple[str, bo
     return "".join(out), in_block_comment
 
 
+PARAMS_CALL_RE = re.compile(r"\.params\s*\(")
+PARAMS_PROXIMITY_LINES = 5
+
+
+def _inherit_adjacent_external_scope(file_findings: List[Dict[str, Any]]) -> None:
+    """A ``.params(...)`` finding within 5 lines of an ``external_service`` finding
+    in the same file and function belongs to the same command declaration, so it
+    inherits ``external_service`` instead of ``local_implementable``."""
+    anchors = [f for f in file_findings if f.get("blocker_scope") == "external_service"]
+    if not anchors:
+        return
+    for item in file_findings:
+        if item.get("blocker_scope") == "external_service":
+            continue
+        if not PARAMS_CALL_RE.search(str(item.get("snippet", ""))):
+            continue
+        if any(
+            a.get("function") == item.get("function")
+            and abs(int(a["line"]) - int(item["line"])) <= PARAMS_PROXIMITY_LINES
+            for a in anchors
+        ):
+            item["blocker_scope"] = "external_service"
+
+
 def scan_directory(source_dir: Path, include_tests: bool, exclude_dirs: List[str]) -> List[Dict[str, Any]]:
     """Hard-stub findings only (backward-compatible API)."""
     return scan_all(source_dir, include_tests, exclude_dirs)[0]
@@ -294,6 +318,7 @@ def scan_all(
             lines = f.read_text(encoding="utf-8", errors="ignore").splitlines()
         except OSError:
             continue
+        file_start = len(findings)
         ext = f.suffix.lower()
         is_python = ext == ".py"
         current_fn = "<module>"
@@ -368,6 +393,7 @@ def scan_all(
                         }
                     )
                     break
+        _inherit_adjacent_external_scope(findings[file_start:])
     return findings, partials
 
 
