@@ -223,6 +223,31 @@ def norm_combo(mods: List[str], key: str) -> str:
     return "+".join(ms + [_KEY_ALIASES.get(k, k)])
 
 
+RUNTIME_SC_RE = re.compile(
+    r'\(\s*sc\s*\(\s*(?P<mods>[^,()]+?)\s*,\s*(?:egui::)?Key::(?P<key>[A-Za-z0-9]+)\s*\)\s*,\s*"(?P<cid>[^"]+)"\s*\)'
+)
+_RUNTIME_MOD_TOKENS = {"CMD": "CTRL", "COMMAND": "CTRL", "CTRL": "CTRL", "SHIFT": "SHIFT", "ALT": "ALT", "NONE": ""}
+
+
+def runtime_mods(expr: str) -> List[str]:
+    """`cmd`, `cmd_shift`, `Modifiers::NONE`, `Modifiers::CTRL | Modifiers::SHIFT` -> ordered modifier names."""
+    out: List[str] = []
+    for part in re.split(r"[|+]", expr):
+        for tok in part.strip().split("::")[-1].split("_"):
+            mapped = _RUNTIME_MOD_TOKENS.get(tok.strip().upper())
+            if mapped and mapped not in out:
+                out.append(mapped)
+    return out
+
+
+def runtime_key(name: str) -> Optional[str]:
+    """egui `Key::` variant -> key name (`Num0` -> `0`, `F2` -> `F2`, `Tab` -> `TAB`)."""
+    m = re.fullmatch(r"Num([0-9])", name)
+    if m:
+        return m.group(1)
+    return name.upper() if name else None
+
+
 def norm_registry_shortcut(sc: str) -> Optional[str]:
     parts = [p for p in sc.replace(" ", "").split("+") if p]
     if sc.endswith("++"):
@@ -329,11 +354,30 @@ def audit(
     ours_detail: Dict[str, List[Dict[str, str]]] = {}
     sources = [(c, s, "engine", engine_locs.get(c, "")) for c, s in engine_keys.items()]
     sources += [(c, s, "ui", ui_locs.get(c, "")) for c, s in ui_cmds.items() if s]
+    seen_pairs: Set[Tuple[str, str]] = set()
+
+    def record(combo: str, cid: str, sc: str, origin: str, loc: str) -> None:
+        pair = (combo, cid.lower())
+        if pair in seen_pairs:
+            return
+        seen_pairs.add(pair)
+        ours.setdefault(combo, []).append(cid)
+        ours_detail.setdefault(combo, []).append({"command": cid, "shortcut": sc, "origin": origin, "source": loc})
+
     for cid, sc, origin, loc in sources:
         combo = norm_registry_shortcut(sc)
         if combo:
-            ours.setdefault(combo, []).append(cid)
-            ours_detail.setdefault(combo, []).append({"command": cid, "shortcut": sc, "origin": origin, "source": loc})
+            record(combo, cid, sc, origin, loc)
+    # Runtime `(sc(<mods>, Key::X), "cmd_id")` KeyboardShortcut table entries.
+    for f in menu_files:
+        clean = read_clean(f)
+        for m in RUNTIME_SC_RE.finditer(clean):
+            mods = runtime_mods(m.group("mods"))
+            key = runtime_key(m.group("key"))
+            if key is None:
+                continue
+            combo = norm_combo(mods, key)
+            record(combo, m.group("cid"), "+".join(mods + [key]), "runtime", f"{f.name}:{line_of(clean, m.start())}")
 
     def canonical_base(cmd_id: str) -> str:
         return (cmd_id[3:] if cmd_id.lower().startswith("ui.") else cmd_id).lower()
