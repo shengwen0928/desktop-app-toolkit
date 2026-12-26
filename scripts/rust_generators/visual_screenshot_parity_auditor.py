@@ -469,6 +469,155 @@ def hotspot_rows(spots: List[Dict[str, Any]]) -> List[str]:
     return L
 
 
+DELTA_EPS = 5e-5  # deltas are rounded to 4 decimals; anything below counts as unchanged
+# (delta key, source key, higher_is_better)
+_DELTA_METRICS = [
+    ("delta_rgb_similarity_pct", "rgb_similarity_pct", True),
+    ("delta_pixel_match_within_tol_pct", "pixel_match_within_tol_pct", True),
+    ("delta_edge_similarity_pct", "edge_similarity_pct", True),
+    ("delta_mean_abs_diff", "mean_abs_rgb_diff", False),
+]
+
+
+def _top1_energy(r: Dict[str, Any]) -> Optional[float]:
+    spots = r.get("top_hotspots") or []
+    return float(spots[0]["diff_energy"]) if spots and "diff_energy" in spots[0] else None
+
+
+def _metric_delta(cur: Dict[str, Any], base: Dict[str, Any], with_edge: bool = True,
+                  with_hotspot: bool = False) -> Dict[str, Any]:
+    """cur - base for the shared metrics; a metric missing on either side is omitted."""
+    out: Dict[str, Any] = {}
+    verdicts: List[str] = []
+    for dkey, skey, higher_better in _DELTA_METRICS:
+        if dkey == "delta_edge_similarity_pct" and not with_edge:
+            continue
+        if cur.get(skey) is None or base.get(skey) is None:
+            continue
+        d = round(float(cur[skey]) - float(base[skey]), 4)
+        out[dkey] = d
+        if abs(d) >= DELTA_EPS:
+            verdicts.append("improved" if (d > 0) == higher_better else "regressed")
+    if with_hotspot:
+        c, b = _top1_energy(cur), _top1_energy(base)
+        if c is not None and b is not None:
+            d = round(c - b, 4)
+            out["delta_top1_hotspot_energy"] = d
+            if abs(d) >= DELTA_EPS:
+                verdicts.append("improved" if d < 0 else "regressed")
+    if "regressed" in verdicts and "improved" in verdicts:
+        out["verdict"] = "mixed"
+    elif "regressed" in verdicts:
+        out["verdict"] = "regressed"
+    elif "improved" in verdicts:
+        out["verdict"] = "improved"
+    else:
+        out["verdict"] = "unchanged"
+    return out
+
+
+def load_baseline(path: str) -> Dict[str, Any]:
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("baseline report must be a JSON object")
+    return data
+
+
+def apply_baseline_single(report: Dict[str, Any], base: Dict[str, Any]) -> None:
+    """Attach delta_vs_baseline (overall + per zone) to a single-pair report."""
+    if base.get("mode") == "batch":
+        raise ValueError("baseline is a batch report but this run is a single pair; use --pairs-json")
+    d = _metric_delta(report, base, with_hotspot=True)
+    zones: Dict[str, Any] = {}
+    for k, z in (report.get("zones") or {}).items():
+        bz = (base.get("zones") or {}).get(k)
+        if bz:
+            zones[k] = _metric_delta(z, bz, with_edge=False)
+    d["zones"] = zones
+    report["delta_vs_baseline"] = d
+
+
+def apply_baseline_batch(report: Dict[str, Any], base: Dict[str, Any]) -> None:
+    """Attach per-screen (+ per-zone for cad_main) and summary delta_vs_baseline to a batch report."""
+    if base.get("mode") != "batch":
+        raise ValueError("baseline is not a batch report; use a report produced with --pairs-json")
+    base_screens = {s.get("name"): s for s in base.get("screens", [])}
+    matched, missing = 0, []
+    agg: Dict[str, List[float]] = {}
+    verdicts: Dict[str, int] = {}
+    for sc in report["screens"]:
+        bs = base_screens.get(sc["name"])
+        if bs is None:
+            missing.append(sc["name"])
+            sc["delta_vs_baseline"] = None
+            continue
+        matched += 1
+        d = _metric_delta(sc, bs, with_hotspot=True)
+        zd: Dict[str, Any] = {}
+        if sc.get("zones_mode") == "cad_main":
+            for k, z in sc["zones"].items():
+                bz = (bs.get("zones") or {}).get(k)
+                if bz:
+                    zd[k] = _metric_delta(z, bz, with_edge=False)
+        d["zones"] = zd
+        sc["delta_vs_baseline"] = d
+        verdicts[d["verdict"]] = verdicts.get(d["verdict"], 0) + 1
+        for key, val in d.items():
+            if key.startswith("delta_"):
+                agg.setdefault(key, []).append(val)
+    summ: Dict[str, Any] = {"matched_screens": matched, "unmatched_screens": missing,
+                            "verdict_counts": verdicts}
+    for key, vals in agg.items():
+        summ["mean_" + key] = round(sum(vals) / len(vals), 4)
+    sb, sc_ = base.get("summary", {}), report["summary"]
+    for key in ("mean_rgb_similarity_pct", "min_rgb_similarity_pct", "mean_edge_similarity_pct"):
+        if key in sb and key in sc_:
+            summ["delta_" + key] = round(float(sc_[key]) - float(sb[key]), 4)
+    report["summary"]["delta_vs_baseline"] = summ
+
+
+def _fmt_delta(v: Any, higher_better: bool = True) -> str:
+    if v is None:
+        return "n/a"
+    if abs(v) < DELTA_EPS:
+        return "0.00 ="
+    mark = "OK" if (v > 0) == higher_better else "REGRESS"
+    return f"{v:+.2f} {mark}"
+
+
+def delta_table(rows: List[Tuple[str, Dict[str, Any]]]) -> List[str]:
+    L = ["| item | rgb % | match % | edge % | mean abs diff | top1 hotspot energy | verdict |",
+         "|---|---|---|---|---|---|---|"]
+    for name, d in rows:
+        L.append(f"| {name} | {_fmt_delta(d.get('delta_rgb_similarity_pct'))} | "
+                 f"{_fmt_delta(d.get('delta_pixel_match_within_tol_pct'))} | "
+                 f"{_fmt_delta(d.get('delta_edge_similarity_pct'))} | "
+                 f"{_fmt_delta(d.get('delta_mean_abs_diff'), False)} | "
+                 f"{_fmt_delta(d.get('delta_top1_hotspot_energy'), False)} | {d.get('verdict', 'n/a')} |")
+    return L
+
+
+def delta_markdown_single(d: Dict[str, Any]) -> List[str]:
+    rows = [("overall", d)] + [(f"zone:{k}", zd) for k, zd in d.get("zones", {}).items()]
+    return ["", "## Delta vs Baseline", ""] + delta_table(rows)
+
+
+def delta_markdown_batch(r: Dict[str, Any]) -> List[str]:
+    summ = r["summary"].get("delta_vs_baseline")
+    if summ is None:
+        return []
+    L = ["", "## Delta vs Baseline", "",
+         f"- matched screens: {summ['matched_screens']}; unmatched: {summ['unmatched_screens'] or 'none'}",
+         f"- verdicts: {summ['verdict_counts'] or 'none'}", ""]
+    rows: List[Tuple[str, Dict[str, Any]]] = []
+    for sc in r["screens"]:
+        d = sc.get("delta_vs_baseline")
+        if d:
+            rows.append((sc["name"], d))
+            rows += [(f"{sc['name']} / {k}", zd) for k, zd in d.get("zones", {}).items()]
+    return L + delta_table(rows)
+
+
 def to_markdown(r: Dict[str, Any]) -> str:
     L = ["# Visual Screenshot Parity Audit", "",
          f"- Reference: `{r['reference_png']}` {r['reference_size']}",
@@ -511,6 +660,8 @@ def to_markdown(r: Dict[str, Any]) -> str:
     if r.get("top_hotspots"):
         L += ["", "## Top Diff Hotspots", ""] + hotspot_rows(r["top_hotspots"])
     L += ["", "Worst zones: " + ", ".join(f"{w['zone']} ({w['rgb_similarity_pct']})" for w in r["worst_zones"]), ""]
+    if r.get("delta_vs_baseline"):
+        L += delta_markdown_single(r["delta_vs_baseline"]) + [""]
     return "\n".join(L)
 
 
@@ -613,6 +764,7 @@ def batch_to_markdown(r: Dict[str, Any]) -> str:
     for sc in r["screens"]:
         if sc.get("top_hotspots"):
             L += ["", f"## {sc['name']} top hotspots", ""] + hotspot_rows(sc["top_hotspots"])
+    L += delta_markdown_batch(r)
     L.append("")
     return "\n".join(L)
 
@@ -644,6 +796,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--annotate-hotspots-dir",
                    help="export <name>_hotspots.png (Reference | Candidate | 4x diff with numbered hotspot boxes); "
                         "requires --top-hotspots > 0")
+    p.add_argument("--baseline-report",
+                   help="previous visual audit JSON (single or batch); adds delta_vs_baseline and a Markdown delta table")
     a = p.parse_args(argv)
     if a.pairs_json and (a.reference_png or a.candidate_png):
         p.error("--pairs-json is mutually exclusive with --reference/--candidate")
@@ -664,6 +818,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                            hotspot_min_density=min(1.0, max(0.0, a.hotspot_min_density)),
                            annotate_hotspots_dir=a.annotate_hotspots_dir,
                            hotspot_border_margin=max(0, a.hotspot_border_margin))
+        if a.baseline_report:
+            base = load_baseline(a.baseline_report)
+            (apply_baseline_batch if a.pairs_json else apply_baseline_single)(report, base)
     except Exception as exc:  # noqa: BLE001
         print(f"error: {exc}", file=sys.stderr)
         return 2
