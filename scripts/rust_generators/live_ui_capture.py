@@ -3,7 +3,7 @@
 
 Drives any desktop app that exposes a loopback JSON-lines control port.  A plan file
 describes how to launch (or attach to) the app, and an ordered list of steps
-(rpc / sleep / screenshot).  A summary manifest is written with per-step results,
+(rpc / sleep / wait_ready / screenshot).  A summary manifest is written with per-step results,
 PNG sizes, accessibility element counts, timings and errors.  The spawned app is
 always asked to quit and then reaped, so no GUI process is left behind.
 """
@@ -134,13 +134,16 @@ def save_png(result: Dict[str, Any], out_png: Optional[str]) -> Dict[str, Any]:
     return info
 
 
-def count_elements(result: Any) -> int:
+def count_elements(result: Any, _depth: int = 0) -> int:
+    """Count elements in a bare list, {"elements": [...]} or a {"result": ...} wrapper."""
     if isinstance(result, list):
         return len(result)
-    if isinstance(result, dict):
+    if isinstance(result, dict) and _depth < 4:
         for key in ("elements", "items", "nodes"):
             if isinstance(result.get(key), list):
                 return len(result[key])
+        if "result" in result:
+            return count_elements(result["result"], _depth + 1)
     return 0
 
 
@@ -158,6 +161,40 @@ def run_step(ch: Channel, step: Dict[str, Any], port: int) -> Dict[str, Any]:
             rec["ok"] = bool(reply.get("ok"))
             if not rec["ok"]:
                 rec["error"] = reply.get("error")
+        elif action == "wait_ready":
+            method = step.get("method", "ui.elements")
+            min_el = int(step.get("min_elements", 1))
+            budget = float(step.get("timeout_sec", 20))
+            poll = max(0.05, float(step.get("poll_interval_sec", 0.4)))
+            deadline = time.time() + budget
+            count = 0
+            attempts = 0
+            last_err: Any = None
+            rec["method"] = method
+            rec["min_elements"] = min_el
+            while True:
+                attempts += 1
+                try:
+                    remaining = max(1.0, deadline - time.time())
+                    reply = ch.call(method, step.get("params", {}), timeout=min(remaining, 30.0))
+                    if reply.get("ok"):
+                        count = count_elements(reply.get("result"))
+                        last_err = None
+                    else:
+                        last_err = reply.get("error")
+                except (socket.timeout, json.JSONDecodeError) as e:
+                    last_err = f"{type(e).__name__}: {e}"
+                if count >= min_el:
+                    break
+                if time.time() + poll >= deadline:
+                    break
+                time.sleep(poll)
+            rec["attempts"] = attempts
+            rec["elements"] = count
+            rec["ok"] = count >= min_el
+            if not rec["ok"]:
+                rec["error"] = (f"wait_ready timeout after {budget}s: {count} < {min_el} elements"
+                                + (f" (last error: {last_err})" if last_err else ""))
         elif action == "screenshot":
             rec["name"] = step.get("name")
             params: Dict[str, Any] = dict(step.get("params", {}))
