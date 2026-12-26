@@ -480,8 +480,15 @@ LEGACY_CONTROL_RES = [
 
 
 def audit_control_style(source_dir: Path, styled_prefix: str, exclude_files: List[str],
-                        exclude_dirs: List[str] | None = None) -> Dict[str, Any]:
-    """Count legacy egui checkbox/radio calls vs project-styled wrapper calls per file."""
+                        exclude_dirs: List[str] | None = None,
+                        only_styled_files: bool = False) -> Dict[str, Any]:
+    """Count legacy egui checkbox/radio calls vs project-styled wrapper calls per file.
+
+    With only_styled_files, files that never mention styled_prefix (e.g. dark side panels
+    next to light styled modal dialogs) are skipped and counted in skipped_non_styled_files.
+    """
+    prefix_re = re.compile(r'(?<!\w)' + re.escape(styled_prefix))
+    skipped_non_styled = 0
     styled_res = [re.compile(r'(?<!\w)' + re.escape(styled_prefix) + name + r'\s*\(')
                   for name in ("checkbox", "radio_value")]
     excl = {n.strip().lower() for n in exclude_files if n.strip()}
@@ -492,6 +499,9 @@ def audit_control_style(source_dir: Path, styled_prefix: str, exclude_files: Lis
         if rf.name.lower() in excl:
             continue
         cleaned = _clean_source(rf.read_text(encoding="utf-8", errors="ignore"))
+        if only_styled_files and not prefix_re.search(cleaned):
+            skipped_non_styled += 1
+            continue
         legacy_lines = sorted({cleaned.count("\n", 0, m.start()) + 1 for rx in LEGACY_CONTROL_RES for m in rx.finditer(cleaned)})
         legacy_n = sum(len(rx.findall(cleaned)) for rx in LEGACY_CONTROL_RES)
         styled_n = sum(len(rx.findall(cleaned)) for rx in styled_res)
@@ -503,13 +513,17 @@ def audit_control_style(source_dir: Path, styled_prefix: str, exclude_files: Lis
         styled_total += styled_n
     rows.sort(key=lambda r: (-r["legacy_count"], r["file"]))
     total = legacy_total + styled_total
-    return {
+    result = {
         "styled_prefix": styled_prefix,
         "styled_count": styled_total,
         "legacy_count": legacy_total,
         "consistency_pct": round(100.0 * styled_total / total, 2) if total else 100.0,
         "by_file": rows,
     }
+    if only_styled_files:
+        result["only_styled_files"] = True
+        result["skipped_non_styled_files"] = skipped_non_styled
+    return result
 
 
 def main(argv: List[str] | None = None) -> int:
@@ -517,6 +531,7 @@ def main(argv: List[str] | None = None) -> int:
     parser.add_argument("--audit-control-style", action="store_true", help="Add control_style_consistency to the report: legacy ui.checkbox/radio calls vs --styled-prefix wrappers under --source-dir.")
     parser.add_argument("--styled-prefix", default="win32_dlg::", help="Prefix of the project's styled control wrappers (e.g. win32_dlg::checkbox).")
     parser.add_argument("--exclude-style-files", default="win32_dlg.rs", help="Comma-separated file names skipped by the style audit (wrapper definition files).")
+    parser.add_argument("--only-styled-files", action="store_true", help="With --audit-control-style, only count files that mention --styled-prefix (skips e.g. dark side panels); skipped count is reported as skipped_non_styled_files.")
     parser.add_argument("--fail-on-legacy-controls", action="store_true", help="With --audit-control-style, exit 2 when legacy_count > 0.")
     parser.add_argument("--source-dir", required=True, help="UI source directory or file to scan.")
     parser.add_argument("--include-controls", action="store_true", help="Also audit checkbox(), slider(), edit_h(), and radio() bindings in addition to button().")
@@ -681,7 +696,8 @@ def main(argv: List[str] | None = None) -> int:
 
     if args.audit_control_style:
         report["control_style_consistency"] = audit_control_style(
-            src_root, args.styled_prefix, args.exclude_style_files.split(","), args.exclude_dirs)
+            src_root, args.styled_prefix, args.exclude_style_files.split(","), args.exclude_dirs,
+            only_styled_files=args.only_styled_files)
 
     text = json.dumps(report, ensure_ascii=False, indent=2)
     if args.output_report:
