@@ -13,6 +13,7 @@ import argparse
 import base64
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -265,12 +266,152 @@ def apply_crop(ch: Channel, step: Dict[str, Any], rec: Dict[str, Any], port: int
     rec["out_cropped_png"] = str(dst)
 
 
-def run_step(ch: Channel, step: Dict[str, Any], port: int) -> Dict[str, Any]:
+def _find_os_window(user32: Any, pattern: str) -> Optional[tuple]:
+    """First visible top-level window whose title matches pattern (regex, else substring)."""
+    import ctypes
+    from ctypes import wintypes
+    try:
+        rx = re.compile(pattern, re.IGNORECASE)
+    except re.error:
+        rx = re.compile(re.escape(pattern), re.IGNORECASE)
+    found: List[tuple] = []
+    enum_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def _cb(hwnd: Any, _lparam: Any) -> bool:
+        if user32.IsWindowVisible(hwnd):
+            n = user32.GetWindowTextLengthW(hwnd)
+            if n > 0:
+                buf = ctypes.create_unicode_buffer(n + 1)
+                user32.GetWindowTextW(hwnd, buf, n + 1)
+                if rx.search(buf.value):
+                    found.append((int(hwnd), buf.value))
+        return True
+
+    user32.EnumWindows(enum_proc(_cb), 0)
+    return found[0] if found else None
+
+
+def _grab_window(user32: Any, hwnd: int, client_only: bool) -> tuple:
+    """Return (PIL image, bbox, method); PrintWindow first, ImageGrab fallback."""
+    import ctypes
+    from ctypes import wintypes
+    from PIL import Image, ImageGrab
+    rect = wintypes.RECT()
+    if client_only:
+        user32.GetClientRect(wintypes.HWND(hwnd), ctypes.byref(rect))
+        pt = wintypes.POINT(0, 0)
+        user32.ClientToScreen(wintypes.HWND(hwnd), ctypes.byref(pt))
+        bbox = (pt.x, pt.y, pt.x + rect.right - rect.left, pt.y + rect.bottom - rect.top)
+    else:
+        user32.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(rect))
+        bbox = (rect.left, rect.top, rect.right, rect.bottom)
+    w, h = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    if w <= 0 or h <= 0:
+        raise RuntimeError(f"window has empty rectangle {bbox}")
+    gdi32 = ctypes.windll.gdi32
+    try:
+        # PrintWindow renders the whole window; crop to the client area afterwards.
+        wr = wintypes.RECT()
+        user32.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(wr))
+        fw, fh = wr.right - wr.left, wr.bottom - wr.top
+        hdc = user32.GetDC(0)
+        mdc = gdi32.CreateCompatibleDC(hdc)
+        bmp = gdi32.CreateCompatibleBitmap(hdc, fw, fh)
+        old = gdi32.SelectObject(mdc, bmp)
+        ok = user32.PrintWindow(wintypes.HWND(hwnd), mdc, 2)  # PW_RENDERFULLCONTENT
+        img = None
+        if ok:
+            class BIH(ctypes.Structure):
+                _fields_ = [("biSize", wintypes.DWORD), ("biWidth", wintypes.LONG),
+                            ("biHeight", wintypes.LONG), ("biPlanes", wintypes.WORD),
+                            ("biBitCount", wintypes.WORD), ("biCompression", wintypes.DWORD),
+                            ("biSizeImage", wintypes.DWORD), ("biXPelsPerMeter", wintypes.LONG),
+                            ("biYPelsPerMeter", wintypes.LONG), ("biClrUsed", wintypes.DWORD),
+                            ("biClrImportant", wintypes.DWORD)]
+            bih = BIH(ctypes.sizeof(BIH), fw, -fh, 1, 32, 0, 0, 0, 0, 0, 0)
+            raw = ctypes.create_string_buffer(fw * fh * 4)
+            gdi32.GetDIBits(mdc, bmp, 0, fh, raw, ctypes.byref(bih), 0)
+            img = Image.frombuffer("RGBA", (fw, fh), raw, "raw", "BGRA", 0, 1).convert("RGB")
+            if client_only:
+                ox, oy = bbox[0] - wr.left, bbox[1] - wr.top
+                img = img.crop((ox, oy, ox + w, oy + h))
+        gdi32.SelectObject(mdc, old)
+        gdi32.DeleteObject(bmp)
+        gdi32.DeleteDC(mdc)
+        user32.ReleaseDC(0, hdc)
+        if img is not None and img.getbbox() is not None and img.getextrema() != ((0, 0),) * 3:
+            return img, bbox, "PrintWindow"
+    except Exception:  # noqa: BLE001 - fall back to screen grab
+        pass
+    return ImageGrab.grab(bbox=bbox, all_screens=True).convert("RGB"), bbox, "ImageGrab"
+
+
+def capture_os_window(step: Dict[str, Any], out_dir: Optional[Path]) -> Dict[str, Any]:
+    """Capture a visible top-level OS window by title pattern into a PNG (Windows only)."""
+    rec: Dict[str, Any] = {"action": "capture_os_window"}
+    if sys.platform != "win32":
+        rec.update({"ok": False, "error": f"capture_os_window unsupported on {sys.platform}"})
+        return rec
+    pattern = step.get("title_pattern")
+    output = step.get("output")
+    if not pattern or not output:
+        rec.update({"ok": False, "error": "capture_os_window requires title_pattern and output"})
+        return rec
+    try:
+        import ctypes
+        from PIL import Image  # noqa: F401 - availability check
+    except ImportError:
+        rec.update({"ok": False, "error": "Pillow not installed"})
+        return rec
+    user32 = ctypes.windll.user32
+    try:
+        if not ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)):
+            raise OSError("SetProcessDpiAwarenessContext failed")
+    except (AttributeError, OSError):
+        try:
+            user32.SetProcessDPIAware()
+        except (AttributeError, OSError):
+            pass
+    deadline = time.time() + float(step.get("timeout_s", 5.0))
+    hit = None
+    while True:
+        hit = _find_os_window(user32, str(pattern))
+        if hit or time.time() >= deadline:
+            break
+        time.sleep(0.1)
+    if hit is None:
+        rec.update({"ok": False, "title_pattern": pattern,
+                    "error": f"no visible window matched {pattern!r}"})
+        return rec
+    hwnd, title = hit
+    if step.get("bring_to_front", True):
+        user32.ShowWindow(ctypes.c_void_p(hwnd), 9)  # SW_RESTORE
+        user32.SetForegroundWindow(ctypes.c_void_p(hwnd))
+    time.sleep(max(0, int(step.get("wait_ms", 300))) / 1000.0)
+    img, bbox, method = _grab_window(user32, hwnd, bool(step.get("client_area_only", True)))
+    dst = Path(str(output))
+    if not dst.is_absolute() and out_dir is not None:
+        dst = out_dir / dst
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    img.save(dst, format="PNG")
+    rec.update({"ok": True, "matched_title": title, "hwnd": hwnd, "bbox": list(bbox),
+                "width": img.width, "height": img.height, "output": str(dst),
+                "method": method})
+    return rec
+
+
+def run_step(ch: Optional[Channel], step: Dict[str, Any], port: int,
+             out_dir: Optional[Path] = None) -> Dict[str, Any]:
     action = step.get("action")
     rec: Dict[str, Any] = {"action": action}
     t0 = time.time()
     try:
-        if action == "sleep":
+        if action == "capture_os_window":
+            rec = capture_os_window(step, out_dir)
+        elif ch is None and action not in ("sleep",):
+            rec["ok"] = False
+            rec["error"] = f"action {action!r} requires a control channel"
+        elif action == "sleep":
             time.sleep(float(step.get("seconds", 0.5)))
         elif action == "rpc":
             reply = ch.call(step["method"], step.get("params", {}),
@@ -411,7 +552,7 @@ def shutdown(ch: Optional[Channel], quit_method: str, proc: Optional[subprocess.
             errors.append("child did not exit after quit; terminated")
 
 
-def execute(plan: Dict[str, Any]) -> Dict[str, Any]:
+def execute(plan: Dict[str, Any], out_dir: Optional[Path] = None) -> Dict[str, Any]:
     t_start = time.time()
     host = plan.get("host", "127.0.0.1")
     port = int(plan.get("port", 0))
@@ -434,10 +575,11 @@ def execute(plan: Dict[str, Any]) -> Dict[str, Any]:
         token: Optional[str] = plan.get("token")
         if plan.get("token_file"):
             token = wait_token(Path(expand(plan["token_file"], port)), deadline, proc)
-        ch = connect(host, port, token, deadline, proc)
+        if plan.get("channel", True):  # "channel": false = OS-window-only plan, no control port
+            ch = connect(host, port, token, deadline, proc)
         summary["startup_sec"] = round(time.time() - t_start, 3)
         for step in plan.get("steps", []):
-            rec = run_step(ch, step, port)
+            rec = run_step(ch, step, port, out_dir)
             summary["steps"].append(rec)
             if not rec.get("ok", True) and rec.get("error"):
                 errors.append(f"step {len(summary['steps'])} ({rec['action']}): {rec['error']}")
@@ -461,6 +603,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--plan-json", required=True, help="JSON plan file (host, port, launch_cmd, "
                     "cwd, token_file, startup_timeout_sec, quit_method, steps)")
     ap.add_argument("--out-json", required=True, help="summary manifest JSON to write")
+    ap.add_argument("--out-dir", default=None, help="base directory for relative step outputs "
+                    "(capture_os_window); default: current directory")
     args = ap.parse_args(argv)
     try:
         plan = json.loads(Path(args.plan_json).read_text(encoding="utf-8-sig"))
@@ -470,7 +614,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if not isinstance(plan, dict):
         print("error: plan must be a JSON object", file=sys.stderr)
         return 2
-    summary = execute(plan)
+    summary = execute(plan, Path(args.out_dir) if args.out_dir else None)
     out = Path(args.out_json)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
