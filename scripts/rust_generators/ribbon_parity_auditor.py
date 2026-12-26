@@ -33,6 +33,8 @@ _CONTROL_RE = re.compile(r"Node::Control\s*\{\s*kind\s*:\s*(?:\w+::)*(\w+)")
 _SPLIT_RE = re.compile(r"Node::Split\b")
 _TAB_RE = re.compile(r"\bCuixTab\s*\{")
 _PANEL_RE = re.compile(r"\bCuixPanel\s*\{")
+_NOOP_CMD_RE = re.compile(r"(?i)(?:^|[.:_\-])no_?op$")
+_NOOP_CAP = 50
 _ID_RE = re.compile(r'\bid\s*:\s*' + _STR)
 _TITLE_RE = re.compile(r'\btitle\s*:\s*' + _STR)
 
@@ -100,6 +102,26 @@ def parse_ribbon(src: str) -> Dict[str, Any]:
         tabs.append({"id": tid.group(1) if tid else "", "title": ttl.group(1) if ttl else "",
                      "panels": panels})
     return {"tabs": tabs}
+
+
+def scan_noop_bindings(src: str) -> Dict[str, Any]:
+    """Generic scan of every ``Node::Button { cmd: ... }`` binding for no-op placeholders
+    (``noop``, ``ui.noop``, ``*.noop`` ...). Line numbers refer to the original source."""
+    src = strip_comments(src)  # keeps newlines, so line numbers stay valid
+    total, noops = 0, []
+    for bm in _BUTTON_RE.finditer(src):
+        c = _CMD_RE.search(bm.group(1))
+        if not c:
+            continue
+        total += 1
+        if _NOOP_CMD_RE.search(c.group(1).strip()):
+            l = _LABEL_RE.search(bm.group(1))
+            noops.append({"line": src.count("\n", 0, bm.start()) + 1,
+                          "label": l.group(1) if l else "", "cmd": c.group(1)})
+    wired = total - len(noops)
+    return {"total": total, "count": len(noops),
+            "wired_pct": round(100.0 * wired / total, 2) if total else 100.0,
+            "items": noops[:_NOOP_CAP]}
 
 
 def collect_engine_commands(root: Path) -> Dict[str, Set[str]]:
@@ -204,7 +226,8 @@ def is_indicator_only(cmd: str) -> bool:
 
 
 def audit(ribbon: Dict[str, Any], known: Set[str], sysvars: Set[str],
-          cuix_panels: Optional[Set[str]]) -> Dict[str, Any]:
+          cuix_panels: Optional[Set[str]],
+          noop: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     by_cmd: Dict[str, Dict[str, Set[str]]] = {}
     panels_n = buttons_n = controls_n = 0
     icons: Set[str] = set()
@@ -241,8 +264,14 @@ def audit(ribbon: Dict[str, Any], known: Set[str], sysvars: Set[str],
         "commands_resolved_count": resolved, "commands_unresolved_count": len(unresolved),
         "command_resolution_pct": round(100.0 * resolved / uniq, 2) if uniq else 100.0,
     }
+    noop = noop or {"total": 0, "count": 0, "wired_pct": 100.0, "items": []}
+    summary["noop_commands_count"] = noop["count"]
+    summary["wired_commands_pct"] = noop["wired_pct"]
     report: Dict[str, Any] = {"summary": summary, "unresolved_commands": unresolved,
-                              "indicator_only_commands": indicators}
+                              "indicator_only_commands": indicators,
+                              "noop_commands_count": noop["count"],
+                              "wired_commands_pct": noop["wired_pct"],
+                              "noop_commands": noop["items"]}
     if cuix_panels is not None:
         rust_ids = [p["id"] for t in ribbon["tabs"] for p in t["panels"] if p["id"]]
         unmatched = sorted({i for i in rust_ids if i not in cuix_panels})
@@ -264,6 +293,10 @@ def render_md(report: Dict[str, Any]) -> str:
     lines += ["", f"## Unresolved commands ({len(report['unresolved_commands'])})", ""]
     for u in report["unresolved_commands"]:
         lines.append(f"- `{u['cmd']}` — {', '.join(u['labels'])} ({', '.join(u['panels'])})")
+    if report.get("noop_commands"):
+        lines += ["", f"## No-op placeholder bindings ({report['noop_commands_count']})", ""]
+        for u in report["noop_commands"]:
+            lines.append(f"- line {u['line']}: `{u['cmd']}` — {u['label']}")
     if report.get("indicator_only_commands"):
         lines += ["", f"## Indicator-only entries ({len(report['indicator_only_commands'])})", ""]
         for u in report["indicator_only_commands"]:
@@ -287,7 +320,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--output-md")
     a = ap.parse_args(argv)
     try:
-        ribbon = parse_ribbon(read_text(Path(a.ribbon_rs)))
+        ribbon_src = read_text(Path(a.ribbon_rs))
+        ribbon = parse_ribbon(ribbon_src)
+        noop = scan_noop_bindings(ribbon_src)
         known: Set[str] = set()
         if a.engine_cmd_dir:
             e = collect_engine_commands(Path(a.engine_cmd_dir))
@@ -301,7 +336,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     except (OSError, ValueError) as ex:
         print(f"error: {ex}", file=sys.stderr)
         return 2
-    report = audit(ribbon, known, sysvars, cuix)
+    report = audit(ribbon, known, sysvars, cuix, noop)
     out = Path(a.output_json)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

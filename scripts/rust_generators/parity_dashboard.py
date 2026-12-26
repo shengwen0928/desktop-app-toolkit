@@ -578,6 +578,19 @@ def _extract_ribbon(data: Dict[str, Any]) -> Dict[str, Any]:
             elif isinstance(item, str):
                 sample.append(item)
     out["unresolved_commands_sample"] = sample
+    # Optional (older reports lack them): ribbon no-op placeholder bindings.
+    n = summ.get("noop_commands_count", data.get("noop_commands_count"))
+    w = summ.get("wired_commands_pct", data.get("wired_commands_pct"))
+    if isinstance(n, int) and not isinstance(n, bool):
+        out["ribbon_noop_count"] = n
+    if isinstance(w, (int, float)) and not isinstance(w, bool):
+        out["ribbon_wired_pct"] = float(w)
+    noops = data.get("noop_commands")
+    out["ribbon_noop_sample"] = [
+        str(i["cmd"]) + (f" ({i['label']})" if i.get("label") else "")
+        for i in (noops[:5] if isinstance(noops, list) else [])
+        if isinstance(i, dict) and isinstance(i.get("cmd"), str)
+    ]
     return out
 
 
@@ -1537,6 +1550,11 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
             f"| tabs={rb['tabs_count']}, panels={rb['panels_count']}, buttons={rb['buttons_total']}, "
             f"cuix_panel_match={rb['cuix_panels_matched']}/{rb['panels_count']} ({rb['panel_id_match_pct']}%) |"
         )
+        if "ribbon_noop_count" in rb:
+            lines.append(
+                f"| Ribbon No-op Bindings | {rb['ribbon_noop_count']} placeholder(s) "
+                f"| ribbon_wired_pct={rb.get('ribbon_wired_pct', 'n/a')}% |"
+            )
     if "menu_shortcut_parity" in sec:
         ms = sec["menu_shortcut_parity"]
         lines.append(
@@ -1653,6 +1671,14 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
         ks = rb.get("unresolved_commands_sample")
         action_lines.append(
             f"- **Unresolved ribbon commands**: {rb['commands_unresolved_count']}"
+            + (f" (e.g. {', '.join(f'`{_escape_md_cell(x)}`' for x in ks)})" if ks else "")
+        )
+    if "ribbon_parity" in sec and sec["ribbon_parity"].get("ribbon_noop_count", 0) > 0:
+        rb = sec["ribbon_parity"]
+        ks = rb.get("ribbon_noop_sample")
+        action_lines.append(
+            f"- **Ribbon no-op placeholders**: {rb['ribbon_noop_count']} button(s) still wired to noop "
+            f"(wired {rb.get('ribbon_wired_pct', 'n/a')}%)"
             + (f" (e.g. {', '.join(f'`{_escape_md_cell(x)}`' for x in ks)})" if ks else "")
         )
     if "theme_parity" in sec and sec["theme_parity"]["failing_pairs_count"] > 0:
