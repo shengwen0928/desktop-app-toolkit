@@ -1129,6 +1129,11 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
         if shots:
             lines = ["# Diff Gallery", "",
                      "Sorted by RGB similarity ascending (lowest first = needs the most work).", ""]
+            all_shifts = [f for s in shots for f in (s.get("worst_zone_shifts") or [])]
+            zero_shift = sum(1 for f in all_shifts if f.get("dx") == 0 and f.get("dy") == 0)
+            lines += [f"- Zero-shift worst zones: {zero_shift}/{len(all_shifts)}",
+                      f"- Resolution match: {summary['resolution_matched_count']}/{len(ok)} "
+                      f"({summary['resolution_match_rate_pct']:.1f}%)", ""]
             for s in sorted(shots, key=lambda x: x["rgb_similarity_pct"]):
                 fname = Path(s["diff_image"]).name
                 size_state = "matched" if s["resolution_matched"] else (
