@@ -479,6 +479,9 @@ LEGACY_CONTROL_RES = [
 ]
 
 
+UNMIGRATED_LOCATIONS_LIMIT = 50
+
+
 def audit_control_style(source_dir: Path, styled_prefix: str, exclude_files: List[str],
                         exclude_dirs: List[str] | None = None,
                         only_styled_files: bool = False) -> Dict[str, Any]:
@@ -495,6 +498,7 @@ def audit_control_style(source_dir: Path, styled_prefix: str, exclude_files: Lis
     files = iter_rust_files(source_dir, exclude_dirs) if source_dir.exists() else []
     rows: List[Dict[str, Any]] = []
     legacy_total = styled_total = 0
+    locations: List[Dict[str, Any]] = []
     for rf in files:
         if rf.name.lower() in excl:
             continue
@@ -502,7 +506,9 @@ def audit_control_style(source_dir: Path, styled_prefix: str, exclude_files: Lis
         if only_styled_files and not prefix_re.search(cleaned):
             skipped_non_styled += 1
             continue
-        legacy_lines = sorted({cleaned.count("\n", 0, m.start()) + 1 for rx in LEGACY_CONTROL_RES for m in rx.finditer(cleaned)})
+        legacy_hits = sorted({(cleaned.count("\n", 0, m.start()) + 1, re.sub(r'\s*', '', m.group(0)).rstrip("("))
+                              for rx in LEGACY_CONTROL_RES for m in rx.finditer(cleaned)})
+        legacy_lines = sorted({ln for ln, _ in legacy_hits})
         legacy_n = sum(len(rx.findall(cleaned)) for rx in LEGACY_CONTROL_RES)
         styled_n = sum(len(rx.findall(cleaned)) for rx in styled_res)
         if not legacy_n and not styled_n:
@@ -511,6 +517,7 @@ def audit_control_style(source_dir: Path, styled_prefix: str, exclude_files: Lis
         rows.append({"file": rel, "legacy_count": legacy_n, "styled_count": styled_n, "lines": legacy_lines})
         legacy_total += legacy_n
         styled_total += styled_n
+        locations.extend({"file": rel, "line": ln, "widget": w} for ln, w in legacy_hits)
     rows.sort(key=lambda r: (-r["legacy_count"], r["file"]))
     total = legacy_total + styled_total
     result = {
@@ -519,6 +526,7 @@ def audit_control_style(source_dir: Path, styled_prefix: str, exclude_files: Lis
         "legacy_count": legacy_total,
         "consistency_pct": round(100.0 * styled_total / total, 2) if total else 100.0,
         "by_file": rows,
+        "unmigrated_locations": sorted(locations, key=lambda r: (r["file"], r["line"]))[:UNMIGRATED_LOCATIONS_LIMIT],
     }
     if only_styled_files:
         result["only_styled_files"] = True
@@ -533,6 +541,7 @@ def main(argv: List[str] | None = None) -> int:
     parser.add_argument("--exclude-style-files", default="win32_dlg.rs", help="Comma-separated file names skipped by the style audit (wrapper definition files).")
     parser.add_argument("--only-styled-files", action="store_true", help="With --audit-control-style, only count files that mention --styled-prefix (skips e.g. dark side panels); skipped count is reported as skipped_non_styled_files.")
     parser.add_argument("--fail-on-legacy-controls", action="store_true", help="With --audit-control-style, exit 2 when legacy_count > 0.")
+    parser.add_argument("--min-style-consistency-pct", type=float, default=None, help="With --audit-control-style, exit 2 and list unmigrated file:line entries when consistency_pct is strictly below this threshold.")
     parser.add_argument("--source-dir", required=True, help="UI source directory or file to scan.")
     parser.add_argument("--include-controls", action="store_true", help="Also audit checkbox(), slider(), edit_h(), and radio() bindings in addition to button().")
     parser.add_argument("--include-egui", action="store_true", help="Also audit standard egui::Ui controls (ui.button/small_button/checkbox/selectable_label/selectable_value/add(Button::new ..)); only explicitly discarded responses count as unwired. Default off keeps legacy counts unchanged.")
@@ -709,6 +718,13 @@ def main(argv: List[str] | None = None) -> int:
         return 1
     if args.fail_on_legacy_controls and args.audit_control_style and report["control_style_consistency"]["legacy_count"] > 0:
         return 2
+    if args.audit_control_style and args.min_style_consistency_pct is not None:
+        audit = report["control_style_consistency"]
+        if audit["consistency_pct"] < args.min_style_consistency_pct:
+            locs = ", ".join(f'{r["file"]}:{r["line"]}' for r in audit["unmigrated_locations"])
+            print(f'control style regression: consistency {audit["consistency_pct"]}% < {args.min_style_consistency_pct}%; '
+                  f'unmigrated ({audit["legacy_count"]}): {locs}', file=sys.stderr)
+            return 2
     return 0
 
 
