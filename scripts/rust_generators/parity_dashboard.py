@@ -865,7 +865,8 @@ def _extract_visual_manifest_batch(data: Dict[str, Any]) -> Dict[str, Any]:
             out["size_mismatched_screens"] = [x for x in mism if isinstance(x, dict)]
     out["screens"] = [
         {"name": n, **{k: float(x[k]) for k in keys}, "size_match": x.get("resolution_matched") is True,
-         "top_hotspot": _screen_hotspot(x), "worst_zone_shifts": _screen_zone_shifts(x)}
+         "top_hotspot": _screen_hotspot(x), "worst_zone_shifts": _screen_zone_shifts(x),
+         **({"primary_button_probe": x["primary_button_probe"]} if isinstance(x.get("primary_button_probe"), dict) else {})}
         for n, x in zip(names, ok)
     ]
     out["top_hotspots"] = _collect_hotspots(list(zip(names, ok)))
@@ -1304,6 +1305,20 @@ def _zero_shift_counts(screens: Any) -> Tuple[int, int]:
     return sum(1 for s in all_shifts if _ZERO_SHIFT_RE.search(s)), len(all_shifts)
 
 
+def _primary_button_alignment_counts(screens: Any) -> Tuple[int, int]:
+    """(aligned, probed) screens; aligned means abs(dx)<=1 and abs(dy)<=1 in ``primary_button_probe.delta_xywh``."""
+    ok = probed = 0
+    for r in screens or []:
+        probe = r.get("primary_button_probe") if isinstance(r, dict) else None
+        d = probe.get("delta_xywh") if isinstance(probe, dict) else None
+        if not (isinstance(d, (list, tuple)) and len(d) >= 2 and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in d[:2])):
+            continue
+        probed += 1
+        if abs(d[0]) <= 1 and abs(d[1]) <= 1:
+            ok += 1
+    return ok, probed
+
+
 def _key_health_lines(dashboard: Dict[str, Any]) -> List[str]:
     """Compact Key Health Indicators; each line appears only when its data exists."""
     out: List[str] = []
@@ -1317,6 +1332,9 @@ def _key_health_lines(dashboard: Dict[str, Any]) -> List[str]:
         zk, zn = _zero_shift_counts(vp.get("screens"))
         if zn:
             out.append(f"- Zero-Shift Worst Zones: {zk}/{zn}")
+        pk, pn = _primary_button_alignment_counts(vp.get("screens"))
+        if pn:
+            out.append(f"- Primary Button Alignment (|dx|,|dy|<=1px): {pk}/{pn}")
     cs = dashboard.get("control_style_consistency")
     if isinstance(cs, dict) and isinstance(cs.get("consistency_pct"), (int, float)):
         out.append(
