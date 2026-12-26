@@ -237,6 +237,8 @@ def main() -> int:
                      help="Reference map JSON (screen_name -> reference PNG) forwarded to visual-parity-auditor --reference-map (needs --visual-capture-manifest).")
     six.add_argument("--visual-emit-diff-dir", type=Path, default=None,
                      help="Directory forwarded to visual-parity-auditor --emit-diff-dir; writes per-screen <screen>_diff.png heatmaps (batch modes only: --visual-batch-manifest or --visual-capture-manifest + --visual-reference-map).")
+    six.add_argument("--visual-align-max-shift", type=int, default=None,
+                     help="Positive int forwarded as --align-max-shift to every visual-parity-auditor run (capture-manifest, batch-manifest, pairs-json, single PNG pair); widens the 2D alignment search when shifts saturate.")
     six.add_argument("--visual-report", type=Path, default=None,
                      help="Pre-built visual-parity-auditor JSON report (used when --visual-ref-png/--visual-cand-png are not given).")
     six.add_argument("--a11y-input-json", type=Path, default=None,
@@ -465,6 +467,10 @@ def main() -> int:
                      "or --visual-capture-manifest + --visual-reference-map")
     diff_dir_args = (["--emit-diff-dir", str(args.visual_emit_diff_dir.resolve())]
                      if args.visual_emit_diff_dir is not None else [])
+    if args.visual_align_max_shift is not None and args.visual_align_max_shift <= 0:
+        parser.error("--visual-align-max-shift must be a positive integer")
+    align_args = (["--align-max-shift", str(args.visual_align_max_shift)]
+                  if args.visual_align_max_shift is not None else [])
 
     if args.visual_capture_manifest is not None and args.visual_report is None:
         visual_report = rep / f"{pre}visual_capture_parity.json"
@@ -473,7 +479,7 @@ def main() -> int:
             "--reference-map", str(args.visual_reference_map.resolve(strict=True)),
             "--output-json", str(visual_report),
             "--output-md", str(rep / f"{pre}visual_capture_parity.md"),
-        ] + diff_dir_args)
+        ] + diff_dir_args + align_args)
         dash_args += ["--visual-report", str(visual_report)]
     elif args.visual_batch_manifest is not None and args.visual_report is None:
         if (args.visual_pairs_json is not None or args.visual_ref_png is not None
@@ -485,7 +491,7 @@ def main() -> int:
             "--batch-manifest", str(args.visual_batch_manifest.resolve(strict=True)),
             "--output-json", str(visual_report),
             "--output-md", str(rep / f"{pre}visual_batch_parity.md"),
-        ] + diff_dir_args)
+        ] + diff_dir_args + align_args)
         dash_args += ["--visual-report", str(visual_report)]
     elif args.visual_pairs_json is not None and args.visual_report is None:
         if args.visual_ref_png is not None or args.visual_cand_png is not None:
@@ -494,7 +500,7 @@ def main() -> int:
         _run_step(toolkit_py, "visual-parity-auditor", [
             "--pairs-json", str(args.visual_pairs_json.resolve(strict=True)),
             "--output-json", str(visual_report),
-        ])
+        ] + align_args)
         dash_args += ["--visual-report", str(visual_report)]
     elif args.visual_ref_png is not None and args.visual_cand_png is not None and args.visual_report is None:
         visual_report = rep / f"{pre}visual_parity.json"
@@ -505,7 +511,7 @@ def main() -> int:
         ]
         if args.visual_zones_json is not None:
             visual_args += ["--zones-json", str(args.visual_zones_json.resolve(strict=True))]
-        _run_step(toolkit_py, "visual-parity-auditor", visual_args)
+        _run_step(toolkit_py, "visual-parity-auditor", visual_args + align_args)
         dash_args += ["--visual-report", str(visual_report)]
     elif args.visual_report is not None:
         dash_args += ["--visual-report", str(args.visual_report.resolve(strict=True))]
