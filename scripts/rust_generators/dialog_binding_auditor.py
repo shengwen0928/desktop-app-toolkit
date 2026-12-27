@@ -578,6 +578,96 @@ def audit_unlabeled_checkboxes(source_dir: Path, exclude_dirs: List[str] | None 
     return {"unlabeled_checkboxes_count": len(locations), "unlabeled_checkboxes": locations}
 
 
+def audit_unlabeled_radios(source_dir: Path, exclude_dirs: List[str] | None = None) -> Dict[str, Any]:
+    """Find empty-label radio calls without an accessibility label."""
+    locations: List[Dict[str, Any]] = []
+    radio_start = re.compile(
+        r'\b(?:[A-Za-z_]\w*\s*::\s*)?RadioButton\s*::\s*new\s*\('
+        r'|\b(?:[A-Za-z_]\w*\s*::\s*)?radio_value\s*\('
+        r'|\b(?:[A-Za-z_]\w*\s*::\s*)?radio\s*\('
+    )
+    for rust_file in iter_rust_files(source_dir, exclude_dirs):
+        try:
+            cleaned = _clean_source(rust_file.read_text(encoding="utf-8", errors="ignore"))
+        except OSError:
+            continue
+        rel = rust_file.name if source_dir.is_file() else rust_file.relative_to(source_dir).as_posix()
+        for match in radio_start.finditer(cleaned):
+            open_idx = cleaned.find("(", match.start(), match.end())
+            call_end = _find_matching_paren(cleaned, open_idx)
+            if call_end == -1:
+                continue
+            args = cleaned[open_idx + 1:call_end]
+            parts: List[str] = []
+            depth = 0
+            in_str = False
+            last = 0
+            i = 0
+            while i < len(args):
+                ch = args[i]
+                if in_str:
+                    if ch == "\\" and i + 1 < len(args):
+                        i += 2
+                        continue
+                    if ch == '"':
+                        in_str = False
+                elif ch == '"':
+                    in_str = True
+                elif ch in "([{":
+                    depth += 1
+                elif ch in ")]}":
+                    depth -= 1
+                elif ch == "," and depth == 0:
+                    parts.append(args[last:i].strip())
+                    last = i + 1
+                i += 1
+            parts.append(args[last:].strip())
+            while parts and not parts[-1]:
+                parts.pop()
+            if not parts or parts[-1] not in {'""', 'r""', 'r#""#'}:
+                continue
+            statement_end = call_end + 1
+            while statement_end < len(cleaned):
+                ch = cleaned[statement_end]
+                if ch == "(":
+                    close = _find_matching_paren(cleaned, statement_end)
+                    if close == -1:
+                        statement_end = -1
+                        break
+                    statement_end = close + 1
+                    continue
+                if ch == "{":
+                    close = _matching_delimiter(cleaned, statement_end, "{", "}")
+                    if close == -1:
+                        statement_end = -1
+                        break
+                    statement_end = close + 1
+                    continue
+                if ch == ";":
+                    break
+                if ch == "}":
+                    statement_end -= 1
+                    break
+                statement_end += 1
+            if statement_end < 0:
+                continue
+            statement = cleaned[match.start():statement_end + (statement_end < len(cleaned))]
+            if ACCESSIBLE_MARKER_RE.search(statement):
+                continue
+            line_start = cleaned.rfind("\n", 0, match.start()) + 1
+            prior = cleaned[max(0, line_start - 1200):match.start()]
+            prior = prior[prior.rfind(";") + 1:]
+            bindings = list(BINDING_RE.finditer(prior))
+            var = bindings[-1].group(1) if bindings else None
+            follow_start = statement_end + (statement_end < len(cleaned))
+            if var and direct_response_label(bounded_scope(cleaned, follow_start, var), var):
+                continue
+            line = cleaned.count("\n", 0, match.start()) + 1
+            locations.append({"file": rel, "line": line, "snippet": " ".join(statement.split())[:180]})
+    locations.sort(key=lambda item: (item["file"], item["line"], item["snippet"]))
+    return {"unlabeled_radios_count": len(locations), "unlabeled_radios": locations}
+
+
 def _blank_preserving_newlines(text: str) -> str:
     return "".join("\n" if c == "\n" else " " for c in text)
 
@@ -1137,6 +1227,12 @@ def render_markdown(report: Dict[str, Any]) -> str:
         for item in report.get("unlabeled_checkboxes", []):
             lines.append(f"  - `{item['file']}:{item['line']}` — {item['snippet']}")
         lines.append("")
+    if "unlabeled_radios_count" in report:
+        lines += ["## Unlabeled Radio controls", "",
+                  f"- Unlabeled controls: {report.get('unlabeled_radios_count', 0)}"]
+        for item in report.get("unlabeled_radios", []):
+            lines.append(f"  - `{item['file']}:{item['line']}` — {item['snippet']}")
+        lines.append("")
     return "\n".join(lines)
 
 
@@ -1171,6 +1267,8 @@ def main(argv: List[str] | None = None) -> int:
     parser.add_argument("--fail-on-unlabeled-sliders", action="store_true", help="With --audit-unlabeled-sliders, exit 1 when unlabeled Slider controls are found.")
     parser.add_argument("--audit-unlabeled-checkboxes", action="store_true", help="Add empty-label checkbox calls without accessibility labels to the report.")
     parser.add_argument("--fail-on-unlabeled-checkboxes", action="store_true", help="With --audit-unlabeled-checkboxes, exit 1 when unlabeled checkboxes are found.")
+    parser.add_argument("--audit-unlabeled-radios", action="store_true", help="Add empty-label radio calls without accessibility labels to the report.")
+    parser.add_argument("--fail-on-unlabeled-radios", action="store_true", help="With --audit-unlabeled-radios, exit 1 when unlabeled radios are found.")
     parser.add_argument("--fail-on-placeholders", action="store_true", help="Exit 1 when placeholder notices are found (also enables the audit).")
     parser.add_argument("--audit-scroll-shrink", action="store_true", help="Audit vertical ScrollArea auto_shrink([false, true]) chains without min_scrolled_height.")
     parser.add_argument("--fail-on-scroll-shrink", action="store_true", help="With --audit-scroll-shrink, exit 1 when unbounded scroll shrink chains are found.")
@@ -1196,6 +1294,9 @@ def main(argv: List[str] | None = None) -> int:
         return 2
     if args.fail_on_unlabeled_checkboxes and not args.audit_unlabeled_checkboxes:
         print("error: --fail-on-unlabeled-checkboxes requires --audit-unlabeled-checkboxes", file=sys.stderr)
+        return 2
+    if args.fail_on_unlabeled_radios and not args.audit_unlabeled_radios:
+        print("error: --fail-on-unlabeled-radios requires --audit-unlabeled-radios", file=sys.stderr)
         return 2
 
     res = scan_ui_dir(Path(args.source_dir), include_controls=args.include_controls, exclude_dirs=args.exclude_dirs, include_egui=args.include_egui)
@@ -1245,6 +1346,8 @@ def main(argv: List[str] | None = None) -> int:
         report.update(audit_unlabeled_sliders(src_root, args.exclude_dirs))
     if args.audit_unlabeled_checkboxes:
         report.update(audit_unlabeled_checkboxes(src_root, args.exclude_dirs))
+    if args.audit_unlabeled_radios:
+        report.update(audit_unlabeled_radios(src_root, args.exclude_dirs))
     if args.audit_scroll_shrink:
         report.update(audit_scroll_shrink(src_root, args.exclude_dirs))
     def _item_rows(want_button: bool) -> List[Dict[str, Any]]:
@@ -1413,6 +1516,10 @@ def main(argv: List[str] | None = None) -> int:
     if args.fail_on_unlabeled_checkboxes and report.get("unlabeled_checkboxes_count", 0) > 0:
         count = report["unlabeled_checkboxes_count"]
         print(f"unlabeled checkbox controls found: {count}", file=sys.stderr)
+        return 1
+    if args.fail_on_unlabeled_radios and report.get("unlabeled_radios_count", 0) > 0:
+        count = report["unlabeled_radios_count"]
+        print(f"unlabeled radio controls found: {count}", file=sys.stderr)
         return 1
     if args.fail_on_missing_dialog_dispatch and report.get("missing_dialog_dispatches_count", 0) > 0:
         print(f'missing dialog dispatch: {", ".join(report["missing_dialog_dispatches"])}', file=sys.stderr)
