@@ -138,6 +138,31 @@ def audit_placeholders(source_dir: Path, exclude_dirs: List[str] | None = None) 
     return {"count": len(locations), "by_file": dict(sorted(by_file.items())), "locations": locations}
 
 
+def audit_unlabeled_text_inputs(source_dir: Path, exclude_dirs: List[str] | None = None) -> Dict[str, Any]:
+    """Find TextEdit statements without an accessible label or widget info."""
+    locations: List[Dict[str, Any]] = []
+    text_edit_start = re.compile(r'\bTextEdit\s*::\s*(?:singleline|multiline)\s*\(')
+    accessible_marker = re.compile(r'\.\s*(?:labelled_by|accessible_name|widget_info)\s*\(')
+    for rust_file in iter_rust_files(source_dir, exclude_dirs):
+        try:
+            cleaned = _clean_source(rust_file.read_text(encoding="utf-8", errors="ignore"))
+        except OSError:
+            continue
+        rel = rust_file.name if source_dir.is_file() else rust_file.relative_to(source_dir).as_posix()
+        for match in text_edit_start.finditer(cleaned):
+            end = cleaned.find(";", match.end())
+            if end == -1:
+                end = len(cleaned)
+            statement = cleaned[match.start():end + (end < len(cleaned))]
+            if accessible_marker.search(statement):
+                continue
+            line = cleaned.count("\n", 0, match.start()) + 1
+            snippet = " ".join(statement.split())[:180]
+            locations.append({"file": rel, "line": line, "snippet": snippet})
+    locations.sort(key=lambda item: (item["file"], item["line"], item["snippet"]))
+    return {"unlabeled_text_inputs_count": len(locations), "unlabeled_text_inputs": locations}
+
+
 def _blank_preserving_newlines(text: str) -> str:
     return "".join("\n" if c == "\n" else " " for c in text)
 
@@ -697,6 +722,8 @@ def main(argv: List[str] | None = None) -> int:
     parser.add_argument("--fail-on-missing-dialog-dispatch", action="store_true", help="With --menus-rs, exit 2 when missing_dialog_dispatches_count > 0.")
     parser.add_argument("--markdown", default=None, help="Optional Markdown summary output path (unwired counts, control style consistency, menu dispatch status).")
     parser.add_argument("--audit-placeholders", action="store_true", help="Add unfinished UI string-literal notices to the report.")
+    parser.add_argument("--audit-unlabeled-inputs", action="store_true", help="Add TextEdit singleline/multiline statements without accessibility labels to the report.")
+    parser.add_argument("--fail-on-unlabeled-inputs", action="store_true", help="With --audit-unlabeled-inputs, exit 1 when unlabeled text inputs are found.")
     parser.add_argument("--fail-on-placeholders", action="store_true", help="Exit 1 when placeholder notices are found (also enables the audit).")
     parser.add_argument("--audit-scroll-shrink", action="store_true", help="Audit vertical ScrollArea auto_shrink([false, true]) chains without min_scrolled_height.")
     parser.add_argument("--fail-on-scroll-shrink", action="store_true", help="With --audit-scroll-shrink, exit 1 when unbounded scroll shrink chains are found.")
@@ -707,6 +734,9 @@ def main(argv: List[str] | None = None) -> int:
         return 2
     if args.fail_on_scroll_shrink and not args.audit_scroll_shrink:
         print("error: --fail-on-scroll-shrink requires --audit-scroll-shrink", file=sys.stderr)
+        return 2
+    if args.fail_on_unlabeled_inputs and not args.audit_unlabeled_inputs:
+        print("error: --fail-on-unlabeled-inputs requires --audit-unlabeled-inputs", file=sys.stderr)
         return 2
 
     res = scan_ui_dir(Path(args.source_dir), include_controls=args.include_controls, exclude_dirs=args.exclude_dirs, include_egui=args.include_egui)
@@ -746,6 +776,8 @@ def main(argv: List[str] | None = None) -> int:
     }
     if args.audit_placeholders or args.fail_on_placeholders:
         report["placeholder_audit"] = audit_placeholders(src_root, args.exclude_dirs)
+    if args.audit_unlabeled_inputs:
+        report.update(audit_unlabeled_text_inputs(src_root, args.exclude_dirs))
     if args.audit_scroll_shrink:
         report.update(audit_scroll_shrink(src_root, args.exclude_dirs))
     def _item_rows(want_button: bool) -> List[Dict[str, Any]]:
@@ -894,6 +926,10 @@ def main(argv: List[str] | None = None) -> int:
     if args.fail_on_scroll_shrink and report.get("unbounded_scroll_shrink_count", 0) > 0:
         count = report["unbounded_scroll_shrink_count"]
         print(f"unbounded vertical scroll shrink chains found: {count}", file=sys.stderr)
+        return 1
+    if args.fail_on_unlabeled_inputs and report.get("unlabeled_text_inputs_count", 0) > 0:
+        count = report["unlabeled_text_inputs_count"]
+        print(f"unlabeled TextEdit inputs found: {count}", file=sys.stderr)
         return 1
     if args.fail_on_missing_dialog_dispatch and report.get("missing_dialog_dispatches_count", 0) > 0:
         print(f'missing dialog dispatch: {", ".join(report["missing_dialog_dispatches"])}', file=sys.stderr)
