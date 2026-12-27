@@ -259,6 +259,9 @@ def _extract_dialogs(data: Dict[str, Any]) -> Dict[str, Any]:
     unlabeled_text_inputs_count = data.get("unlabeled_text_inputs_count")
     if _is_count(unlabeled_text_inputs_count):
         out["unlabeled_text_inputs_count"] = unlabeled_text_inputs_count
+    unlabeled_drag_values_count = data.get("unlabeled_drag_values_count")
+    if _is_count(unlabeled_drag_values_count):
+        out["unlabeled_drag_values_count"] = unlabeled_drag_values_count
     if "total_handled_interactive_controls" in data and data["total_handled_interactive_controls"] is not None:
         out["handled_interactive_controls"] = _require_int(data, "total_handled_interactive_controls", label)
     if "total_unwired_interactive_controls" in data and data["total_unwired_interactive_controls"] is not None:
@@ -344,6 +347,9 @@ def _extract_full_ui_dialogs(data: Dict[str, Any]) -> Dict[str, Any]:
     unlabeled_text_inputs_count = data.get("unlabeled_text_inputs_count")
     if _is_count(unlabeled_text_inputs_count):
         out["unlabeled_text_inputs_count"] = unlabeled_text_inputs_count
+    unlabeled_drag_values_count = data.get("unlabeled_drag_values_count")
+    if _is_count(unlabeled_drag_values_count):
+        out["unlabeled_drag_values_count"] = unlabeled_drag_values_count
     _add_missing_dispatches(out, data)
     sample: List[Dict[str, Any]] = []
     for key in ("unwired_interactive_items", "unwired_button_items", "egui_unwired_items"):
@@ -1586,6 +1592,12 @@ def _build_gate_checklist(sections: Dict[str, Any], control_style: Optional[Dict
         n = report.get("unlabeled_text_inputs_count") if isinstance(report, dict) else None
         if _is_count(n):
             add("UI TextEdit inputs labeled 100%", n == 0, f"{n} unlabeled TextEdit(s)")
+            break
+    for key in ("dialog_bindings", "full_ui_dialog_bindings"):
+        report = sections.get(key)
+        n = report.get("unlabeled_drag_values_count") if isinstance(report, dict) else None
+        if _is_count(n):
+            add("UI DragValue inputs labeled 100%", n == 0, f"{n} unlabeled DragValue(s)")
             break
     ms = sections.get("menu_shortcut_parity")
     if isinstance(ms, dict) and _is_count(ms.get("duplicate_shortcuts_count")):
