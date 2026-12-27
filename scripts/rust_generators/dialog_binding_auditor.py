@@ -174,6 +174,114 @@ def direct_response_label(scope: str, var: str) -> bool:
     return bool(direct_re.search(scope))
 
 
+def _matching_delimiter(text: str, open_idx: int, opening: str, closing: str) -> int:
+    """Find a balanced Rust delimiter pair in comment-cleaned source."""
+    depth = 0
+    in_str = False
+    i = open_idx
+    while i < len(text):
+        ch = text[i]
+        if in_str:
+            if ch == "\\" and i + 1 < len(text):
+                i += 2
+                continue
+            if ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+        elif ch == opening:
+            depth += 1
+        elif ch == closing:
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
+def _combo_statement_end(text: str, call_end: int) -> int:
+    """Find the statement semicolon after a combo call, including show_ui closures."""
+    i = call_end + 1
+    while i < len(text):
+        ch = text[i]
+        if ch == "(":
+            close = _find_matching_paren(text, i)
+            if close == -1:
+                return -1
+            i = close + 1
+            continue
+        if ch == "{":
+            close = _matching_delimiter(text, i, "{", "}")
+            if close == -1:
+                return -1
+            i = close + 1
+            continue
+        if ch == ";":
+            return i
+        i += 1
+    return -1
+
+
+def audit_unlabeled_combos(source_dir: Path, exclude_dirs: List[str] | None = None) -> Dict[str, Any]:
+    """Find egui and Win32 ComboBox statements without a direct accessible label."""
+    locations: List[Dict[str, Any]] = []
+    combo_start = re.compile(
+        r'\b(?:ComboBox\s*::\s*from_id_salt|win32_dlg\s*::\s*combo_box|'
+        r'ComboBox\s*::\s*from_label)\s*\('
+    )
+    for rust_file in iter_rust_files(source_dir, exclude_dirs):
+        try:
+            cleaned = _clean_source(rust_file.read_text(encoding="utf-8", errors="ignore"))
+        except OSError:
+            continue
+        rel = rust_file.name if source_dir.is_file() else rust_file.relative_to(source_dir).as_posix()
+        for match in combo_start.finditer(cleaned):
+            open_idx = cleaned.find("(", match.start(), match.end())
+            call_end = _find_matching_paren(cleaned, open_idx)
+            if call_end == -1:
+                continue
+            invocation = cleaned[match.start():call_end + 1]
+            if "from_label" in match.group(0):
+                first_arg = cleaned[open_idx + 1:call_end].lstrip()
+                if first_arg.startswith('"') and not first_arg.startswith('""'):
+                    continue
+                if not first_arg.startswith('""'):
+                    continue
+
+            statement_end = _combo_statement_end(cleaned, call_end)
+            if statement_end == -1:
+                continue
+            statement = cleaned[match.start():statement_end + 1]
+            show_match = re.search(r'\.\s*show_ui\s*\(', statement)
+            labeled = False
+            if show_match:
+                show_open = match.start() + show_match.end() - 1
+                show_close = _find_matching_paren(cleaned, show_open)
+                if show_close != -1:
+                    # Only inspect the chain after the complete show_ui call; closure contents
+                    # belong to popup children and cannot label the ComboBox response.
+                    outside_tail = cleaned[show_close + 1:statement_end]
+                    labeled = bool(ACCESSIBLE_MARKER_RE.search(outside_tail))
+                    if not labeled:
+                        before_start = match.start()
+                        boundary = max(cleaned.rfind(";", 0, before_start), cleaned.rfind("{", 0, before_start), cleaned.rfind("}", 0, before_start))
+                        prefix = cleaned[boundary + 1:before_start]
+                        binding = re.search(r'\blet\s+(?:mut\s+)?([A-Za-z_]\w*)\s*=\s*$', prefix)
+                        if binding:
+                            var = binding.group(1)
+                            follow_start = statement_end + 1
+                            labeled = direct_response_label(bounded_scope(cleaned, follow_start, var), var)
+            else:
+                labeled = bool(ACCESSIBLE_MARKER_RE.search(statement[len(invocation):]))
+            if labeled:
+                continue
+            line = cleaned.count("\n", 0, match.start()) + 1
+            line_start = cleaned.rfind("\n", 0, match.start()) + 1
+            locations.append({"file": rel, "line": line, "snippet": " ".join(statement.split())[:180]})
+    locations.sort(key=lambda item: (item["file"], item["line"], item["snippet"]))
+    return {"unlabeled_combos_count": len(locations), "unlabeled_combos": locations}
+
+
 def single_statement_builder_label(text: str, start: int, var: str) -> bool:
     """Check a builder only within one UI add statement and its response scope."""
     scope = bounded_scope(text, start, var)
@@ -819,6 +927,12 @@ def render_markdown(report: Dict[str, Any]) -> str:
         for item in report.get("unlabeled_drag_values", []):
             lines.append(f"  - `{item['file']}:{item['line']}` — {item['snippet']}")
         lines.append("")
+    if "unlabeled_combos_count" in report:
+        lines += ["## Unlabeled ComboBox controls", "",
+                  f"- Unlabeled controls: {report.get('unlabeled_combos_count', 0)}"]
+        for item in report.get("unlabeled_combos", []):
+            lines.append(f"  - `{item['file']}:{item['line']}` ??{item['snippet']}")
+        lines.append("")
     return "\n".join(lines)
 
 
@@ -847,6 +961,8 @@ def main(argv: List[str] | None = None) -> int:
     parser.add_argument("--fail-on-unlabeled-inputs", action="store_true", help="With --audit-unlabeled-inputs, exit 1 when unlabeled text inputs are found.")
     parser.add_argument("--audit-unlabeled-drag-values", action="store_true", help="Add egui DragValue controls without accessible labels to the report.")
     parser.add_argument("--fail-on-unlabeled-drag-values", action="store_true", help="With --audit-unlabeled-drag-values, exit 1 when unlabeled DragValue controls are found.")
+    parser.add_argument("--audit-unlabeled-combos", action="store_true", help="Add ComboBox controls without accessible labels to the report.")
+    parser.add_argument("--fail-on-unlabeled-combos", action="store_true", help="With --audit-unlabeled-combos, exit 1 when unlabeled ComboBox controls are found.")
     parser.add_argument("--fail-on-placeholders", action="store_true", help="Exit 1 when placeholder notices are found (also enables the audit).")
     parser.add_argument("--audit-scroll-shrink", action="store_true", help="Audit vertical ScrollArea auto_shrink([false, true]) chains without min_scrolled_height.")
     parser.add_argument("--fail-on-scroll-shrink", action="store_true", help="With --audit-scroll-shrink, exit 1 when unbounded scroll shrink chains are found.")
@@ -863,6 +979,9 @@ def main(argv: List[str] | None = None) -> int:
         return 2
     if args.fail_on_unlabeled_drag_values and not args.audit_unlabeled_drag_values:
         print("error: --fail-on-unlabeled-drag-values requires --audit-unlabeled-drag-values", file=sys.stderr)
+        return 2
+    if args.fail_on_unlabeled_combos and not args.audit_unlabeled_combos:
+        print("error: --fail-on-unlabeled-combos requires --audit-unlabeled-combos", file=sys.stderr)
         return 2
 
     res = scan_ui_dir(Path(args.source_dir), include_controls=args.include_controls, exclude_dirs=args.exclude_dirs, include_egui=args.include_egui)
@@ -906,6 +1025,8 @@ def main(argv: List[str] | None = None) -> int:
         report.update(audit_unlabeled_text_inputs(src_root, args.exclude_dirs))
     if args.audit_unlabeled_drag_values:
         report.update(audit_unlabeled_drag_values(src_root, args.exclude_dirs))
+    if args.audit_unlabeled_combos:
+        report.update(audit_unlabeled_combos(src_root, args.exclude_dirs))
     if args.audit_scroll_shrink:
         report.update(audit_scroll_shrink(src_root, args.exclude_dirs))
     def _item_rows(want_button: bool) -> List[Dict[str, Any]]:
@@ -1062,6 +1183,10 @@ def main(argv: List[str] | None = None) -> int:
     if args.fail_on_unlabeled_drag_values and report.get("unlabeled_drag_values_count", 0) > 0:
         count = report["unlabeled_drag_values_count"]
         print(f"unlabeled DragValue controls found: {count}", file=sys.stderr)
+        return 1
+    if args.fail_on_unlabeled_combos and report.get("unlabeled_combos_count", 0) > 0:
+        count = report["unlabeled_combos_count"]
+        print(f"unlabeled ComboBox controls found: {count}", file=sys.stderr)
         return 1
     if args.fail_on_missing_dialog_dispatch and report.get("missing_dialog_dispatches_count", 0) > 0:
         print(f'missing dialog dispatch: {", ".join(report["missing_dialog_dispatches"])}', file=sys.stderr)
