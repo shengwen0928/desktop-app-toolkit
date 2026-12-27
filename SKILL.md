@@ -1939,3 +1939,10 @@ Wave 263：`i18n_parity_auditor.py --audit-cmd-labels-dir DIR` 遞迴檢查 Rust
 - 新增 `--token-file TEMPLATE`，支援 `{port}`、`{localappdata}`、`{temp}` 佔位符；於連線前（以 `--startup-timeout-sec` 為上限輪詢）等待展開後的權杖檔出現且內容非空，以 UTF-8（容忍 BOM）讀取並去除前後空白後傳入 `Channel(...)`。與 `--launch-cmd` 併用時，若子程序在權杖檔出現前結束則立即失敗；未啟動子程序（`--port` 連線既有應用程式）時同樣會等待權杖檔。指定 `--token-file` 時優先於 `--token`。
 - 新增 `--wait-ready-min-elements INT`（預設 0＝不等待）：大於 0 時，在執行第一個對話框案例前輪詢 `--a11y-method`（預設 `ui.elements`），直到可見元素數量達到 INT，上限為 `--startup-timeout-sec`，行為對齊 `live_ui_capture.py` 的 `wait_ready`；逾時則關閉本工具啟動的子程序並 exit 2。
 - 權杖檔逾時、子程序提前結束或未就緒皆以 exit 2 回報；不帶新參數時行為與 Wave 276 完全相同。
+
+## Wave 278
+
+- 實測 Wave 277 對真實 `aiwcad.exe` 時發現：`--wait-ready-min-elements 30` 曾回報 `0 < 30 visible elements`。比對 `crates/ui-egui/src/control.rs` 的 `ui.elements`（回覆為 `{"ok":true,"result":[{id,label,role,rect,enabled,visible,...}]}`，`result` 直接是陣列）後確認 `element_list` / `is_visible` 的解析本身與真實綱要相符；根因是 `wait_ready` 沿用 `--timeout-ms`（預設 3000）的單次逾時，並把 RPC 逾時／錯誤靜默吞掉而只剩 0 計數。
+- `wait_ready` 改為：每次輪詢使用至少 10 秒的單次逾時（`Auditor.rpc` 新增 `timeout` 參數）、記錄並於逾時訊息附上 `last error`、並在每輪先檢查 `proc.poll()`，子程序已結束即以 `wait-ready aborted: launched app exited with code N` 立即中止。`is_visible` 另容忍字串或數字形式的 `visible`。
+- 新增 `--dismiss-startup-label TEXT`（可重複）：在第一個案例前點擊含該文字的可見按鈕，用於關閉遮蔽後續對話框的啟動期強制回應視窗（例如自動儲存復原提示的「稍後」）。
+- 實測限制：`units`、`dsettings` 於 `ui.inspect` 顯示 `dialog` 已開啟，但 `ui.elements` 不回報其控制項（截圖亦未見視窗），屬應用程式端缺口，稽核器會如實回報「dialog did not open」；`about` 可正常開啟並關閉。

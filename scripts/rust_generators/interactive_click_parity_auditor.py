@@ -125,7 +125,10 @@ def element_key(el: Dict[str, Any]) -> Any:
 
 
 def is_visible(el: Dict[str, Any]) -> bool:
-    return el.get("visible", True) is not False
+    v = el.get("visible", True)
+    if isinstance(v, str):
+        return v.strip().casefold() not in ("false", "0", "no", "hidden")
+    return v is True or (v is not False and v != 0)
 
 
 def label_of(el: Dict[str, Any]) -> str:
@@ -192,9 +195,10 @@ class Auditor:
         self.args = args
         self.timeout = max(0.05, args.timeout_ms / 1000.0)
 
-    def rpc(self, method: str, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    def rpc(self, method: str, params: Optional[Dict[str, Any]] = None,
+            timeout: Optional[float] = None) -> Dict[str, Any]:
         try:
-            return self.ch.call(method, params or {}, timeout=self.timeout)
+            return self.ch.call(method, params or {}, timeout=self.timeout if timeout is None else timeout)
         except (OSError, ValueError) as e:
             return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
@@ -203,6 +207,15 @@ class Auditor:
         if not reply.get("ok"):
             return None
         return element_list(reply.get("result"))
+
+    def dismiss_startup(self, label: str) -> bool:
+        """Click the first visible button containing `label`, then let the UI repaint."""
+        fails: List[str] = []
+        els = self.elements() or []
+        hit = [e for e in els if is_visible(e) and is_button(e)]
+        res = self.click(label, hit, fails)
+        time.sleep(0.5)
+        return bool(res.get("ok"))
 
     def trigger(self, case: Dict[str, Any]) -> Dict[str, Any]:
         cmd = str(case["trigger_command"])
@@ -562,6 +575,10 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--wait-ready-min-elements", type=int, default=0, metavar="INT",
                     help="before the first case, poll the a11y RPC until at least INT visible "
                          "elements exist (default 0 = skip); bounded by --startup-timeout-sec")
+    ap.add_argument("--dismiss-startup-label", action="append", metavar="TEXT", default=None,
+                    help="before the first case, click the visible button whose label contains TEXT "
+                         "(repeatable); closes modal startup dialogs, e.g. an autosave-recovery "
+                         "prompt, that otherwise hide every dialog the cases open")
     ap.add_argument("--spec-json", help="JSON list of interactive test cases")
     ap.add_argument("--output-json", required=True, help="report JSON (or generated spec) to write")
     ap.add_argument("--output-md", default=None, help="optional Markdown report to write")
@@ -696,20 +713,32 @@ def resolve_token(args: argparse.Namespace, port: int, deadline: float,
     return args.token
 
 
-def wait_ready(auditor: "Auditor", min_elements: int, budget_sec: float) -> int:
+def wait_ready(auditor: "Auditor", min_elements: int, budget_sec: float,
+               proc: "Optional[subprocess.Popen[bytes]]" = None) -> int:
     """Poll the a11y RPC until at least `min_elements` visible elements exist.
-    Returns the last visible count; raises RuntimeError on timeout."""
+    Returns the last visible count; raises RuntimeError on timeout or if the launched app exits.
+    A freshly started app may answer ui.elements slowly, so each poll gets a longer per-call
+    timeout than --timeout-ms, and the last RPC error is reported instead of a bare count."""
     deadline = time.monotonic() + max(0.1, budget_sec)
     count = 0
+    last_err: Any = None
     while True:
-        els = auditor.elements()
-        if els is not None:
-            count = sum(1 for e in els if is_visible(e))
+        if proc is not None and proc.poll() is not None:
+            raise RuntimeError(f"wait-ready aborted: launched app exited with code {proc.returncode}")
+        remaining = max(0.05, deadline - time.monotonic())
+        reply = auditor.rpc(auditor.args.a11y_method, None,
+                            timeout=min(max(auditor.timeout, 10.0), remaining + 1.0))
+        if reply.get("ok"):
+            count = sum(1 for e in element_list(reply.get("result")) if is_visible(e))
+            last_err = None
             if count >= min_elements:
                 return count
+        else:
+            last_err = reply.get("error")
         if time.monotonic() >= deadline:
             raise RuntimeError(f"wait-ready timeout after {budget_sec:.1f}s: "
-                               f"{count} < {min_elements} visible elements")
+                               f"{count} < {min_elements} visible elements"
+                               + (f" (last error: {last_err})" if last_err else ""))
         time.sleep(0.4)
 
 
@@ -857,7 +886,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         auditor = Auditor(ch, args)
         if args.wait_ready_min_elements > 0:
             try:
-                wait_ready(auditor, args.wait_ready_min_elements, args.startup_timeout_sec)
+                wait_ready(auditor, args.wait_ready_min_elements, args.startup_timeout_sec, proc)
             except RuntimeError as e:
                 if proc is not None:
                     shutdown_launched(proc, ch, args.quit_method)
@@ -865,6 +894,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                 ch.close()
                 print(f"error: {e}", file=sys.stderr)
                 return 2
+        for label in args.dismiss_startup_label or []:
+            auditor.dismiss_startup(label)
         results = [auditor.run_case(c) for c in cases]
     finally:
         try:
