@@ -189,11 +189,18 @@ def screenshot_window(hwnd: int, w: int, h: int, out_png: str) -> None:
     gdi32.GetDIBits.argtypes = [wintypes.HDC, wintypes.HBITMAP, wintypes.UINT, wintypes.UINT,
                                 ctypes.c_void_p, ctypes.POINTER(BIH), wintypes.UINT]
     hwnd_h = wintypes.HWND(hwnd)
-    wdc = user32.GetDC(hwnd_h)
-    mdc = gdi32.CreateCompatibleDC(wdc)
-    bmp = gdi32.CreateCompatibleBitmap(wdc, w, h)
-    old = gdi32.SelectObject(mdc, bmp)
+    wdc = mdc = bmp = old = None
     try:
+        wdc = user32.GetDC(hwnd_h)
+        if not wdc:
+            raise OSError("GetDC failed")
+        mdc = gdi32.CreateCompatibleDC(wdc)
+        if not mdc:
+            raise OSError("CreateCompatibleDC failed")
+        bmp = gdi32.CreateCompatibleBitmap(wdc, w, h)
+        if not bmp:
+            raise OSError("CreateCompatibleBitmap failed")
+        old = gdi32.SelectObject(mdc, bmp)
         if not user32.PrintWindow(hwnd_h, mdc, 2):
             raise OSError("PrintWindow failed")
         # GetDIBits requires the bitmap to not be selected into any DC.
@@ -209,13 +216,38 @@ def screenshot_window(hwnd: int, w: int, h: int, out_png: str) -> None:
         rgb[1::3] = bgra[1::4]
         rgb[2::3] = bgra[0::4]
     finally:
-        if old is not None:
+        if old is not None and mdc:
             gdi32.SelectObject(mdc, old)
-        gdi32.DeleteObject(bmp)
-        gdi32.DeleteDC(mdc)
-        user32.ReleaseDC(hwnd_h, wdc)
+        if bmp:
+            gdi32.DeleteObject(bmp)
+        if mdc:
+            gdi32.DeleteDC(mdc)
+        if wdc:
+            user32.ReleaseDC(hwnd_h, wdc)
     with open(out_png, "wb") as f:
         f.write(_png_bytes(w, h, bytes(rgb)))
+
+
+def capture_window_png(out_png: str, pid: Optional[int] = None, title_regex: Optional[str] = None,
+                       process_name: Optional[str] = None, exclude_hwnd: Optional[int] = None
+                       ) -> Optional[Dict[str, Any]]:
+    """Capture the best matching visible window to `out_png`; return its info dict or None.
+
+    Prefers a window other than `exclude_hwnd` (e.g. the main window) so a child/dialog
+    window of the target process is chosen when one exists. Never raises."""
+    if not IS_WINDOWS:
+        return None
+    try:
+        matched = filter_windows(enumerate_windows(), process_name, pid, title_regex)
+        if exclude_hwnd is not None:
+            matched = [w for w in matched if w["hwnd"] != exclude_hwnd] or matched
+        target = pick_window(matched)
+        if target is None:
+            return None
+        screenshot_window(target["hwnd"], target["rect"][2], target["rect"][3], out_png)
+        return target
+    except Exception:
+        return None
 
 
 def build_parser() -> argparse.ArgumentParser:

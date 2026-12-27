@@ -1954,3 +1954,17 @@ Wave 263：`i18n_parity_auditor.py --audit-cmd-labels-dir DIR` 遞迴檢查 Rust
 - 可靠關閉：`close` 每一步（`ui.dialog.close`、`ui.key Escape`、`cmdline.key Escape`）後都驗證對話框是否真的消失；Escape 無效時自動在新出現的按鈕中尋找 `Close`、`Cancel`、`OK`、`關閉`、`取消`、`確定`、`×` 並以 `ui.click` 點擊，再次驗證。
 - 原生視窗偵測：控制項未出現於 `ui.elements` 時，改查 `ui.inspect` 的 `dialog` 欄位（`result.ui.dialog`）；若相較觸發前已改變，記錄 `opened_as_native_viewport: true` 與 `dialog`，關閉後確認 `dialog` 清空，不再誤報 `failed_to_open`。
 - `trigger_command` 以 `ui.` 開頭時，依 `crates/ui-egui/src/control.rs` 改用 `ui.menu.invoke`（`{command}`，會呼叫 `menus::activate` 派送 UI-only 指令）觸發；新增 `--ui-command-method` 可覆寫。
+
+## Wave 280
+
+- `interactive_click_parity_auditor.py` 單次實測即可同時為每個對話框截圖並產出可直接餵給 `visual_screenshot_parity_auditor.py --capture-manifest` 的清單，不需另跑 `live_ui_capture.py`。
+- `--screenshot-out-dir DIR`：對話框成功開啟時（主視窗內或原生 OS 視窗）擷取 PNG 至 `DIR/<safe_name>.png`（名稱淨化為 `[A-Za-z0-9_.-]`），並在每筆稽核紀錄加入 `screenshot_path`；擷取失敗不影響稽核結果（僅記錄 `screenshot_error`）。
+- `--screenshot-method METHOD`（預設 `ui.screenshot`）：主視窗截圖 RPC，先以 `{"path": PNG}` 呼叫；若未寫檔而回傳 `image_base64`／`png_base64`／`data`，則解碼後自行寫入。
+- `--screenshot-native-win32`（設定 `--screenshot-out-dir` 且為 Windows 時預設啟用，可用 `--no-screenshot-native-win32` 關閉）：偵測到 `opened_as_native_viewport` 或 RPC 截圖失敗時，改以同層 `os_window_probe.capture_window_png` 擷取目標程序（`--launch-cmd` 啟動者以 PID，否則以對話框標題）的 Win32 視窗；`os_window_probe.py` 新增 `capture_window_png()`，延遲匯入，非 Windows 或缺少模組時靜默略過。
+- `--emit-capture-manifest PATH`（須搭配 `--screenshot-out-dir`）：寫出 `{"shots": [{name, path, trigger_command, dialog_rect}], "screen_inventory": [{name, out_png}]}`；`screen_inventory` 為 `visual_screenshot_parity_auditor.py --capture-manifest` 實際讀取的欄位，`shots` 為完整中繼資料。
+
+## Wave 281
+
+- `reference_app_batch_harvester.py` 的 COM 派送改為非阻塞：實測 AutoCAD 2027 COM 的 `SendCommand` 開啟 modal 對話框時會同步阻塞，直到對話框關閉才返回。`com_send()` 改用 `subprocess.Popen` 並回傳 Popen 控制代碼，harvester 可立即輪詢新對話框視窗、記錄精確尺寸、擷取 PNG，再送 `WM_CLOSE` 解除 modal 阻塞。
+- 對話框關閉後（`finally`）由 `com_finish()` 等待 COM 程序最多 3 秒自然結束，逾時則 `terminate`、再 `kill`；若 COM 程序在任何對話框出現前即以非 0 結束，`com_error()` 會擷取 stderr 並回報真正的 COM 錯誤（而非「no new dialog window detected」）。
+- 適用於所有以同步 modal 阻塞 `SendCommand` 的宿主程式；Wave 280 修正：截圖檔名淨化後撞名時自動加 `_2`、`_3`…（`interactive_click_parity_auditor.py`），`os_window_probe.screenshot_window` 對 GDI 控制代碼做 null 檢查並於 `finally` 逐一防護釋放。

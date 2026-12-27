@@ -268,20 +268,47 @@ def resolve_mode(mode: str, progid: Optional[str]) -> str:
     return mode
 
 
-def com_send(progid: str, command: str) -> None:
-    """Deliver `command` through COM `SendCommand` (PowerShell, stdlib only; no focus needed)."""
+def com_send(progid: str, command: str) -> Any:
+    """Dispatch `command` through COM `SendCommand` without blocking; returns the Popen handle.
+
+    SendCommand blocks synchronously while a modal dialog it opened is up, so the caller must
+    poll for the dialog, close it, then call `com_finish` to reap the process."""
     import subprocess
     env = dict(os.environ, HARVEST_PROGID=progid, HARVEST_CMD=command)
     try:
-        proc = subprocess.run(
+        return subprocess.Popen(
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", COM_PS_SCRIPT],
-            env=env, capture_output=True, text=True, timeout=COM_TIMEOUT_S)
-    except subprocess.TimeoutExpired:
-        return  # SendCommand blocks while a modal dialog it opened is up: command was queued
+            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     except OSError as e:
         raise OSError(f"cannot launch powershell for COM: {e}") from e
-    if proc.returncode != 0:
-        raise OSError(f"COM SendCommand failed: {(proc.stderr or proc.stdout).strip()[:300]}")
+
+
+def com_error(proc: Any) -> Optional[str]:
+    """Error text when the COM process already exited non-zero, else None (still running/ok)."""
+    if proc is None or proc.poll() in (None, 0):
+        return None
+    out, err = proc.communicate()
+    return f"COM SendCommand failed: {(err or out or '').strip()[:300]}"
+
+
+def com_finish(proc: Any, timeout_s: float = 3.0) -> None:
+    """Wait up to `timeout_s` for the COM process to exit; terminate/kill it if stuck."""
+    if proc is None:
+        return
+    import subprocess
+    try:
+        proc.communicate(timeout=timeout_s)
+        return
+    except subprocess.TimeoutExpired:
+        proc.terminate()
+    try:
+        proc.communicate(timeout=1.0)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        try:
+            proc.communicate(timeout=1.0)
+        except subprocess.TimeoutExpired:
+            pass
 
 
 def close_dialog(kb: Keyboard, keys: List[str], hwnd: Optional[int] = None,
@@ -338,11 +365,12 @@ def harvest_one(kb: Keyboard, step: Dict[str, Any], process_name: str, out_dir: 
         return res
     before = _process_windows(process_name)  # baseline after reaching clean idle state
     dialog: Optional[Dict[str, Any]] = None
+    com_proc: Any = None
     try:
         if mode == "com":
             if not progid:
                 raise ValueError("--input-mode com requires --com-progid")
-            com_send(progid, step["command"])
+            com_proc = com_send(progid, step["command"])
         elif mode == "wm_char":
             kb.post_text(main["hwnd"], step["command"])
             kb.post_key(main["hwnd"], VK_RETURN)
@@ -355,9 +383,13 @@ def harvest_one(kb: Keyboard, step: Dict[str, Any], process_name: str, out_dir: 
             dialog = detect_new_dialog(before, _process_windows(process_name), main["hwnd"])
             if dialog is not None or time.time() >= deadline:
                 break
+            com_err = com_error(com_proc)
+            if com_err:
+                res["error"] = com_err
+                return res
             time.sleep(0.1)
         if dialog is None:
-            res["error"] = "no new dialog window detected"
+            res["error"] = com_error(com_proc) or "no new dialog window detected"
             return res
         w, h = int(dialog["rect"][2]), int(dialog["rect"][3])
         res.update({"title": dialog["title"], "class_name": dialog["class_name"], "size": [w, h]})
@@ -377,6 +409,7 @@ def harvest_one(kb: Keyboard, step: Dict[str, Any], process_name: str, out_dir: 
                 res["closed"] = not kb.is_visible(dialog["hwnd"])
         except OSError as e:
             res.setdefault("close_error", str(e))
+        com_finish(com_proc)  # closing the modal unblocks SendCommand; reap or kill if stuck
     return res
 
 

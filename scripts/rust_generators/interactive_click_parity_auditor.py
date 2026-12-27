@@ -17,6 +17,7 @@ dialog id (string match arms) and writes a ready-to-run spec so no dialog is mis
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import re
@@ -258,6 +259,7 @@ class Auditor:
         self.ch = ch
         self.args = args
         self.timeout = max(0.05, args.timeout_ms / 1000.0)
+        self._used_shot_stems: set = set()
 
     def rpc(self, method: str, params: Optional[Dict[str, Any]] = None,
             timeout: Optional[float] = None) -> Dict[str, Any]:
@@ -271,6 +273,74 @@ class Auditor:
         if not reply.get("ok"):
             return None
         return element_list(reply.get("result"))
+
+    # ---- Wave 280: per-dialog screenshot capture
+    def shot_path(self, name: Any) -> Path:
+        safe = re.sub(r"[^A-Za-z0-9_.-]", "_", str(name)) or "dialog"
+        stem, n = safe, 2
+        while stem.lower() in self._used_shot_stems:
+            stem = f"{safe}_{n}"
+            n += 1
+        self._used_shot_stems.add(stem.lower())
+        return Path(self.args.screenshot_out_dir) / f"{stem}.png"
+
+    def capture_main(self, out_png: Path) -> bool:
+        """Capture the main viewport through the screenshot RPC (file write or base64 payload)."""
+        reply = self.rpc(self.args.screenshot_method, {"path": str(out_png)}, timeout=max(self.timeout, 5.0))
+        if not reply.get("ok"):
+            return False
+        if out_png.is_file() and out_png.stat().st_size > 0:
+            return True
+        res = reply.get("result")
+        if isinstance(res, dict):
+            for key in ("image_base64", "png_base64", "data"):
+                b64 = res.get(key)
+                if isinstance(b64, str) and b64:
+                    try:
+                        raw = base64.b64decode(b64.split(",", 1)[-1])
+                    except (ValueError, TypeError):
+                        continue
+                    if raw:
+                        out_png.write_bytes(raw)
+                        return True
+        return False
+
+    def capture_native(self, out_png: Path, title: Optional[str]) -> bool:
+        """Capture a Win32 window of the target process via the sibling os_window_probe module."""
+        try:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            try:
+                from os_window_probe import capture_window_png  # type: ignore
+            finally:
+                sys.path.pop(0)
+        except Exception:  # noqa: BLE001 - optional, non-Windows or module missing
+            return False
+        pid = getattr(self, "pid", None)
+        rx = re.escape(title) if title and pid is None else None
+        if pid is None and rx is None:
+            return False
+        return capture_window_png(str(out_png), pid=pid, title_regex=rx) is not None
+
+    def capture(self, rec: Dict[str, Any], case: Dict[str, Any], native: bool) -> None:
+        """Capture a screenshot of the open dialog and record it on `rec` (never raises)."""
+        if not self.args.screenshot_out_dir:
+            return
+        try:
+            out = self.shot_path(case.get("name"))
+            out.parent.mkdir(parents=True, exist_ok=True)
+            ok = False
+            if not native:
+                ok = self.capture_main(out)
+            if not ok and (native or self.args.screenshot_native_win32):
+                ok = self.capture_native(out, rec.get("dialog"))
+            if ok and out.is_file():
+                rec["screenshot_path"] = str(out)
+                bounds = rec.get("bounds")
+                rec["_dialog_rect"] = ([round(bounds[0]), round(bounds[1]),
+                                        round(bounds[2] - bounds[0]), round(bounds[3] - bounds[1])]
+                                       if isinstance(bounds, (list, tuple)) and len(bounds) == 4 else None)
+        except Exception as e:  # noqa: BLE001
+            rec["screenshot_error"] = f"{type(e).__name__}: {e}"
 
     def dismiss_startup(self, label: str) -> bool:
         """Click the first visible button containing `label`, then let the UI repaint."""
@@ -368,6 +438,7 @@ class Auditor:
                     rec["opened"] = True
                     rec["opened_as_native_viewport"] = True
                     rec["dialog"] = dlg
+                    self.capture(rec, case, native=True)
                     closed_ok, how = self.close(case)
                     rec["close_via"] = how
                     deadline = time.time() + self.timeout
@@ -381,6 +452,7 @@ class Auditor:
                 return rec
             info = analyse_popup(new, state_viewport(state))
             rec.update(info)
+            self.capture(rec, case, native=False)
             exp = case.get("expected_size")
             if isinstance(exp, (list, tuple)) and len(exp) == 2:
                 actual = info.get("frame_size") or info.get("size")
@@ -727,6 +799,22 @@ def build_parser() -> argparse.ArgumentParser:
                     help="seconds to wait for the launched app's control channel (default 20.0)")
     ap.add_argument("--quit-method", default="app.quit",
                     help="RPC called to gracefully quit the launched app (default app.quit)")
+    ap.add_argument("--screenshot-out-dir", metavar="DIR", default=None,
+                    help="capture a PNG of every dialog that opens to DIR/<safe_name>.png "
+                         "(name sanitized to [A-Za-z0-9_.-]); adds screenshot_path to each record")
+    ap.add_argument("--screenshot-method", default="ui.screenshot",
+                    help="RPC capturing the main viewport (tries {\"path\": PNG}, else decodes "
+                         "image_base64/png_base64/data; default ui.screenshot)")
+    ap.add_argument("--screenshot-native-win32", dest="screenshot_native_win32",
+                    action="store_true", default=None,
+                    help="fall back to a Win32 window capture (os_window_probe) for native dialog "
+                         "viewports or when the RPC fails; default on for Windows with --screenshot-out-dir")
+    ap.add_argument("--no-screenshot-native-win32", dest="screenshot_native_win32",
+                    action="store_false", help="disable the Win32 window-capture fallback")
+    ap.add_argument("--emit-capture-manifest", metavar="PATH", default=None,
+                    help="write a capture manifest for visual_screenshot_parity_auditor "
+                         "--capture-manifest: {shots:[{name,path,trigger_command,dialog_rect}], "
+                         "screen_inventory:[{name,out_png}]}; requires --screenshot-out-dir")
     ap.add_argument("--dry-run-plan", action="store_true",
                     help="load and validate --spec-json without connecting; no --port needed")
     return ap
@@ -897,6 +985,10 @@ def shutdown_launched(proc: "subprocess.Popen[bytes]", ch: Optional[Channel],
 def main(argv: Optional[List[str]] = None) -> int:
     ap = build_parser()
     args = ap.parse_args(argv)
+    if args.emit_capture_manifest and not args.screenshot_out_dir:
+        ap.error("--emit-capture-manifest requires --screenshot-out-dir")
+    if args.screenshot_native_win32 is None:
+        args.screenshot_native_win32 = bool(args.screenshot_out_dir) and os.name == "nt"
 
     if not args.emit_default_spec_from_dialogs and (
             args.command_map_json or args.menus_rs or args.engine_cmd_dir):
@@ -992,6 +1084,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 2
     try:
         auditor = Auditor(ch, args)
+        auditor.pid = proc.pid if proc is not None else None
         if args.wait_ready_min_elements > 0:
             try:
                 wait_ready(auditor, args.wait_ready_min_elements, args.startup_timeout_sec, proc)
@@ -1011,6 +1104,17 @@ def main(argv: Optional[List[str]] = None) -> int:
                 shutdown_launched(proc, ch, args.quit_method)
         finally:
             ch.close()
+
+    shots = []
+    for r in results:
+        rect = r.pop("_dialog_rect", None)
+        if r.get("screenshot_path"):
+            shots.append({"name": r.get("name"), "path": r["screenshot_path"],
+                          "trigger_command": r.get("trigger_command"), "dialog_rect": rect})
+    if args.emit_capture_manifest:
+        write_json(args.emit_capture_manifest, {
+            "shots": shots,
+            "screen_inventory": [{"name": s["name"], "out_png": s["path"]} for s in shots]})
 
     passed = sum(1 for r in results if r["ok"])
     total = len(results)
