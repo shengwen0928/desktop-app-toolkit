@@ -182,6 +182,52 @@ def compute_pil(ref, cand, zones):
     return mad, match, edge, zr
 
 
+def compute_inner_metrics(ref, cand, inset_px: int) -> Optional[Dict[str, Any]]:
+    """Interior-only metrics on [N, N, W-N, H-N] (excludes OS drop-shadow borders); None when disabled/too small."""
+    n = int(inset_px or 0)
+    w, h = ref.size
+    if n <= 0 or w <= 2 * n or h <= 2 * n:
+        return None
+    box = (n, n, w - n, h - n)
+    mad, match, edge, _ = (compute_np if np is not None else compute_pil)(ref.crop(box), cand.crop(box), {})
+    return {"inset_px": n,
+            "rgb_similarity_pct": round(100.0 * (1 - mad / 255.0), 4),
+            "pixel_match_within_tol_pct": round(float(match), 4),
+            "edge_similarity_pct": round(float(edge), 4)}
+
+
+def inner_summary(screens: List[Dict[str, Any]], inset_px: int) -> Dict[str, Any]:
+    """Mean interior metrics across screens carrying ``inner_metrics``; empty dict when none do."""
+    ims = [s["inner_metrics"] for s in screens if isinstance(s.get("inner_metrics"), dict)]
+    if not ims:
+        return {}
+
+    def mean(k: str) -> float:
+        return round(sum(m[k] for m in ims) / len(ims), 4)
+
+    return {"inner_inset_px": int(inset_px),
+            "mean_inner_rgb_similarity_pct": mean("rgb_similarity_pct"),
+            "mean_inner_pixel_match_within_tol_pct": mean("pixel_match_within_tol_pct"),
+            "mean_inner_edge_similarity_pct": mean("edge_similarity_pct")}
+
+
+def inner_markdown(screens: List[Dict[str, Any]], summary: Dict[str, Any]) -> List[str]:
+    rows = [(s.get("screen_id") or s.get("name"), s["inner_metrics"]) for s in screens
+            if s.get("status", "ok") == "ok" and isinstance(s.get("inner_metrics"), dict)]
+    if not rows:
+        return []
+    L = ["", f"## Interior Parity (Inset {rows[0][1]['inset_px']}px, Excluding OS Shadow Border)", ""]
+    if summary.get("inner_inset_px"):
+        L += [f"- mean_inner_rgb_similarity_pct: {summary['mean_inner_rgb_similarity_pct']}",
+              f"- mean_inner_pixel_match_within_tol_pct: {summary['mean_inner_pixel_match_within_tol_pct']}",
+              f"- mean_inner_edge_similarity_pct: {summary['mean_inner_edge_similarity_pct']}", ""]
+    L += ["| screen | inset px | inner rgb % | inner match % | inner edge % |", "|---|---|---|---|---|"]
+    for sid, m in rows:
+        L.append(f"| {sid} | {m['inset_px']} | {m['rgb_similarity_pct']} | "
+                 f"{m['pixel_match_within_tol_pct']} | {m['edge_similarity_pct']} |")
+    return L
+
+
 def compute_worst_regions(ref, cand, zones: Dict[str, List[float]], zones_out: Dict[str, Any],
                           top_k: int = 3) -> List[Dict[str, Any]]:
     """Up to ``top_k`` zones with the lowest (rgb_similarity_pct, edge_similarity_pct), ascending.
@@ -677,7 +723,8 @@ def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
           hotspot_border_margin: int = 8,
           profile_zones: Optional[List[str]] = None,
           probe_accent_rect: bool = False,
-          probe_layout_boxes: bool = False) -> Dict[str, Any]:
+          probe_layout_boxes: bool = False,
+          inner_inset_px: int = 0) -> Dict[str, Any]:
     if Image is None:
         raise RuntimeError("Pillow is required (pip install pillow)")
     ref = Image.open(ref_path).convert("RGB")
@@ -752,6 +799,9 @@ def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
             extra["primary_button_probe"] = pb
     if probe_layout_boxes:
         extra["layout_box_probes"] = layout_box_probes(ref, cand_cmp)
+    inner = compute_inner_metrics(ref, cand_cmp, inner_inset_px)
+    if inner:
+        extra["inner_metrics"] = inner
     return {
         **extra,
         "worst_regions_top3": compute_worst_regions(ref, cand_cmp, zones, zones_out),
@@ -1212,6 +1262,8 @@ def to_markdown(r: Dict[str, Any]) -> str:
         L.append(probe_markdown_line(None, r["primary_button_probe"]))
     if r.get("layout_box_probes"):
         L += layout_box_markdown(None, r["layout_box_probes"])
+    if r.get("inner_metrics"):
+        L += inner_markdown([{"name": "single", "inner_metrics": r["inner_metrics"]}], {})
     if r.get("top_hotspots"):
         L += ["", "## Top Diff Hotspots", ""] + hotspot_rows(r["top_hotspots"])
     L += ["", "Worst zones: " + ", ".join(f"{w['zone']} ({w['rgb_similarity_pct']})" for w in r["worst_zones"]), ""]
@@ -1294,7 +1346,8 @@ def audit_batch(pairs_path: str, max_shift_px: int = 3, diff_dir: Optional[str] 
                 annotate_hotspots_dir: Optional[str] = None,
                 hotspot_border_margin: int = 8,
                 probe_accent_rect: bool = False,
-                probe_layout_boxes: bool = False) -> Dict[str, Any]:
+                probe_layout_boxes: bool = False,
+                inner_inset_px: int = 0) -> Dict[str, Any]:
     screens: List[Dict[str, Any]] = []
     for i, it in enumerate(load_pairs(pairs_path)):
         name = str(it.get("name") or f"screen_{i}")
@@ -1309,7 +1362,8 @@ def audit_batch(pairs_path: str, max_shift_px: int = 3, diff_dir: Optional[str] 
                     annotate_hotspots_dir=annotate_hotspots_dir, annotate_name=name,
                     hotspot_border_margin=hotspot_border_margin,
                     probe_accent_rect=probe_accent_rect,
-                    probe_layout_boxes=probe_layout_boxes)
+                    probe_layout_boxes=probe_layout_boxes,
+                    inner_inset_px=inner_inset_px)
         rep["name"] = name
         rep["worst_zone_shifts"] = worst_zone_shifts(rep.get("zones"), rep.get("alignment_diagnostics"))
         rep["reference"] = it["reference"]
@@ -1338,6 +1392,7 @@ def audit_batch(pairs_path: str, max_shift_px: int = 3, diff_dir: Optional[str] 
             "size_matched_count": sum(1 for s in screens if s["size_match"]),
             **primary_button_alignment_counts(screens),
             **layout_box_alignment_counts(screens),
+            **inner_summary(screens, inner_inset_px),
         },
         "screens": screens,
     }
@@ -1416,7 +1471,8 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
                    entries: Optional[List[Dict[str, Any]]] = None,
                    emit_diff_dir: Optional[str] = None,
                    probe_accent_rect: bool = False,
-                   probe_layout_boxes: bool = False) -> Dict[str, Any]:
+                   probe_layout_boxes: bool = False,
+                   inner_inset_px: int = 0) -> Dict[str, Any]:
     """Run the single-pair audit() for every manifest entry; per-screen failures are recorded, not raised.
 
     ``emit_diff_dir`` (created on demand) receives ``<screen>_diff.png`` for every audited screen and each
@@ -1454,7 +1510,8 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
                         annotate_hotspots_dir=annotate_hotspots_dir, annotate_name=safe,
                         hotspot_border_margin=hotspot_border_margin,
                         probe_accent_rect=probe_accent_rect,
-                        probe_layout_boxes=probe_layout_boxes)
+                        probe_layout_boxes=probe_layout_boxes,
+                        inner_inset_px=inner_inset_px)
             wz = rep["worst_zones"][0] if rep["worst_zones"] else None
             frame_bad = [{"side": side, "ref_hex": d["ref_median_hex"], "cand_hex": d["cand_median_hex"],
                           "mean_abs_rgb_diff": d["mean_abs_rgb_diff"]}
@@ -1482,6 +1539,7 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
                 **({"primary_button_probe": rep["primary_button_probe"]}
                    if rep.get("primary_button_probe") else {}),
                 **({"layout_box_probes": rep["layout_box_probes"]} if rep.get("layout_box_probes") else {}),
+                **({"inner_metrics": rep["inner_metrics"]} if rep.get("inner_metrics") else {}),
             })
         except Exception as exc:  # noqa: BLE001
             failed += 1
@@ -1504,6 +1562,7 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
         **primary_button_alignment_counts(ok),
         **layout_box_alignment_counts(ok),
     }
+    inner_sum = inner_summary(ok, inner_inset_px)
     if emit_diff_dir:
         shots = [s for s in ok if s.get("diff_image") and Path(s["diff_image"]).is_file()]
         if shots:
@@ -1558,6 +1617,7 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
         "mean_rgb_similarity_pct": mean("rgb_similarity_pct"),
         "mean_pixel_match_within_tol_pct": mean("pixel_match_within_tol_pct"),
         "mean_edge_similarity_pct": mean("edge_similarity_pct"),
+        **inner_sum,
         "worst_screen": ({"screen_id": worst["screen_id"], "rgb_similarity_pct": worst["rgb_similarity_pct"]}
                          if worst else None),
         "per_screen": per_screen,
@@ -1641,6 +1701,7 @@ def manifest_to_markdown(r: Dict[str, Any]) -> str:
         L.append(f"| {s['screen_id']} | ok | {s['resolution_matched']} | {s['rgb_similarity_pct']} | "
                  f"{s['pixel_match_within_tol_pct']} | {s['edge_similarity_pct']} | {s['mean_abs_rgb_diff']} | "
                  f"{wz['zone'] + ' (' + str(wz['rgb_similarity_pct']) + ')' if wz else 'n/a'} |")
+    L += inner_markdown(r["per_screen"], r)
     L += top_priorities_markdown(r["per_screen"])
     L += baseline_delta_markdown(r)
     L += worst_regions_markdown(r["per_screen"])
@@ -1694,6 +1755,7 @@ def batch_to_markdown(r: Dict[str, Any]) -> str:
         L.append(f"| {sc['name']} | {sc['zones_mode']} | {sc['reference_size']} | {sc['candidate_size']} | "
                  f"{sc['size_match']} | {sc['resized']} | {o['rgb_similarity_pct']} | "
                  f"{o['pixel_match_within_tol_pct']} | {o['edge_similarity_pct']} | {o['mean_abs_rgb_diff']} |")
+    L += inner_markdown(r["screens"], s)
     L += top_priorities_markdown(r["screens"])
     L += worst_regions_markdown(r["screens"])
     for sc in r["screens"]:
@@ -1769,7 +1831,11 @@ def main(argv: Optional[List[str]] = None) -> int:
                         "[{reference, candidate, delta_xywh}] and a Markdown table")
     p.add_argument("--baseline-report",
                    help="previous visual audit JSON (single or batch); adds delta_vs_baseline and a Markdown delta table")
+    p.add_argument("--inner-inset-px", type=int, default=0,
+                   help="also compute interior-only metrics on the box [N, N, W-N, H-N] (excludes translucent "
+                        "OS window drop-shadow borders); primary full-frame metrics are unchanged (0 disables)")
     a = p.parse_args(argv)
+    inset = max(0, a.inner_inset_px)
     if a.capture_manifest and (a.batch_manifest or a.pairs_json or a.reference_png or a.candidate_png):
         p.error("--capture-manifest is mutually exclusive with --batch-manifest, --pairs-json and "
                 "--reference/--candidate")
@@ -1802,7 +1868,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                                     zone_preset=a.zone_preset, entries=entries,
                                     emit_diff_dir=a.emit_diff_dir,
                                     probe_accent_rect=a.probe_accent_rect,
-                                    probe_layout_boxes=a.probe_layout_boxes)
+                                    probe_layout_boxes=a.probe_layout_boxes,
+                                    inner_inset_px=inset)
         elif a.pairs_json:
             if Image is None:
                 raise RuntimeError("Pillow is required (pip install pillow)")
@@ -1811,7 +1878,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                                  min(1.0, max(0.0, a.hotspot_min_density)), a.annotate_hotspots_dir,
                                  max(0, a.hotspot_border_margin),
                                  probe_accent_rect=a.probe_accent_rect,
-                                 probe_layout_boxes=a.probe_layout_boxes)
+                                 probe_layout_boxes=a.probe_layout_boxes,
+                                 inner_inset_px=inset)
         else:
             report = audit(a.reference_png, a.candidate_png, a.zones_json, a.output_diff_png,
                            max(0, a.max_shift_px), a.sub_bands, a.crop_diff_zones_dir,
@@ -1822,6 +1890,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                            profile_zones=a.profile_zone,
                            probe_accent_rect=a.probe_accent_rect,
                            probe_layout_boxes=a.probe_layout_boxes,
+                           inner_inset_px=inset,
                            zones_override=None if a.zones_json else preset_zones(a.zone_preset))
         if a.baseline_report:
             base = load_baseline(a.baseline_report)
