@@ -253,6 +253,8 @@ def main() -> int:
                      help="With --dialog-audit-control-style, pass --styled-prefix <value>.")
     six.add_argument("--dialog-min-style-consistency-pct", type=float, default=None,
                      help="With --dialog-audit-control-style, pass --min-style-consistency-pct <value> (auditor exits 2 below threshold).")
+    six.add_argument("--dialog-exclude-style-files", action="append", default=[],
+                     help="With --dialog-audit-control-style, exclude a file from the control-style audit; repeatable.")
     six.add_argument("--ui-menus-rs", type=Path, default=None,
                      help="Menus source file forwarded to dialog-binding-auditor as --menus-rs (dialog dispatch cross-check).")
     six.add_argument("--dialog-fail-on-missing-dispatch", action="store_true",
@@ -519,6 +521,8 @@ def main() -> int:
                 dialog_args += ["--styled-prefix", args.dialog_styled_prefix]
             if args.dialog_min_style_consistency_pct is not None:
                 dialog_args += ["--min-style-consistency-pct", str(args.dialog_min_style_consistency_pct)]
+            for entry in args.dialog_exclude_style_files:
+                dialog_args += ["--exclude-style-files", entry]
         if args.ui_menus_rs is not None:
             dialog_args += ["--menus-rs", str(args.ui_menus_rs.resolve(strict=True))]
             if args.dialog_fail_on_missing_dispatch:
