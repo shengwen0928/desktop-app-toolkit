@@ -108,6 +108,34 @@ def _find_matching_paren(text: str, open_idx: int) -> int:
 CFG_TEST_RE = re.compile(r'#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]')
 DEFAULT_EXCLUDE_DIRS = ["tests"]
 UNWIRED_ITEMS_LIMIT = 50
+PLACEHOLDER_RE = re.compile(
+    r"\b(?:not\s+wired\s+yet|not\s+yet\s+wired|not\s+yet\s+implemented|"
+    r"not\s+yet\s+supported|placeholder\s+only)\b",
+    re.IGNORECASE,
+)
+RUST_STRING_RE = re.compile(r'"(?:\\.|[^"\\])*"|r(#+)?"[\s\S]*?"\1')
+
+
+def audit_placeholders(source_dir: Path, exclude_dirs: List[str] | None = None) -> Dict[str, Any]:
+    """Find unfinished UI notices inside Rust string literals, excluding comments and tests."""
+    locations: List[Dict[str, Any]] = []
+    for rust_file in iter_rust_files(source_dir, exclude_dirs):
+        raw = rust_file.read_text(encoding="utf-8", errors="ignore")
+        cleaned = _clean_source(raw)
+        rel = rust_file.name if source_dir.is_file() else str(rust_file.relative_to(source_dir)).replace("\\", "/")
+        for literal in RUST_STRING_RE.finditer(cleaned):
+            value = literal.group(0)
+            for match in PLACEHOLDER_RE.finditer(value):
+                line = cleaned.count("\n", 0, literal.start() + match.start()) + 1
+                line_start = cleaned.rfind("\n", 0, literal.start() + match.start()) + 1
+                line_end = cleaned.find("\n", literal.start() + match.end())
+                if line_end == -1:
+                    line_end = len(cleaned)
+                snippet = " ".join(cleaned[line_start:line_end].split())[:180]
+                locations.append({"file": rel, "line": line, "snippet": snippet})
+    locations.sort(key=lambda item: (item["file"], item["line"], item["snippet"]))
+    by_file = Counter(item["file"] for item in locations)
+    return {"count": len(locations), "by_file": dict(sorted(by_file.items())), "locations": locations}
 
 
 def _blank_preserving_newlines(text: str) -> str:
@@ -602,6 +630,12 @@ def render_markdown(report: Dict[str, Any]) -> str:
                   f"- Missing dispatches: {report.get('missing_dialog_dispatches_count', len(missing))}"]
         lines += [f"  - {m}" for m in missing]
         lines.append("")
+    placeholders = report.get("placeholder_audit")
+    if placeholders is not None:
+        lines += ["## Unfinished UI Placeholders", "", f"- Notices: {placeholders.get('count', 0)}"]
+        for item in placeholders.get("locations", []):
+            lines.append(f"  - `{item['file']}:{item['line']}` — {item['snippet']}")
+        lines.append("")
     return "\n".join(lines)
 
 
@@ -625,6 +659,8 @@ def main(argv: List[str] | None = None) -> int:
     parser.add_argument("--dialogs-rs", default=None, help="With --menus-rs, dispatch source file (default: every dialogs.rs under --source-dir, else all scanned files).")
     parser.add_argument("--fail-on-missing-dialog-dispatch", action="store_true", help="With --menus-rs, exit 2 when missing_dialog_dispatches_count > 0.")
     parser.add_argument("--markdown", default=None, help="Optional Markdown summary output path (unwired counts, control style consistency, menu dispatch status).")
+    parser.add_argument("--audit-placeholders", action="store_true", help="Add unfinished UI string-literal notices to the report.")
+    parser.add_argument("--fail-on-placeholders", action="store_true", help="Exit 1 when placeholder notices are found (also enables the audit).")
     args = parser.parse_args(argv)
 
     if args.fail_on_regression and not args.baseline:
@@ -666,6 +702,8 @@ def main(argv: List[str] | None = None) -> int:
         "by_file": dict(sorted(by_file.items())),
         "unwired_buttons": unwired,
     }
+    if args.audit_placeholders or args.fail_on_placeholders:
+        report["placeholder_audit"] = audit_placeholders(src_root, args.exclude_dirs)
     def _item_rows(want_button: bool) -> List[Dict[str, Any]]:
         rows = [
             {
@@ -804,6 +842,10 @@ def main(argv: List[str] | None = None) -> int:
         md_path.write_text(render_markdown(report), encoding="utf-8")
     print(text)
     if args.fail_on_regression and regressions:
+        return 1
+    if args.fail_on_placeholders and report.get("placeholder_audit", {}).get("count", 0) > 0:
+        count = report["placeholder_audit"]["count"]
+        print(f"unfinished UI placeholders found: {count}", file=sys.stderr)
         return 1
     if args.fail_on_missing_dialog_dispatch and report.get("missing_dialog_dispatches_count", 0) > 0:
         print(f'missing dialog dispatch: {", ".join(report["missing_dialog_dispatches"])}', file=sys.stderr)
