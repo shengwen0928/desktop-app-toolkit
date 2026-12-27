@@ -103,6 +103,10 @@ def _print_dashboard_metrics(dash_path: Path) -> dict:
         if a in metrics and b in metrics:
             print(f"[parity-pipeline] {label}: {metrics[a]}/{metrics[b]}", flush=True)
 
+    gp, gt = dash.get("gate_pass_count"), dash.get("gate_total_count")
+    if isinstance(gp, int) and isinstance(gt, int) and not isinstance(gp, bool) and not isinstance(gt, bool):
+        metrics["gate_pass_count"], metrics["gate_total_count"] = gp, gt
+        print(f"[parity-pipeline] zero_regression_gates: {gp}/{gt} PASS", flush=True)
     pair("perfect_dimensions_count", "total_dimensions_count", "perfect_dimensions")
     ribbon = [f"{k.replace('ribbon_', '')}={metrics[k]}" for k in
               ("ribbon_noop_count", "ribbon_wired_pct", "ribbon_silent_noop_risk_count",

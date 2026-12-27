@@ -1401,6 +1401,8 @@ def build_dashboard(
     gate_checklist = _build_gate_checklist(sections)
     if gate_checklist:
         out["gate_checklist"] = gate_checklist
+        out["gate_pass_count"] = sum(1 for g in gate_checklist if g["status"] == "PASS")
+        out["gate_total_count"] = len(gate_checklist)
     if baseline_dashboard is not None:
         base = _load_json_object(baseline_dashboard, "baseline dashboard")
         regressions.extend(_compare_to_baseline(sections, base))
@@ -1572,6 +1574,9 @@ def _key_health_lines(dashboard: Dict[str, Any]) -> List[str]:
     i18p = sec.get("i18n_parity") if isinstance(sec, dict) else None
     if isinstance(i18p, dict) and i18p.get("hardcoded_ui_strings_count") is not None:
         out.append(f"- Hardcoded UI Strings (untranslated): {i18p['hardcoded_ui_strings_count']}")
+    gt, gp = dashboard.get("gate_total_count"), dashboard.get("gate_pass_count")
+    if _is_count(gt) and _is_count(gp) and gt > 0:
+        out.append(f"- **Zero-Regression Gates**: {gp}/{gt} PASS")
     return out
 
 
