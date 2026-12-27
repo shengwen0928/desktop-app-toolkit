@@ -137,6 +137,78 @@ def pick_window(matched: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     return matched[0] if matched else None
 
 
+# Wave 287: generic window-chrome actions (Minimize / Maximize / Restore / Close).
+WM_SYSCOMMAND = 0x0112
+SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE = 0xF060, 0xF030, 0xF020, 0xF120
+_CHROME_OPS = {"minimize": SC_MINIMIZE, "maximize": SC_MAXIMIZE, "restore": SC_RESTORE, "close": SC_CLOSE}
+
+
+def window_state(hwnd: int) -> Dict[str, Any]:
+    """Report IsIconic / IsZoomed for a window handle."""
+    _ctypes, wintypes, user32, _k, _g, _e = _api()
+    user32.IsIconic.argtypes = [wintypes.HWND]
+    user32.IsZoomed.argtypes = [wintypes.HWND]
+    user32.IsWindow.argtypes = [wintypes.HWND]
+    alive = bool(user32.IsWindow(hwnd))
+    minimized = bool(alive and user32.IsIconic(hwnd))
+    maximized = bool(alive and user32.IsZoomed(hwnd))
+    return {"exists": alive, "minimized": minimized, "maximized": maximized,
+            "restored": bool(alive and not minimized and not maximized)}
+
+
+def window_chrome_action(pid: int, op: str, hwnd: Optional[int] = None) -> Dict[str, Any]:
+    """Post a WM_SYSCOMMAND (minimize/maximize/restore/close) to a window of `pid`.
+
+    Returns {"ok", "op", "hwnd", "before", "after"}; `after` is polled briefly so callers can verify
+    the minimized / maximized / restored state actually took effect.
+    """
+    import time
+    res: Dict[str, Any] = {"ok": False, "op": op, "hwnd": hwnd}
+    if op not in _CHROME_OPS:
+        res["error"] = f"unsupported op {op!r}; expected one of {sorted(_CHROME_OPS)}"
+        return res
+    if not IS_WINDOWS:
+        res["error"] = "window chrome actions require Windows"
+        return res
+    try:
+        _ctypes, wintypes, user32, _k, _g, _e = _api()
+        if hwnd is None:
+            wins = [w for w in enumerate_windows() if w["pid"] == pid]
+            picked = pick_window(wins)
+            if picked is None:
+                res["error"] = f"no visible window for pid {pid}"
+                return res
+            hwnd = picked["hwnd"]
+            res["hwnd"] = hwnd
+        else:
+            owner = wintypes.DWORD(0)
+            user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, _ctypes.POINTER(wintypes.DWORD)]
+            user32.GetWindowThreadProcessId(hwnd, _ctypes.byref(owner))
+            if int(owner.value) != int(pid):
+                res["error"] = f"hwnd {hwnd} belongs to pid {int(owner.value)}, not {pid}"
+                return res
+        user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        res["before"] = window_state(hwnd)
+        if not user32.PostMessageW(hwnd, WM_SYSCOMMAND, _CHROME_OPS[op], 0):
+            res["error"] = "PostMessageW failed"
+            return res
+        want = {"minimize": "minimized", "maximize": "maximized", "restore": "restored"}.get(op)
+        deadline = time.time() + 1.5
+        while True:
+            state = window_state(hwnd)
+            if (want and state.get(want)) or (op == "close" and not state["exists"]):
+                break
+            if time.time() >= deadline:
+                break
+            time.sleep(0.1)
+        res["after"] = state
+        res["ok"] = True
+        res["effective"] = bool(state.get(want)) if want else not state["exists"]
+    except Exception as e:  # noqa: BLE001
+        res["error"] = f"{type(e).__name__}: {e}"
+    return res
+
+
 def record_size(path: str, key: str, size: List[int]) -> Dict[str, Any]:
     """Merge `{key: [w, h]}` into a JSON map file (atomic replace; other keys preserved)."""
     data: Dict[str, Any] = {}

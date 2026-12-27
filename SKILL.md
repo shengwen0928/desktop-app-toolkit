@@ -1997,3 +1997,10 @@ Wave 263：`i18n_parity_auditor.py --audit-cmd-labels-dir DIR` 遞迴檢查 Rust
 
 - `visual_screenshot_parity_auditor.py` 新增 `--emit-visual-workorders-md PATH`（僅限 `--batch-manifest`／`--capture-manifest`）：由既有稽核結果產生精簡、依優先序且互斥的 Markdown 工單清單，分四組：`theme_or_chrome_mismatch`（參考與候選整體中位數／平均亮度一淺一深，淺 >= 180、深 <= 90；列 rgb %、雙方 hex 與解析度差）、`resolution_mismatch`（候選 `[w, h]`、參考 `[w, h]` 與 `[dw, dh]`）、`pixel_alignment_shifts`（解析度相符且區域有 `dx != 0 or dy != 0` 對齊建議；列區域、dx/dy 與邊緣相似度增益）、`color_and_border_deltas`（其餘 RGB 相似度 < 96% 者，列最差區域的參考 vs 候選 hex）。
 - `audit()` 新增 `reference_tone`／`candidate_tone`（整圖亮度中位數／平均與中位數 hex），per_screen 新增 `zone_colors`。純 stdlib 與既有依賴，無硬編碼路徑或應用程式字串。
+
+## Wave 287
+
+- `scripts/rust_generators/os_window_probe.py`：新增通用視窗外框動作 `window_chrome_action(pid, op, hwnd=None)`，`op ∈ minimize|maximize|restore|close`，以 `PostMessageW(WM_SYSCOMMAND, SC_*)` 送出；並提供 `window_state(hwnd)`（`IsIconic`／`IsZoomed`），回傳 `before`／`after` 狀態與 `effective`，可驗證最小化／最大化／還原確實生效。
+- `scripts/rust_generators/interactive_click_parity_auditor.py`：spec case 支援 `steps: [...]` 多步工作流（於 `trigger_command` 之後執行，或省略 `trigger_command` 時獨立執行）：`rpc`（任意 JSON-RPC，如先改變狀態再測關閉確認）、`click`（依 label 點擊，可 `expect_popup`／`screenshot_name`／`wait_ms`，檢查巢狀彈窗未標示按鈕與裁切並截圖）、`key`（`ui.key`／`cmdline.key`）、`win32_chrome`（呼叫 `window_chrome_action`，驗證狀態變更或擷取 `close` 觸發的未存檔確認彈窗；需 `--launch-cmd` 以取得 pid）。步驟截圖寫入 `--screenshot-out-dir` 並納入 `--emit-capture-manifest`。
+- 新增 `--auto-probe-tabs`：對話框開啟後自動偵測所有可見 `role == "tab"`，逐一點擊並檢查裁切／未標示按鈕，另存 `<dialog>__tab_<safe_tab>.png` 至擷取清單。
+- 全程通用：無應用程式專屬字串、無硬編碼路徑。

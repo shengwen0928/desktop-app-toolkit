@@ -456,6 +456,11 @@ class Auditor:
             if base_els is None:
                 fails.append("a11y query failed before trigger")
                 return rec
+            if not case.get("trigger_command"):
+                # Wave 287: standalone multi-step workflow (no dialog trigger).
+                self.base_hwnds = self.snapshot_hwnds()
+                self.run_steps(case, rec, fails)
+                return rec
             baseline = {element_key(e) for e in base_els}
             base_state = self.rpc(self.args.state_method)
             base_dialog = state_dialog(base_state)
@@ -512,6 +517,10 @@ class Auditor:
             rec["clicks"] = []
             for wanted in case.get("click_buttons") or []:
                 rec["clicks"].append(self.click(str(wanted), new, fails))
+            if getattr(self.args, "auto_probe_tabs", False):
+                self.probe_tabs(new, case, rec, fails)
+            if case.get("steps"):
+                self.run_steps(case, rec, fails)
             closed_ok, how = self.close(case, baseline)
             rec["close_via"] = how
             if not closed_ok:
@@ -526,6 +535,165 @@ class Auditor:
             rec["elapsed_sec"] = round(time.time() - t0, 3)
             rec["ok"] = not fails
         return rec
+
+    # ---- Wave 287: multi-step workflows, tab probing, window chrome
+    def extra_shot(self, rec: Dict[str, Any], name: str, rect: Optional[List[int]] = None) -> None:
+        """Capture a named extra screenshot and queue it for the capture manifest."""
+        if not self.args.screenshot_out_dir:
+            return
+        sub: Dict[str, Any] = {}
+        self.capture(sub, {"name": name}, native=False)
+        if sub.get("screenshot_path"):
+            rec.setdefault("extra_shots", []).append(
+                {"name": name, "path": sub["screenshot_path"], "dialog_rect": rect})
+        elif sub.get("screenshot_error"):
+            rec.setdefault("screenshot_errors", []).append(sub["screenshot_error"])
+
+    def check_popup(self, new: List[Dict[str, Any]], tag: str, fails: List[str]) -> Dict[str, Any]:
+        info = analyse_popup(new, state_viewport(self.rpc(self.args.state_method)))
+        if info["clipped_widgets"]:
+            fails.append(f"{tag}: {len(info['clipped_widgets'])} overflow/clipped widget(s)")
+        if info["unlabeled_buttons"]:
+            fails.append(f"{tag}: {len(info['unlabeled_buttons'])} unlabeled button(s)")
+        return info
+
+    def probe_tabs(self, new: List[Dict[str, Any]], case: Dict[str, Any],
+                   rec: Dict[str, Any], fails: List[str]) -> None:
+        """Click every visible role=="tab" element in turn and check each tab's content."""
+        tabs = [(label_of(e), element_rect(e)) for e in new
+                if str(e.get("role", "")).casefold() == "tab" and is_visible(e) and element_rect(e)]
+        rec["tabs"] = []
+        for label, r in tabs:
+            x, y, w, h = r  # type: ignore[misc]
+            reply = self.rpc(self.args.click_method, {"x": x + w / 2, "y": y + h / 2, "button": "left"})
+            entry: Dict[str, Any] = {"tab": label, "ok": bool(reply.get("ok"))}
+            rec["tabs"].append(entry)
+            if not entry["ok"]:
+                fails.append(f"tab {label!r} click failed: {reply.get('error')}")
+                continue
+            time.sleep(0.2)
+            els = self.elements() or []
+            cur = [e for e in els if is_visible(e)]
+            info = analyse_popup(cur, state_viewport(self.rpc(self.args.state_method)))
+            entry["clipped_widgets"] = len(info["clipped_widgets"])
+            entry["unlabeled_buttons"] = len(info["unlabeled_buttons"])
+            if info["clipped_widgets"]:
+                fails.append(f"tab {label!r}: {len(info['clipped_widgets'])} overflow/clipped widget(s)")
+            if info["unlabeled_buttons"]:
+                fails.append(f"tab {label!r}: {len(info['unlabeled_buttons'])} unlabeled button(s)")
+            safe = re.sub(r"[^A-Za-z0-9_.-]", "_", label) or "tab"
+            self.extra_shot(rec, f"{case.get('name')}__tab_{safe}", rec.get("_dialog_rect"))
+
+    def dismiss_popup(self, before: set) -> None:
+        self.rpc(self.args.key_method, {"key": "escape"})
+        self.wait_for(before, False, 0.5)
+
+    def run_steps(self, case: Dict[str, Any], rec: Dict[str, Any], fails: List[str]) -> None:
+        steps = case.get("steps") or []
+        log: List[Dict[str, Any]] = rec.setdefault("steps", [])
+        for i, st in enumerate(steps):
+            action = str(st.get("action", "")).casefold()
+            entry: Dict[str, Any] = {"index": i, "action": action, "ok": True}
+            log.append(entry)
+            tag = f"step {i} ({action})"
+            name = str(st.get("screenshot_name") or f"{case.get('name')}__step{i}")
+            try:
+                if action == "rpc":
+                    reply = self.rpc(str(st.get("method", "")), st.get("params") or {})
+                    entry["ok"] = bool(reply.get("ok"))
+                    if not entry["ok"]:
+                        fails.append(f"{tag} {st.get('method')} failed: {reply.get('error')}")
+                elif action == "key":
+                    key = str(st.get("key", ""))
+                    reply = self.rpc(self.args.key_method, {"key": key})
+                    if not reply.get("ok"):
+                        reply = self.rpc("cmdline.key", {"key": key})
+                    entry["ok"] = bool(reply.get("ok"))
+                    if not entry["ok"]:
+                        fails.append(f"{tag} {key!r} failed: {reply.get('error')}")
+                    time.sleep(st.get("wait_ms", 150) / 1000.0)
+                elif action == "click":
+                    els = self.elements() or []
+                    before = {element_key(e) for e in els}
+                    sub: List[str] = []
+                    res = self.click(str(st.get("label", "")), [e for e in els if is_visible(e)], sub)
+                    fails.extend(f"{tag}: {m}" for m in sub)
+                    entry["ok"] = bool(res.get("ok"))
+                    time.sleep(st.get("wait_ms", 200) / 1000.0)
+                    self.after_action(st, before, entry, rec, fails, tag, name)
+                elif action == "win32_chrome":
+                    self.chrome_step(st, entry, rec, fails, tag, name)
+                else:
+                    entry["ok"] = False
+                    fails.append(f"{tag}: unknown action {st.get('action')!r}")
+            except Exception as e:  # noqa: BLE001
+                entry["ok"] = False
+                fails.append(f"{tag}: {type(e).__name__}: {e}")
+
+    def after_action(self, st: Dict[str, Any], before: set, entry: Dict[str, Any],
+                     rec: Dict[str, Any], fails: List[str], tag: str, name: str) -> None:
+        expect = st.get("expect_popup")
+        new, opened = self.wait_for(before, True, self.timeout if expect else 0.3)
+        entry["popup"] = opened
+        if expect is True and not opened:
+            fails.append(f"{tag}: expected popup did not appear")
+        elif expect is False and opened:
+            fails.append(f"{tag}: unexpected popup appeared")
+        if opened:
+            info = self.check_popup(new, tag, fails)
+            entry["buttons"] = info["buttons"]
+            self.extra_shot(rec, name, [round(info["bounds"][0]), round(info["bounds"][1]),
+                                        round(info["bounds"][2] - info["bounds"][0]),
+                                        round(info["bounds"][3] - info["bounds"][1])]
+                            if info.get("bounds") else None)
+            if st.get("dismiss", True):
+                self.dismiss_popup(before)
+
+    def chrome_step(self, st: Dict[str, Any], entry: Dict[str, Any], rec: Dict[str, Any],
+                    fails: List[str], tag: str, name: str) -> None:
+        pid = getattr(self, "pid", None)
+        op = str(st.get("op", "")).casefold()
+        try:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            try:
+                from os_window_probe import window_chrome_action  # type: ignore
+            finally:
+                sys.path.pop(0)
+        except Exception as e:  # noqa: BLE001
+            entry["ok"] = False
+            fails.append(f"{tag}: os_window_probe unavailable: {e}")
+            return
+        if pid is None:
+            entry["ok"] = False
+            fails.append(f"{tag}: needs --launch-cmd (target pid unknown)")
+            return
+        els = self.elements() or []
+        before = {element_key(e) for e in els}
+        res = window_chrome_action(pid, op, st.get("hwnd"))
+        entry["chrome"] = res
+        if not res.get("ok"):
+            entry["ok"] = False
+            fails.append(f"{tag}: {res.get('error')}")
+            return
+        if op != "close":
+            if not res.get("effective"):
+                entry["ok"] = False
+                fails.append(f"{tag}: window did not reach state for {op!r}: {res.get('after')}")
+            return
+        time.sleep(st.get("wait_ms", 300) / 1000.0)
+        expect = st.get("expect_popup")
+        new, opened = self.wait_for(before, True, self.timeout if expect else 0.3)
+        entry["popup"] = opened
+        if expect is True and not opened:
+            fails.append(f"{tag}: expected close-confirmation popup did not appear")
+        elif expect is False and not opened and not (res.get("after") or {}).get("exists") is False:
+            fails.append(f"{tag}: close neither exited nor opened a popup")
+        if opened:
+            info = self.check_popup(new, tag, fails)
+            entry["buttons"] = info["buttons"]
+            self.extra_shot(rec, name)
+            if st.get("dismiss", True):
+                self.dismiss_popup(before)
 
     def click(self, wanted: str, new: List[Dict[str, Any]], fails: List[str]) -> Dict[str, Any]:
         needle = wanted.casefold()
@@ -854,6 +1022,9 @@ def build_parser() -> argparse.ArgumentParser:
                          "viewports or when the RPC fails; default on for Windows with --screenshot-out-dir")
     ap.add_argument("--no-screenshot-native-win32", dest="screenshot_native_win32",
                     action="store_false", help="disable the Win32 window-capture fallback")
+    ap.add_argument("--auto-probe-tabs", action="store_true",
+                    help="when a dialog opens, click every visible role=tab element, check each tab for "
+                         "clipping/unlabeled buttons and save <dialog>__tab_<tab>.png (Wave 287)")
     ap.add_argument("--emit-capture-manifest", metavar="PATH", default=None,
                     help="write a capture manifest for visual_screenshot_parity_auditor "
                          "--capture-manifest: {shots:[{name,path,trigger_command,dialog_rect}], "
@@ -871,9 +1042,9 @@ def load_spec(path: str) -> List[Dict[str, Any]]:
         raise ValueError("spec must be a JSON list of cases")
     cases = []
     for i, c in enumerate(data):
-        if not isinstance(c, dict) or not c.get("trigger_command"):
-            raise ValueError(f"case #{i} needs an object with trigger_command")
-        c.setdefault("name", str(c["trigger_command"]))
+        if not isinstance(c, dict) or not (c.get("trigger_command") or c.get("steps")):
+            raise ValueError(f"case #{i} needs an object with trigger_command or steps")
+        c.setdefault("name", str(c.get("trigger_command") or f"steps_{i}"))
         cases.append(c)
     return cases
 
@@ -1154,6 +1325,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         if r.get("screenshot_path"):
             shots.append({"name": r.get("name"), "path": r["screenshot_path"],
                           "trigger_command": r.get("trigger_command"), "dialog_rect": rect})
+        for x in r.get("extra_shots") or []:
+            shots.append({"name": x["name"], "path": x["path"],
+                          "trigger_command": r.get("trigger_command"), "dialog_rect": x.get("dialog_rect")})
     if args.emit_capture_manifest:
         write_json(args.emit_capture_manifest, {
             "shots": shots,
