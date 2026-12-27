@@ -718,6 +718,60 @@ def _extract_menu_shortcut(data: Dict[str, Any]) -> Dict[str, Any]:
 
 def _extract_a11y(data: Dict[str, Any]) -> Dict[str, Any]:
     """Accessibility-tree metrics from an ``a11y-tree-auditor`` report (14th dimension)."""
+    if data.get("mode") == "capture_manifest":
+        screens = data.get("screens")
+        if not isinstance(screens, list):
+            raise ValueError("a11y capture_manifest report field 'screens' must be a list")
+        total_elements = data.get("total_elements")
+        total_issues = data.get("total_issues")
+        screens_audited = data.get("screens_audited")
+        for key, value in (("total_elements", total_elements), ("total_issues", total_issues),
+                           ("screens_audited", screens_audited)):
+            if not _is_count(value):
+                raise ValueError(f"a11y capture_manifest report field '{key}' must be a count")
+        if screens_audited != len(screens):
+            raise ValueError(
+                f"a11y capture_manifest report screens_audited ({screens_audited}) != len(screens) ({len(screens)})"
+            )
+        health: List[float] = []
+        sums = {
+            "visible_interactive": 0,
+            "missing_role_interactive": 0,
+            "duplicate_ids": 0,
+            "degenerate_rects": 0,
+            "out_of_viewport": 0,
+            "critical_defects": 0,
+        }
+        for index, screen in enumerate(screens):
+            summary = screen.get("summary") if isinstance(screen, dict) else None
+            value = summary.get("a11y_health_pct") if isinstance(summary, dict) else None
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValueError(f"a11y capture_manifest report screens[{index}].summary.a11y_health_pct must be a number")
+            health.append(float(value))
+            if isinstance(summary, dict):
+                for out_k, src_k in (
+                    ("visible_interactive", "visible_interactive_count"),
+                    ("missing_role_interactive", "missing_role_interactive"),
+                    ("duplicate_ids", "duplicate_ids"),
+                    ("degenerate_rects", "degenerate_rects"),
+                    ("out_of_viewport", "out_of_viewport"),
+                    ("critical_defects", "critical_defects"),
+                ):
+                    sv = summary.get(src_k, summary.get(out_k, 0))
+                    if _is_count(sv):
+                        sums[out_k] += sv
+        return {
+            "total_elements": total_elements,
+            "visible_interactive": sums["visible_interactive"],
+            "unlabeled_interactive": total_issues,
+            "missing_role_interactive": sums["missing_role_interactive"],
+            "duplicate_ids": sums["duplicate_ids"],
+            "degenerate_rects": sums["degenerate_rects"],
+            "out_of_viewport": sums["out_of_viewport"],
+            "critical_defects": sums["critical_defects"],
+            "screens_audited": screens_audited,
+            "a11y_health_pct": round(sum(health) / len(health), 3) if health else 100.0,
+        }
     s = data.get("summary")
     if not isinstance(s, dict):
         raise ValueError("a11y report missing 'summary' object")
@@ -1528,6 +1582,11 @@ def _build_gate_checklist(sections: Dict[str, Any], control_style: Optional[Dict
     if isinstance(ms, dict) and _is_count(ms.get("noop_invocations_count")):
         n = ms["noop_invocations_count"]
         add("Menu/UI no-op placeholders 0", n == 0, f"noop={n}")
+    a11y = sections.get("a11y_tree")
+    if isinstance(a11y, dict) and _is_count(a11y.get("unlabeled_interactive")):
+        n = a11y["unlabeled_interactive"]
+        add("A11y unlabeled interactive controls 0", n == 0,
+            f"{n} unlabeled interactive control(s)")
     dlg = [sections[k] for k in ("dialog_bindings", "full_ui_dialog_bindings")
            if isinstance(sections.get(k), dict) and _is_count(sections[k].get("missing_dialog_dispatches_count"))]
     if dlg:
