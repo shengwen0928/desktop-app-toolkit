@@ -729,11 +729,25 @@ class Auditor:
             return
         self.proc = new_proc
         self.pid = new_proc.pid
+        new_ch = None
         try:
-            self.ch = wait_for_channel(self.args, port, new_proc)
+            new_ch = wait_for_channel(self.args, port, new_proc)
+            self.ch = new_ch
             if self.args.wait_ready_min_elements > 0:
                 wait_ready(self, self.args.wait_ready_min_elements, self.args.startup_timeout_sec, new_proc)
         except RuntimeError as e:
+            # Relaunch failed: never leave a live orphan or a stale closed channel paired with it.
+            try:
+                shutdown_launched(new_proc, new_ch, self.args.quit_method)
+            except Exception:  # noqa: BLE001
+                pass
+            if new_ch is not None:
+                try:
+                    new_ch.close()
+                except Exception:  # noqa: BLE001
+                    pass
+            self.proc = None
+            self.pid = None
             entry["ok"] = False
             fails.append(f"{tag}: relaunched app not ready: {e}")
             return
@@ -1452,10 +1466,13 @@ def main(argv: Optional[List[str]] = None) -> int:
             live = locals().get("auditor")
             if live is not None and proc is not None:
                 proc, ch = getattr(live, "proc", None), live.ch
+                if proc is None:
+                    ch = None  # relaunch failed: the old channel is stale, never pair it
             if proc is not None:
                 shutdown_launched(proc, ch, args.quit_method)
         finally:
-            ch.close()
+            if ch is not None:
+                ch.close()
 
     shots = []
     for r in results:
