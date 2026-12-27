@@ -2042,3 +2042,7 @@ Wave 263：`i18n_parity_auditor.py --audit-cmd-labels-dir DIR` 遞迴檢查 Rust
 - `Channel.call`：接受 `reply.get("id") in (None, req_id)`，無 ID 回覆的伺服器可正常運作；不同 ID 仍視為過期回覆丟棄。
 - `probe_tabs`：原生對話框（如 `options_dialog`）各分頁的 `clipped_widgets` 以對話框自身外框（`_dialog_rect`）判斷，不再以主視窗 viewport 判斷。
 - `crash_relaunch_step`：重啟後以 `base_hwnds` 排除該 PID 最大視窗（主視窗），主視窗不再被誤判為復原彈窗，無復原檔時 `expect_popup: false` 可通過。
+
+## Wave 294
+
+`os_window_probe.window_chrome_action`：`WM_SYSCOMMAND`（minimize / maximize / restore）送出後若視窗狀態未改變（例如 winit `with_decorations(false)` 的無邊框自繪標題列視窗忽略 `SC_MINIMIZE`），自動退回 `ShowWindowAsync(hwnd, SW_MINIMIZE/SW_MAXIMIZE/SW_RESTORE)` 並再輪詢驗證；結果 JSON 以 `fallback: "ShowWindowAsync"` 標示。`close` 不套用後備。完全通用，與目標程式無關。

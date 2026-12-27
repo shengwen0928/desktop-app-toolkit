@@ -141,6 +141,10 @@ def pick_window(matched: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
 WM_SYSCOMMAND = 0x0112
 SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE = 0xF060, 0xF030, 0xF020, 0xF120
 _CHROME_OPS = {"minimize": SC_MINIMIZE, "maximize": SC_MAXIMIZE, "restore": SC_RESTORE, "close": SC_CLOSE}
+# Wave 294: borderless custom-chrome windows (winit `with_decorations(false)`) may ignore
+# WM_SYSCOMMAND; fall back to ShowWindowAsync(SW_*) which the shell honours for any top-level window.
+SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE = 3, 6, 9
+_SHOW_OPS = {"minimize": SW_MINIMIZE, "maximize": SW_MAXIMIZE, "restore": SW_RESTORE}
 
 
 def window_state(hwnd: int) -> Dict[str, Any]:
@@ -217,11 +221,23 @@ def window_chrome_action(pid: int, op: str, hwnd: Optional[int] = None) -> Dict[
             if time.time() >= deadline:
                 break
             time.sleep(0.1)
+        def _done(st: Dict[str, Any]) -> bool:
+            if op == "restore":
+                return _restore_done(res["before"], st)
+            return bool(st.get(want)) if want else not st["exists"]
+
+        if not _done(state) and op in _SHOW_OPS:
+            user32.ShowWindowAsync.argtypes = [wintypes.HWND, _ctypes.c_int]
+            user32.ShowWindowAsync(hwnd, _SHOW_OPS[op])
+            res["fallback"] = "ShowWindowAsync"
+            deadline = time.time() + 1.5
+            while time.time() < deadline:
+                state = window_state(hwnd)
+                if _done(state):
+                    break
+                time.sleep(0.1)
         res["after"] = state
-        if op == "restore":
-            res["effective"] = _restore_done(res["before"], state)
-        else:
-            res["effective"] = bool(state.get(want)) if want else not state["exists"]
+        res["effective"] = _done(state)
         res["ok"] = bool(res["effective"])
     except Exception as e:  # noqa: BLE001
         res["error"] = f"{type(e).__name__}: {e}"
