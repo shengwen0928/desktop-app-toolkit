@@ -577,7 +577,7 @@ def capture_os_window(step: Dict[str, Any], out_dir: Optional[Path],
                     "error": f"no visible window matched {pattern!r}",
                     "visible_titles": _visible_window_titles(user32, 15)})
         return rec
-    hwnd, title, _win_pid = hit
+    hwnd, title, win_pid = hit
     if step.get("bring_to_front", True):
         user32.ShowWindow(ctypes.c_void_p(hwnd), 9)  # SW_RESTORE
         user32.SetForegroundWindow(ctypes.c_void_p(hwnd))
@@ -593,6 +593,7 @@ def capture_os_window(step: Dict[str, Any], out_dir: Optional[Path],
     if saved:
         width, height = saved
     rec.update({"ok": True, "matched_title": title, "hwnd": hwnd, "bbox": list(bbox),
+                "win_pid": int(win_pid), "same_pid": bool(same_pid),
                 "width": width, "height": height, "output": str(dst),
                 "out_png": str(dst), "valid_png": True, "method": method})
     if step.get("name"):

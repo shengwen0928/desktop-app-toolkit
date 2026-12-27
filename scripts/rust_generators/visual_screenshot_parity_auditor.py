@@ -1886,6 +1886,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                    help="(--capture-manifest/--batch-manifest) directory whose *.png files (non-recursive) form the "
                         "reference inventory; emits reference_coverage (covered/uncovered vs. references compared). "
                         "May be repeated")
+    p.add_argument("--fail-on-resolution-mismatch", action="store_true", default=False,
+                   help="in batch/manifest mode, exit with status 2 after writing reports if any screen "
+                        "has a resolution mismatch")
     a = p.parse_args(argv)
     inset = max(0, a.inner_inset_px)
     if a.reference_inventory_dir and not (a.capture_manifest or a.batch_manifest):
@@ -1967,6 +1970,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         Path(a.output_md).parent.mkdir(parents=True, exist_ok=True)
         Path(a.output_md).write_text(md, encoding="utf-8")
     print(md)
+    if a.fail_on_resolution_mismatch and (a.batch_manifest or a.capture_manifest):
+        mismatched = [screen for screen in report.get("per_screen", [])
+                      if screen.get("resolution_matched") is False
+                      or screen.get("resolution_match_rate_pct", 100.0) < 100.0]
+        if mismatched:
+            names = ", ".join(str(screen.get("name", screen.get("screen_id", "<unnamed>")))
+                               for screen in mismatched)
+            print(f"error: resolution mismatch on screen(s): {names}", file=sys.stderr)
+            return 2
     return 0
 
 
