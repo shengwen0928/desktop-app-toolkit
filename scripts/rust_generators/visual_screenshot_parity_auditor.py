@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -1464,6 +1465,32 @@ def build_capture_entries(capture_manifest: str, reference_map: str) -> List[Dic
     return entries
 
 
+def _norm_path(path: str) -> str:
+    return os.path.normcase(os.path.abspath(path))
+
+
+def reference_coverage(dirs: List[str], compared: set) -> Dict[str, Any]:
+    """Compare ``*.png`` files (non-recursive) in each dir with the set of normalized compared reference paths."""
+    inventory: Dict[str, str] = {}
+    for d in dirs:
+        root = Path(d)
+        if not root.is_dir():
+            raise ValueError(f"--reference-inventory-dir is not a directory: {d}")
+        for f in root.iterdir():
+            if f.is_file() and f.suffix.lower() == ".png":
+                inventory.setdefault(_norm_path(str(f)), f.name)
+    covered = [k for k in inventory if k in compared]
+    uncovered = sorted(inventory[k] for k in inventory if k not in compared)
+    total = len(inventory)
+    return {
+        "total_reference_pngs": total,
+        "covered_count": len(covered),
+        "uncovered_count": len(uncovered),
+        "coverage_pct": round(100.0 * len(covered) / total, 2) if total else 0.0,
+        "uncovered_files": uncovered,
+    }
+
+
 def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hotspots: int = 0,
                    tolerance: int = TOL, hotspot_min_density: float = HOTSPOT_MIN_CELL_DENSITY,
                    hotspot_border_margin: int = 8, annotate_hotspots_dir: Optional[str] = None,
@@ -1472,8 +1499,12 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
                    emit_diff_dir: Optional[str] = None,
                    probe_accent_rect: bool = False,
                    probe_layout_boxes: bool = False,
-                   inner_inset_px: int = 0) -> Dict[str, Any]:
+                   inner_inset_px: int = 0,
+                   reference_inventory_dirs: Optional[List[str]] = None) -> Dict[str, Any]:
     """Run the single-pair audit() for every manifest entry; per-screen failures are recorded, not raised.
+
+    ``reference_inventory_dirs`` (optional) adds ``reference_coverage``: the non-recursive ``*.png`` files in
+    those directories versus the reference PNGs actually compared (successful entries) in this run.
 
     ``emit_diff_dir`` (created on demand) receives ``<screen>_diff.png`` for every audited screen and each
     per_screen entry records its ``diff_image`` path.
@@ -1483,6 +1514,7 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
     """
     base_dir = Path(manifest_path).resolve().parent if manifest_path else Path.cwd()
     per_screen: List[Dict[str, Any]] = []
+    compared_refs: set = set()
     failed = 0
     for i, it in enumerate(entries if entries is not None else load_manifest(manifest_path)):
         sid = str(it.get("screen_id") or f"screen_{i}") if isinstance(it, dict) else f"screen_{i}"
@@ -1502,7 +1534,8 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
             shift = max(0, int(radius)) if radius is not None else max_shift_px
             safe = "".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in sid)
             diff_path = str(Path(emit_diff_dir or diff_dir) / f"{safe}_diff.png") if (emit_diff_dir or diff_dir) else None
-            rep = audit(_manifest_path(base_dir, str(it["reference"])),
+            ref_abs = _manifest_path(base_dir, str(it["reference"]))
+            rep = audit(ref_abs,
                         _manifest_path(base_dir, str(it["candidate"])), None,
                         diff_path, shift,
                         zones_override=zones, top_hotspots=top_hotspots, tolerance=tolerance,
@@ -1512,6 +1545,7 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
                         probe_accent_rect=probe_accent_rect,
                         probe_layout_boxes=probe_layout_boxes,
                         inner_inset_px=inner_inset_px)
+            compared_refs.add(_norm_path(ref_abs))
             wz = rep["worst_zones"][0] if rep["worst_zones"] else None
             frame_bad = [{"side": side, "ref_hex": d["ref_median_hex"], "cand_hex": d["cand_median_hex"],
                           "mean_abs_rgb_diff": d["mean_abs_rgb_diff"]}
@@ -1609,6 +1643,7 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
             gallery = Path(emit_diff_dir) / "diff_gallery.md"
             gallery.write_text("\n".join(lines), encoding="utf-8")
             summary["diff_gallery_md"] = str(gallery)
+    coverage = reference_coverage(reference_inventory_dirs, compared_refs) if reference_inventory_dirs else None
     return {
         "mode": "batch",
         "summary": summary,
@@ -1617,6 +1652,7 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
         "mean_rgb_similarity_pct": mean("rgb_similarity_pct"),
         "mean_pixel_match_within_tol_pct": mean("pixel_match_within_tol_pct"),
         "mean_edge_similarity_pct": mean("edge_similarity_pct"),
+        **({"reference_coverage": coverage} if coverage is not None else {}),
         **inner_sum,
         "worst_screen": ({"screen_id": worst["screen_id"], "rgb_similarity_pct": worst["rgb_similarity_pct"]}
                          if worst else None),
@@ -1701,6 +1737,18 @@ def manifest_to_markdown(r: Dict[str, Any]) -> str:
         L.append(f"| {s['screen_id']} | ok | {s['resolution_matched']} | {s['rgb_similarity_pct']} | "
                  f"{s['pixel_match_within_tol_pct']} | {s['edge_similarity_pct']} | {s['mean_abs_rgb_diff']} | "
                  f"{wz['zone'] + ' (' + str(wz['rgb_similarity_pct']) + ')' if wz else 'n/a'} |")
+    cov = r.get("reference_coverage")
+    if cov:
+        L += ["", "## Reference Screenshot Coverage", "",
+              f"- covered / total: {cov['covered_count']} / {cov['total_reference_pngs']} "
+              f"({cov['coverage_pct']}%)"]
+        unc = cov.get("uncovered_files") or []
+        if unc:
+            L.append(f"- uncovered reference PNGs ({len(unc)}; showing up to 15):")
+            L += [f"  - {n}" for n in unc[:15]]
+            if len(unc) > 15:
+                L.append(f"  - ... and {len(unc) - 15} more")
+        L.append("")
     L += inner_markdown(r["per_screen"], r)
     L += top_priorities_markdown(r["per_screen"])
     L += baseline_delta_markdown(r)
@@ -1834,8 +1882,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--inner-inset-px", type=int, default=0,
                    help="also compute interior-only metrics on the box [N, N, W-N, H-N] (excludes translucent "
                         "OS window drop-shadow borders); primary full-frame metrics are unchanged (0 disables)")
+    p.add_argument("--reference-inventory-dir", action="append", dest="reference_inventory_dir", metavar="DIR",
+                   help="(--capture-manifest/--batch-manifest) directory whose *.png files (non-recursive) form the "
+                        "reference inventory; emits reference_coverage (covered/uncovered vs. references compared). "
+                        "May be repeated")
     a = p.parse_args(argv)
     inset = max(0, a.inner_inset_px)
+    if a.reference_inventory_dir and not (a.capture_manifest or a.batch_manifest):
+        p.error("--reference-inventory-dir requires --capture-manifest or --batch-manifest")
     if a.capture_manifest and (a.batch_manifest or a.pairs_json or a.reference_png or a.candidate_png):
         p.error("--capture-manifest is mutually exclusive with --batch-manifest, --pairs-json and "
                 "--reference/--candidate")
@@ -1869,7 +1923,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                                     emit_diff_dir=a.emit_diff_dir,
                                     probe_accent_rect=a.probe_accent_rect,
                                     probe_layout_boxes=a.probe_layout_boxes,
-                                    inner_inset_px=inset)
+                                    inner_inset_px=inset,
+                                    reference_inventory_dirs=a.reference_inventory_dir)
         elif a.pairs_json:
             if Image is None:
                 raise RuntimeError("Pillow is required (pip install pillow)")
