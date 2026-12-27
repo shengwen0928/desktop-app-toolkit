@@ -740,6 +740,43 @@ def _clean_source(raw: str) -> str:
     return _strip_cfg_test_blocks(_strip_rust_comments(raw))
 
 
+def _strip_rust_string_literals(text: str) -> str:
+    """Blank Rust string literals while preserving offsets and line numbers."""
+    return RUST_STRING_RE.sub(lambda match: _blank_preserving_newlines(match.group(0)), text)
+
+
+def audit_panic_safety(source_dir: Path, exclude_dirs: List[str] | None = None) -> Dict[str, Any]:
+    """Find panic-prone unwrap/expect and explicit panic macros in non-test Rust source."""
+    patterns = (
+        ("unwrap", re.compile(r"\.\s*unwrap\s*\(")),
+        ("expect", re.compile(r"\.\s*expect\s*\(")),
+        ("panic!", re.compile(r"\bpanic!\s*\(")),
+        ("todo!", re.compile(r"\btodo!\s*\(")),
+        ("unimplemented!", re.compile(r"\bunimplemented!\s*\(")),
+    )
+    locations: List[Dict[str, Any]] = []
+    if source_dir.exists():
+        for rust_file in iter_rust_files(source_dir, exclude_dirs):
+            try:
+                cleaned = _strip_rust_string_literals(
+                    _clean_source(rust_file.read_text(encoding="utf-8", errors="ignore"))
+                )
+            except OSError:
+                continue
+            rel = rust_file.name if source_dir.is_file() else rust_file.relative_to(source_dir).as_posix()
+            for kind, pattern in patterns:
+                for match in pattern.finditer(cleaned):
+                    line = cleaned.count("\n", 0, match.start()) + 1
+                    line_start = cleaned.rfind("\n", 0, match.start()) + 1
+                    line_end = cleaned.find("\n", match.start())
+                    if line_end == -1:
+                        line_end = len(cleaned)
+                    snippet = " ".join(cleaned[line_start:line_end].split())[:180]
+                    locations.append({"file": rel, "line": line, "kind": kind, "snippet": snippet})
+    locations.sort(key=lambda item: (item["file"], item["line"], item["kind"]))
+    return {"panic_safety_violations_count": len(locations), "panic_safety_violations": locations}
+
+
 def audit_deprecated_egui(source_dir: Path, exclude_dirs: List[str] | None = None) -> Dict[str, Any]:
     """Find deprecated egui APIs in non-test Rust source files."""
     patterns = (
@@ -1269,6 +1306,13 @@ def render_markdown(report: Dict[str, Any]) -> str:
         for item in report.get("deprecated_egui", []):
             lines.append(f"  - `{item['file']}:{item['line']}` — `{item['api']}` — {item['snippet']}")
         lines.append("")
+    if "panic_safety_violations_count" in report:
+        violations = report.get("panic_safety_violations") or []
+        lines += ["## Panic/unwrap safety", "",
+                  f"- Violations: {report.get('panic_safety_violations_count', 0)}"]
+        for item in violations:
+            lines.append(f"  - `{item['file']}:{item['line']}` \u2014 {item['kind']}: {item['snippet']}")
+        lines.append("")
     return "\n".join(lines)
 
 
@@ -1312,6 +1356,8 @@ def main(argv: List[str] | None = None) -> int:
     parser.add_argument("--fail-on-scroll-shrink", action="store_true", help="With --audit-scroll-shrink, exit 1 when unbounded scroll shrink chains are found.")
     parser.add_argument("--audit-deprecated-egui", action="store_true", help="Find deprecated egui APIs in non-test Rust source files.")
     parser.add_argument("--fail-on-deprecated-egui", action="store_true", help="With --audit-deprecated-egui, exit 1 when deprecated egui APIs are found.")
+    parser.add_argument("--audit-panic-safety", action="store_true", help="Find unwrap/expect calls and panic/todo/unimplemented macros in non-test Rust source files.")
+    parser.add_argument("--fail-on-panic-safety", action="store_true", help="With --audit-panic-safety, exit 1 when panic-safety violations are found.")
     args = parser.parse_args(argv)
 
     if args.audit_all_static_a11y or args.fail_on_all_static_a11y:
@@ -1337,6 +1383,9 @@ def main(argv: List[str] | None = None) -> int:
         return 2
     if args.fail_on_deprecated_egui and not args.audit_deprecated_egui:
         print("error: --fail-on-deprecated-egui requires --audit-deprecated-egui", file=sys.stderr)
+        return 2
+    if args.fail_on_panic_safety and not args.audit_panic_safety:
+        print("error: --fail-on-panic-safety requires --audit-panic-safety", file=sys.stderr)
         return 2
     if args.fail_on_unlabeled_inputs and not args.audit_unlabeled_inputs:
         print("error: --fail-on-unlabeled-inputs requires --audit-unlabeled-inputs", file=sys.stderr)
@@ -1410,6 +1459,8 @@ def main(argv: List[str] | None = None) -> int:
         report.update(audit_scroll_shrink(src_root, args.exclude_dirs))
     if args.audit_deprecated_egui:
         report.update(audit_deprecated_egui(src_root, args.exclude_dirs))
+    if args.audit_panic_safety:
+        report.update(audit_panic_safety(src_root, args.exclude_dirs))
     def _item_rows(want_button: bool) -> List[Dict[str, Any]]:
         rows = [
             {
@@ -1560,6 +1611,10 @@ def main(argv: List[str] | None = None) -> int:
     if args.fail_on_deprecated_egui and report.get("deprecated_egui_count", 0) > 0:
         count = report["deprecated_egui_count"]
         print(f"deprecated egui API calls found: {count}", file=sys.stderr)
+        return 1
+    if args.fail_on_panic_safety and report.get("panic_safety_violations_count", 0) > 0:
+        count = report["panic_safety_violations_count"]
+        print(f"panic-safety violations found: {count}", file=sys.stderr)
         return 1
     if args.fail_on_unlabeled_inputs and report.get("unlabeled_text_inputs_count", 0) > 0:
         count = report["unlabeled_text_inputs_count"]

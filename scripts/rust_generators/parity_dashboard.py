@@ -259,6 +259,9 @@ def _extract_dialogs(data: Dict[str, Any]) -> Dict[str, Any]:
     deprecated_egui_count = data.get("deprecated_egui_count")
     if _is_count(deprecated_egui_count):
         out["deprecated_egui_count"] = deprecated_egui_count
+    panic_safety_violations_count = data.get("panic_safety_violations_count")
+    if _is_count(panic_safety_violations_count):
+        out["panic_safety_violations_count"] = panic_safety_violations_count
     unlabeled_text_inputs_count = data.get("unlabeled_text_inputs_count")
     if _is_count(unlabeled_text_inputs_count):
         out["unlabeled_text_inputs_count"] = unlabeled_text_inputs_count
@@ -365,6 +368,9 @@ def _extract_full_ui_dialogs(data: Dict[str, Any]) -> Dict[str, Any]:
     deprecated_egui_count = data.get("deprecated_egui_count")
     if _is_count(deprecated_egui_count):
         out["deprecated_egui_count"] = deprecated_egui_count
+    panic_safety_violations_count = data.get("panic_safety_violations_count")
+    if _is_count(panic_safety_violations_count):
+        out["panic_safety_violations_count"] = panic_safety_violations_count
     unlabeled_drag_values_count = data.get("unlabeled_drag_values_count")
     if _is_count(unlabeled_drag_values_count):
         out["unlabeled_drag_values_count"] = unlabeled_drag_values_count
@@ -1643,6 +1649,14 @@ def _build_gate_checklist(sections: Dict[str, Any], control_style: Optional[Dict
     if deprecated_egui_counts:
         n = max(deprecated_egui_counts)
         add("UI deprecated egui APIs 0", n == 0, f"{n} deprecated egui API call(s)")
+    panic_safety_counts = [
+        report.get("panic_safety_violations_count")
+        for report in (sections.get("dialog_bindings"), sections.get("full_ui_dialog_bindings"))
+        if isinstance(report, dict) and _is_count(report.get("panic_safety_violations_count"))
+    ]
+    if panic_safety_counts:
+        n = max(panic_safety_counts)
+        add("UI panic/unwrap safety 100%", n == 0, f"{n} unwrap/expect/panic call(s)")
     ms = sections.get("menu_shortcut_parity")
     if isinstance(ms, dict) and _is_count(ms.get("duplicate_shortcuts_count")):
         n = ms["duplicate_shortcuts_count"]
