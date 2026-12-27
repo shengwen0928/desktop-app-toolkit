@@ -513,6 +513,20 @@ def _extract_i18n(data: Dict[str, Any]) -> Dict[str, Any]:
                     locs.append(item)
             if locs:
                 out["hardcoded_ui_strings_sample"] = locs
+        # Wave 185: per-file breakdown (optional; top 5 kept, already sorted by the auditor).
+        bf = data.get("hardcoded_ui_strings_by_file")
+        if isinstance(bf, list):
+            top: List[Dict[str, Any]] = []
+            for item in bf:
+                if len(top) >= 5:
+                    break
+                if not isinstance(item, dict):
+                    continue
+                cnt = item.get("count")
+                if isinstance(item.get("file"), str) and isinstance(cnt, int) and not isinstance(cnt, bool):
+                    top.append({"file": item["file"], "count": cnt})
+            if top:
+                out["hardcoded_ui_strings_top_files"] = top
     return out
 
 
@@ -1843,6 +1857,12 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
             + (f" (e.g. {', '.join(f'`{_escape_md_cell(x)}`' for x in hs)})" if hs else "")
             + " — route through the translation system"
         )
+        tf = i18.get("hardcoded_ui_strings_top_files")
+        if tf:
+            action_lines.append(
+                "  - Localize first: "
+                + ", ".join(f"`{_escape_md_cell(x['file'])}` ({x['count']})" for x in tf)
+            )
     if "icon_parity" in sec:
         ic = sec["icon_parity"]
         if ic["missing_referenced_count"] > 0:

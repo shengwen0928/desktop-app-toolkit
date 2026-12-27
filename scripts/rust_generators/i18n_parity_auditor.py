@@ -126,6 +126,7 @@ def audit_hardcoded_ui_strings(ui_dir: Path, limit: int = 50) -> dict[str, Any]:
     root = ui_dir.resolve(strict=True)
     count = 0
     samples: list[dict[str, Any]] = []
+    per_file: dict[str, int] = {}
     direct_rx = re.compile(r'^\s*&?\s*"((?:[^"\\]|\\.)*)"\s*$', re.S)
     for rs in sorted(root.rglob("*.rs")):
         rel = rs.relative_to(root)
@@ -145,6 +146,8 @@ def audit_hardcoded_ui_strings(ui_dir: Path, limit: int = 50) -> dict[str, Any]:
                 if not _NON_ASCII_RX.search(lit):
                     continue
                 count += 1
+                key = f"{root.name}/{rel.as_posix()}"
+                per_file[key] = per_file.get(key, 0) + 1
                 if len(samples) < limit:
                     quote = text.index('"', off)
                     samples.append(
@@ -157,6 +160,9 @@ def audit_hardcoded_ui_strings(ui_dir: Path, limit: int = 50) -> dict[str, Any]:
     return {
         "hardcoded_ui_strings_count": count,
         "hardcoded_ui_strings_sample": samples,
+        "hardcoded_ui_strings_by_file": [
+            {"file": f, "count": c} for f, c in sorted(per_file.items(), key=lambda kv: (-kv[1], kv[0]))
+        ],
         "hardcoded_ui_widget_calls": list(UI_WIDGET_CALLS),
     }
 
@@ -285,6 +291,12 @@ def main() -> int:
         help="With --audit-hardcoded-ui-strings: exit 2 (after writing the report) when the "
         "hardcoded UI string count exceeds this value (default: no gate).",
     )
+    parser.add_argument(
+        "--markdown",
+        type=Path,
+        default=None,
+        help="Optional Markdown summary path; lists top files with hardcoded UI strings when present.",
+    )
     args = parser.parse_args()
     if args.max_hardcoded_ui_strings is not None:
         if args.max_hardcoded_ui_strings < 0:
@@ -319,7 +331,20 @@ def main() -> int:
         report.update(audit_hardcoded_ui_strings((args.ui_src_dir or args.audit_ui_dir)))
     args.output_report.parent.mkdir(parents=True, exist_ok=True)
     args.output_report.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    skip = ("missing_keys_sample", "missing_by_file", "missing_ui_keys", "missing_command_labels", "missing_command_labels_by_file", "duplicate_keys", "hardcoded_ui_strings_sample")
+    if args.markdown is not None:
+        md = ["# i18n Parity Audit", ""]
+        for k in ("coverage_pct", "missing_keys_count", "duplicate_keys_count", "hardcoded_ui_strings_count"):
+            if k in report:
+                md.append(f"- {k}: {report[k]}")
+        by_file = report.get("hardcoded_ui_strings_by_file") or []
+        if by_file:
+            md += ["", "## Top Files with Hardcoded UI Strings", "", "| File | Count |", "| --- | ---: |"]
+            for e in by_file[:10]:
+                cell = e["file"].replace("|", "\\|")
+                md.append(f"| {cell} | {e['count']} |")
+        args.markdown.parent.mkdir(parents=True, exist_ok=True)
+        args.markdown.write_text("\n".join(md) + "\n", encoding="utf-8")
+    skip = ("missing_keys_sample", "missing_by_file", "missing_ui_keys", "missing_command_labels", "missing_command_labels_by_file", "duplicate_keys", "hardcoded_ui_strings_sample", "hardcoded_ui_strings_by_file")
     print(json.dumps({k: v for k, v in report.items() if k not in skip}, indent=2, ensure_ascii=False))
     if args.fail_on_duplicates and report.get("duplicate_keys_count", 0) > 0:
         print(f"duplicate keys found: {report['duplicate_keys_count']}", file=sys.stderr)
