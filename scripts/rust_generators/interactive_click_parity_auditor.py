@@ -675,7 +675,9 @@ class Auditor:
         before = {element_key(e) for e in els}
         res = window_chrome_action(pid, op, st.get("hwnd"))
         entry["chrome"] = res
-        if not res.get("ok"):
+        # Wave 289: `close` may legitimately leave the window alive (unsaved-changes popup), so only a
+        # real error fails here; non-close ops are verified through `effective` below.
+        if res.get("error"):
             entry["ok"] = False
             fails.append(f"{tag}: {res.get('error')}")
             return

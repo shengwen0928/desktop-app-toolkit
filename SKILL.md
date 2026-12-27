@@ -2010,3 +2010,4 @@ Wave 263：`i18n_parity_auditor.py --audit-cmd-labels-dir DIR` 遞迴檢查 Rust
 - `scripts/rust_generators/os_window_probe.py`：`window_chrome_action` 在檢查 PID／送出 `WM_SYSCOMMAND` 前先以 `user32.IsWindow(hwnd)` 驗證視窗有效；`ok` 現在等於 `effective`，未生效或逾時的外框操作回傳 `ok=False`。
 - `scripts/rust_generators/interactive_click_parity_auditor.py`：啟用 `--screenshot-out-dir` 與 `screenshot_native_win32` 時，截圖前先偵測啟動 PID 是否出現「新的」可見子 Win32 視窗（`exclude_hwnds=base_hwnds`），有則擷取該原生子視窗，否則才退回主視窗 `ui.screenshot`（修正同時註冊主視窗元素的原生對話框被誤截成整個主視窗）。
 - 全程通用：無應用程式專屬字串、無硬編碼路徑。
+- 修正：`win32_chrome` 步驟的 `close` 操作可能因未存檔確認彈窗而使視窗仍存在（`effective=False`），故步驟僅在回傳 `error` 時判定失敗；非 `close` 操作仍以 `effective` 驗證。
