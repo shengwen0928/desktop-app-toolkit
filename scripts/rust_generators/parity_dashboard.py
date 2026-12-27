@@ -967,6 +967,18 @@ def _extract_visual_manifest_batch(data: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def _extract_visual_interior(data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Optional inset-interior metrics (informational only; never scored or gated)."""
+    inset = data.get("inner_inset_px")
+    if isinstance(inset, bool) or not isinstance(inset, (int, float)) or inset <= 0:
+        return None
+    out: Dict[str, Any] = {"inset_px": int(inset) if float(inset).is_integer() else inset}
+    for key in ("mean_inner_rgb_similarity_pct", "mean_inner_pixel_match_within_tol_pct", "mean_inner_edge_similarity_pct"):
+        v = data.get(key)
+        out[key] = float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    return out
+
+
 def _extract_visual_batch(data: Dict[str, Any]) -> Dict[str, Any]:
     label = "visual"
     # per_screen (manifest batch) wins even when a summary field is also present (Wave 122+).
@@ -1384,6 +1396,7 @@ def build_dashboard(
         regressions.extend(_collect_regressions(d, "menu_shortcut_parity"))
     if visual_report is not None:
         d = _load_json_object(visual_report, "visual")
+        d_visual_raw = d
         sections["visual_parity"] = _extract_visual(d)
         regressions.extend(_collect_regressions(d, "visual_parity"))
     if a11y_report is not None:
@@ -1406,6 +1419,10 @@ def build_dashboard(
         "sections": sections,
         "overall_summary": compute_overall_summary(sections),
     }
+    if visual_report is not None:
+        interior = _extract_visual_interior(d_visual_raw)
+        if interior is not None:
+            out["visual_interior_parity"] = interior
     if control_style is not None:
         out["control_style_consistency"] = control_style
     gate_checklist = _build_gate_checklist(sections, control_style)
@@ -1892,6 +1909,17 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
                 f"{_escape_md_cell(str(h.get('screen', 'n/a')))} box={_escape_md_cell(json.dumps(h.get('box')))} mad={h['mad']:.2f}"
                 for h in hotspots[:3]
             )
+        )
+    vi = dashboard.get("visual_interior_parity")
+    if isinstance(vi, dict) and "visual_parity" in sec:
+        def _ipct(k: str) -> str:
+            v = vi.get(k)
+            return f"{v:.2f}%" if isinstance(v, (int, float)) else "n/a"
+        action_lines.append(
+            f"- **Interior Visual Parity (Inset {vi.get('inset_px')}px, excl. OS shadow)**: "
+            f"inner RGB={_ipct('mean_inner_rgb_similarity_pct')}, "
+            f"inner Match={_ipct('mean_inner_pixel_match_within_tol_pct')}, "
+            f"inner Edge={_ipct('mean_inner_edge_similarity_pct')}"
         )
     if "visual_parity" in sec:
         vp = sec["visual_parity"]
