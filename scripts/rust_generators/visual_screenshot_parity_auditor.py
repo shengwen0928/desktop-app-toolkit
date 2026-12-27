@@ -1308,7 +1308,10 @@ def to_markdown(r: Dict[str, Any]) -> str:
     if r.get("global_shift"):
         finding = _global_shift_finding(r["global_shift"])
         if finding:
-            L += ["", "## Per-Screen Actionable Findings", "", f"- {finding}"]
+            if "## Per-Screen Actionable Findings" in L:
+                L += [f"- {finding}"]
+            else:
+                L += ["", "## Global Shift", "", f"- {finding}"]
     if r.get("top_hotspots"):
         L += ["", "## Top Diff Hotspots", ""] + hotspot_rows(r["top_hotspots"])
     L += ["", "Worst zones: " + ", ".join(f"{w['zone']} ({w['rgb_similarity_pct']})" for w in r["worst_zones"]), ""]
