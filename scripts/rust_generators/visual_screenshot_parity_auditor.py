@@ -1452,6 +1452,40 @@ def worst_zone_shifts(zones: Any, align: Any, top_n: int = 2) -> List[Dict[str, 
     return out
 
 
+def top_priorities_markdown(screens: List[Dict[str, Any]], top_n: int = 3) -> List[str]:
+    """Top-N lowest-rgb-similarity screens (batch `overall` or flat manifest layout) with first finding."""
+    rows: List[Dict[str, Any]] = []
+    for s in screens:
+        if s.get("status", "ok") != "ok":
+            continue
+        m = s.get("overall") or s
+        if "rgb_similarity_pct" not in m:
+            continue
+        wz = s.get("worst_zone") or ((s.get("worst_zones") or [None])[0])
+        finding = "none"
+        if s.get("dimension_delta_px", [0, 0]) != [0, 0]:
+            finding = size_mismatch_line(s["reference_size"], s["candidate_size"], s["dimension_delta_px"])
+        elif s.get("alignment_suggestions"):
+            finding = f"alignment: {s['alignment_suggestions'][0]['recommendation']}"
+        elif s.get("color_calibration_suggestions"):
+            cs = s["color_calibration_suggestions"][0]
+            finding = f"color: {cs['recommendation']} (zone {cs['zone']})"
+        rows.append({"id": s.get("screen_id") or s.get("name"), "m": m, "wz": wz, "finding": finding})
+    if not rows:
+        return []
+    rows.sort(key=lambda x: x["m"]["rgb_similarity_pct"])
+    L = ["", "## Top Visual Improvement Priorities", "",
+         "| screen | rgb % | match % | edge % | worst zone | first finding |",
+         "|---|---|---|---|---|---|"]
+    for x in rows[:top_n]:
+        m, wz = x["m"], x["wz"]
+        L.append(f"| {x['id']} | {m['rgb_similarity_pct']} | {m['pixel_match_within_tol_pct']} | "
+                 f"{m['edge_similarity_pct']} | "
+                 f"{wz['zone'] + ' (' + str(wz['rgb_similarity_pct']) + ')' if wz else 'n/a'} | "
+                 f"{str(x['finding']).replace('|', '/')} |")
+    return L
+
+
 def manifest_to_markdown(r: Dict[str, Any]) -> str:
     w = r["worst_screen"]
     L = ["# Visual Parity Batch Manifest Audit", "",
@@ -1473,6 +1507,7 @@ def manifest_to_markdown(r: Dict[str, Any]) -> str:
         L.append(f"| {s['screen_id']} | ok | {s['resolution_matched']} | {s['rgb_similarity_pct']} | "
                  f"{s['pixel_match_within_tol_pct']} | {s['edge_similarity_pct']} | {s['mean_abs_rgb_diff']} | "
                  f"{wz['zone'] + ' (' + str(wz['rgb_similarity_pct']) + ')' if wz else 'n/a'} |")
+    L += top_priorities_markdown(r["per_screen"])
     for s in r["per_screen"]:
         if s["status"] != "ok":
             continue
@@ -1523,6 +1558,7 @@ def batch_to_markdown(r: Dict[str, Any]) -> str:
         L.append(f"| {sc['name']} | {sc['zones_mode']} | {sc['reference_size']} | {sc['candidate_size']} | "
                  f"{sc['size_match']} | {sc['resized']} | {o['rgb_similarity_pct']} | "
                  f"{o['pixel_match_within_tol_pct']} | {o['edge_similarity_pct']} | {o['mean_abs_rgb_diff']} |")
+    L += top_priorities_markdown(r["screens"])
     for sc in r["screens"]:
         if sc["zones_mode"] == "cad_main":
             L += ["", f"## {sc['name']} zones", "", "| zone | rgb_sim % | match % | mad |", "|---|---|---|---|"]
