@@ -494,6 +494,25 @@ def _extract_i18n(data: Dict[str, Any]) -> Dict[str, Any]:
         v = data.get(key)
         if isinstance(v, int) and not isinstance(v, bool):
             out[key] = v
+    # Wave 180 hardcoded-literal audit fields (optional; absent in older reports).
+    hc = data.get("hardcoded_ui_strings_count")
+    if isinstance(hc, int) and not isinstance(hc, bool) and hc >= 0:
+        out["hardcoded_ui_strings_count"] = hc
+        hs = data.get("hardcoded_ui_strings_sample")
+        if isinstance(hs, list):
+            locs: List[str] = []
+            for item in hs:
+                if len(locs) >= 5:
+                    break
+                if isinstance(item, dict) and isinstance(item.get("file"), str):
+                    ln = item.get("line")
+                    loc = f"{item['file']}:{ln}" if isinstance(ln, int) and not isinstance(ln, bool) else item["file"]
+                    txt = item.get("text")
+                    locs.append(f"{loc} ({txt})" if isinstance(txt, str) and txt else loc)
+                elif isinstance(item, str) and item:
+                    locs.append(item)
+            if locs:
+                out["hardcoded_ui_strings_sample"] = locs
     return out
 
 
@@ -1464,6 +1483,9 @@ def _key_health_lines(dashboard: Dict[str, Any]) -> List[str]:
         if rp.get("ribbon_immediate_action_count") is not None:
             extra = f" (immediate actions: {rp['ribbon_immediate_action_count']})"
         out.append(f"- Ribbon Silent-Noop Risks: {rp['ribbon_silent_noop_risk_count']}{extra}")
+    i18p = sec.get("i18n_parity") if isinstance(sec, dict) else None
+    if isinstance(i18p, dict) and i18p.get("hardcoded_ui_strings_count") is not None:
+        out.append(f"- Hardcoded UI Strings (untranslated): {i18p['hardcoded_ui_strings_count']}")
     return out
 
 
@@ -1812,6 +1834,14 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
         action_lines.append(
             f"- **Missing UI translations**: {i18['missing_keys_count']}"
             + (f" (e.g. {', '.join(f'`{_escape_md_cell(x)}`' for x in ks)})" if ks else "")
+        )
+    if "i18n_parity" in sec and sec["i18n_parity"].get("hardcoded_ui_strings_count", 0) > 0:
+        i18 = sec["i18n_parity"]
+        hs = i18.get("hardcoded_ui_strings_sample")
+        action_lines.append(
+            f"- **Hardcoded UI strings bypassing translation**: {i18['hardcoded_ui_strings_count']}"
+            + (f" (e.g. {', '.join(f'`{_escape_md_cell(x)}`' for x in hs)})" if hs else "")
+            + " — route through the translation system"
         )
     if "icon_parity" in sec:
         ic = sec["icon_parity"]
