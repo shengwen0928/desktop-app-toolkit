@@ -1398,7 +1398,7 @@ def build_dashboard(
     }
     if control_style is not None:
         out["control_style_consistency"] = control_style
-    gate_checklist = _build_gate_checklist(sections)
+    gate_checklist = _build_gate_checklist(sections, control_style)
     if gate_checklist:
         out["gate_checklist"] = gate_checklist
         out["gate_pass_count"] = sum(1 for g in gate_checklist if g["status"] == "PASS")
@@ -1420,7 +1420,7 @@ def _is_count(v: Any) -> bool:
     return isinstance(v, int) and not isinstance(v, bool)
 
 
-def _build_gate_checklist(sections: Dict[str, Any]) -> List[Dict[str, str]]:
+def _build_gate_checklist(sections: Dict[str, Any], control_style: Optional[Dict[str, Any]] = None) -> List[Dict[str, str]]:
     """Zero-regression gates (PASS/GAP) for the supplied reports only; absent reports yield no gate."""
     gates: List[Dict[str, str]] = []
 
@@ -1450,6 +1450,23 @@ def _build_gate_checklist(sections: Dict[str, Any]) -> List[Dict[str, str]]:
     if dlg:
         n = sum(d["missing_dialog_dispatches_count"] for d in dlg)
         add("Dialog missing dispatches 0", n == 0, f"missing={n}")
+    def _num(v: Any) -> Optional[float]:
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+    cs_src = next((sections[k] for k in ("full_ui_dialog_bindings", "dialog_bindings")
+                   if isinstance(sections.get(k), dict)
+                   and (_is_count(sections[k].get("legacy_controls_count"))
+                        or _num(sections[k].get("control_style_consistency_pct")) is not None)), None)
+    cs_legacy = cs_src.get("legacy_controls_count") if cs_src else None
+    cs_pct = _num(cs_src.get("control_style_consistency_pct")) if cs_src else None
+    if cs_src is None and isinstance(control_style, dict):
+        cs_legacy = control_style.get("legacy_count") if _is_count(control_style.get("legacy_count")) else None
+        cs_pct = _num(control_style.get("consistency_pct"))
+    if cs_legacy is not None or cs_pct is not None:
+        ok = cs_legacy == 0 if cs_legacy is not None else cs_pct >= 100.0
+        pct_s = f"{cs_pct:.2f}%" if cs_pct is not None else "n/a"
+        add("Dialog Win32 control style 100%", ok,
+            f"{pct_s} ({cs_legacy if cs_legacy is not None else 'n/a'} legacy)")
     i18 = sections.get("i18n_parity")
     if isinstance(i18, dict) and isinstance(i18.get("coverage_pct"), (int, float)):
         dups = i18.get("duplicate_keys_count")
