@@ -253,6 +253,9 @@ def _extract_dialogs(data: Dict[str, Any]) -> Dict[str, Any]:
         "handled_buttons": handled_buttons,
         "unwired_buttons": unwired_buttons,
     }
+    scroll_shrink_count = data.get("unbounded_scroll_shrink_count")
+    if _is_count(scroll_shrink_count):
+        out["unbounded_scroll_shrink_count"] = scroll_shrink_count
     if "total_handled_interactive_controls" in data and data["total_handled_interactive_controls"] is not None:
         out["handled_interactive_controls"] = _require_int(data, "total_handled_interactive_controls", label)
     if "total_unwired_interactive_controls" in data and data["total_unwired_interactive_controls"] is not None:
@@ -1512,6 +1515,12 @@ def _build_gate_checklist(sections: Dict[str, Any], control_style: Optional[Dict
             w = rp.get("ribbon_wired_pct", rp.get("wired_commands_pct"))
             w_s = f"{float(w):.2f}" if isinstance(w, (int, float)) and not isinstance(w, bool) else "n/a"
             add("Ribbon 100% wired (0 no-ops)", n == 0, f"{w_s}% wired ({n} no-op(s))")
+    dialog = sections.get("dialog_bindings")
+    if isinstance(dialog, dict):
+        n = dialog.get("unbounded_scroll_shrink_count")
+        if _is_count(n):
+            add("UI scroll areas bounded (0 collapse risks)", n == 0,
+                f"{n} unbounded vertical scroll chain(s)")
     ms = sections.get("menu_shortcut_parity")
     if isinstance(ms, dict) and _is_count(ms.get("duplicate_shortcuts_count")):
         n = ms["duplicate_shortcuts_count"]
@@ -2259,7 +2268,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--corpus-report", default="", help="JSON report from real-corpus-verifier.")
     parser.add_argument("--alias-report", default="", help="JSON report from alias-parity-auditor.")
     parser.add_argument("--sysvar-report", default="", help="JSON report from sysvar-parity-auditor.")
-    parser.add_argument("--dialog-report", default="", help="JSON report from dialog-binding-auditor.")
+    parser.add_argument("--dialog-report", "--dialog-bindings-report", dest="dialog_report", default="", help="JSON report from dialog-binding-auditor.")
     parser.add_argument("--full-ui-dialog-report", default=None, help="Optional dialog-binding-auditor --include-egui JSON covering the whole UI codebase.")
     parser.add_argument("--layout-report", default=None, help="Optional JSON report from ui-layout-parity-auditor (9th dimension).")
     parser.add_argument("--theme-report", default=None, help="Optional JSON report from theme-parity-auditor (10th dimension).")

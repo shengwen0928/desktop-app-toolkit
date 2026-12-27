@@ -223,12 +223,13 @@ def audit_scroll_shrink(source_dir: Path, exclude_dirs: List[str] | None = None)
             continue
         rel = rust_file.name if source_dir.is_file() else rust_file.relative_to(source_dir).as_posix()
         for match in scroll_start.finditer(cleaned):
-            # Bound the chain at the first `.show(` or statement terminator so nearby
-            # scroll areas cannot satisfy one another's checks.
-            show = re.search(r'\.\s*show\s*\(', cleaned[match.end():])
-            if not show:
+            # Stop at the earliest `.show(` or statement terminator so a stored
+            # builder cannot bleed into a later statement.
+            tail = cleaned[match.end():]
+            boundary = re.search(r';|\.\s*show\s*\(', tail)
+            if not boundary or tail[boundary.start()] == ";":
                 continue
-            end = match.end() + show.end()
+            end = match.end() + boundary.end()
             chain = cleaned[match.start():end]
             if not re.search(r'\.\s*auto_shrink\s*\(\s*\[\s*false\s*,\s*true\s*\]\s*\)', chain):
                 continue
