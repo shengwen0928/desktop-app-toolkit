@@ -267,6 +267,10 @@ def main() -> int:
                      help="Pass --audit-scroll-shrink to the full-UI dialog-binding-auditor step.")
     six.add_argument("--dialog-fail-on-scroll-shrink", action="store_true",
                      help="Pass --fail-on-scroll-shrink to the full-UI dialog-binding-auditor step (also enables the audit).")
+    six.add_argument("--dialog-audit-unlabeled-inputs", action="store_true", default=False,
+                     help="Pass --audit-unlabeled-inputs to the full-UI dialog-binding-auditor step.")
+    six.add_argument("--dialog-fail-on-unlabeled-inputs", action="store_true", default=False,
+                     help="Pass --fail-on-unlabeled-inputs to the full-UI dialog-binding-auditor step (also enables the audit).")
     six.add_argument("--full-ui-dialog-report", type=Path, default=None,
                      help="Pre-built whole-UI dialog-binding-auditor JSON report (used when --full-ui-dialog-dir is not given).")
     six.add_argument("--layout-source-dir", type=Path, default=None,
@@ -528,6 +532,10 @@ def main() -> int:
             dialog_args.append("--audit-scroll-shrink")
         if args.dialog_fail_on_scroll_shrink:
             dialog_args.append("--fail-on-scroll-shrink")
+        if args.dialog_audit_unlabeled_inputs or args.dialog_fail_on_unlabeled_inputs:
+            dialog_args.append("--audit-unlabeled-inputs")
+        if args.dialog_fail_on_unlabeled_inputs:
+            dialog_args.append("--fail-on-unlabeled-inputs")
         if args.dialog_audit_control_style:
             dialog_args.append("--audit-control-style")
             if args.dialog_only_styled_files:

@@ -256,6 +256,9 @@ def _extract_dialogs(data: Dict[str, Any]) -> Dict[str, Any]:
     scroll_shrink_count = data.get("unbounded_scroll_shrink_count")
     if _is_count(scroll_shrink_count):
         out["unbounded_scroll_shrink_count"] = scroll_shrink_count
+    unlabeled_text_inputs_count = data.get("unlabeled_text_inputs_count")
+    if _is_count(unlabeled_text_inputs_count):
+        out["unlabeled_text_inputs_count"] = unlabeled_text_inputs_count
     if "total_handled_interactive_controls" in data and data["total_handled_interactive_controls"] is not None:
         out["handled_interactive_controls"] = _require_int(data, "total_handled_interactive_controls", label)
     if "total_unwired_interactive_controls" in data and data["total_unwired_interactive_controls"] is not None:
@@ -338,6 +341,9 @@ def _extract_full_ui_dialogs(data: Dict[str, Any]) -> Dict[str, Any]:
         "wired_pct": round((handled / total) * 100.0, 2) if total else 0.0,
         "disabled_by_design_count": _opt_int(data, "total_egui_disabled_by_design", label),
     }
+    unlabeled_text_inputs_count = data.get("unlabeled_text_inputs_count")
+    if _is_count(unlabeled_text_inputs_count):
+        out["unlabeled_text_inputs_count"] = unlabeled_text_inputs_count
     _add_missing_dispatches(out, data)
     sample: List[Dict[str, Any]] = []
     for key in ("unwired_interactive_items", "unwired_button_items", "egui_unwired_items"):
@@ -1575,6 +1581,12 @@ def _build_gate_checklist(sections: Dict[str, Any], control_style: Optional[Dict
         if _is_count(n):
             add("UI scroll areas bounded (0 collapse risks)", n == 0,
                 f"{n} unbounded vertical scroll chain(s)")
+    for key in ("dialog_bindings", "full_ui_dialog_bindings"):
+        report = sections.get(key)
+        n = report.get("unlabeled_text_inputs_count") if isinstance(report, dict) else None
+        if _is_count(n):
+            add("UI TextEdit inputs labeled 100%", n == 0, f"{n} unlabeled TextEdit(s)")
+            break
     ms = sections.get("menu_shortcut_parity")
     if isinstance(ms, dict) and _is_count(ms.get("duplicate_shortcuts_count")):
         n = ms["duplicate_shortcuts_count"]
