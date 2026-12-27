@@ -1212,6 +1212,8 @@ _BASELINE_RULES = (
     ("menu_shortcut_parity", "unbound_shown_shortcuts_count", "up_bad"),
     ("a11y_tree", "a11y_health_pct", "down_bad"),
     ("a11y_tree", "critical_defects", "up_bad"),
+    ("interactive_click_parity", "failed_cases", "up_bad"),
+    ("typography_icon_parity", "font_size_outliers_count", "up_bad"),
 )
 
 
@@ -1441,6 +1443,25 @@ def compute_overall_summary(sections: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _extract_interactive_click(data: Dict[str, Any]) -> Dict[str, Any]:
+    label = "interactive_click"
+    return {
+        "total_cases": _require_int(data, "total_cases", label),
+        "passed_cases": _require_int(data, "passed_cases", label),
+        "failed_cases": _require_int(data, "failed_cases", label),
+        "pass_rate_pct": _require_float(data, "pass_rate_pct", label),
+    }
+
+
+def _extract_typography_icon(data: Dict[str, Any]) -> Dict[str, Any]:
+    label = "typography_icon"
+    return {
+        "font_size_outliers_count": _require_int(data, "font_size_outliers_count", label),
+        "icon_size_outliers_count": _require_int(data, "icon_size_outliers_count", label),
+        "dialog_font_conformity_pct": _require_float(data, "dialog_font_conformity_pct", label),
+    }
+
+
 def _extract_control_style(d: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """Optional `control_style_consistency` summary from a dialog auditor report (Wave 138)."""
     cs = d.get("control_style_consistency")
@@ -1495,6 +1516,8 @@ def build_dashboard(
     menu_shortcut_report: Optional[Path] = None,
     visual_report: Optional[Path] = None,
     a11y_report: Optional[Path] = None,
+    interactive_click_report: Optional[Path] = None,
+    typography_icon_report: Optional[Path] = None,
 ) -> Dict[str, Any]:
     sections: Dict[str, Any] = {}
     regressions: List[str] = []
@@ -1580,14 +1603,23 @@ def build_dashboard(
         d = _load_json_object(a11y_report, "a11y")
         sections["a11y_tree"] = _extract_a11y(d)
         regressions.extend(_collect_regressions(d, "a11y_tree"))
+    if interactive_click_report is not None:
+        d = _load_json_object(interactive_click_report, "interactive_click")
+        sections["interactive_click_parity"] = _extract_interactive_click(d)
+        regressions.extend(_collect_regressions(d, "interactive_click_parity"))
+    if typography_icon_report is not None:
+        d = _load_json_object(typography_icon_report, "typography_icon")
+        sections["typography_icon_parity"] = _extract_typography_icon(d)
+        regressions.extend(_collect_regressions(d, "typography_icon_parity"))
     if not sections:
-        raise ValueError("At least one report input (--corpus-report, --alias-report, --sysvar-report, --dialog-report, --stub-report, --icon-report, --i18n-report, --layout-report, --theme-report, --ribbon-report, --menu-shortcut-report, --visual-report, or --a11y-report) is required")
+        raise ValueError("At least one report input (--corpus-report, --alias-report, --sysvar-report, --dialog-report, --stub-report, --icon-report, --i18n-report, --layout-report, --theme-report, --ribbon-report, --menu-shortcut-report, --visual-report, --a11y-report, --interactive-click-report, or --typography-icon-report) is required")
     passed_reports = {
         "corpus_report": corpus_report, "alias_report": alias_report, "sysvar_report": sysvar_report,
         "dialog_report": dialog_report, "full_ui_dialog_report": full_ui_dialog_report,
         "stub_report": stub_report, "icon_report": icon_report, "i18n_report": i18n_report,
         "layout_report": layout_report, "theme_report": theme_report, "ribbon_report": ribbon_report,
         "menu_shortcut_report": menu_shortcut_report, "visual_report": visual_report, "a11y_report": a11y_report,
+        "interactive_click_report": interactive_click_report, "typography_icon_report": typography_icon_report,
     }
     out: Dict[str, Any] = {
         "app_name": app_name,
@@ -1805,6 +1837,15 @@ def _build_gate_checklist(sections: Dict[str, Any], control_style: Optional[Dict
             pk, pn = _primary_button_alignment_counts(vp.get("screens"))
         if pn > 0:
             add("Dialog primary buttons aligned 100%", pk == pn, f"aligned={pk}/{pn}")
+    ic = sections.get("interactive_click_parity")
+    if isinstance(ic, dict) and _is_count(ic.get("failed_cases")):
+        add("Live interactive popup parity 100%", ic["failed_cases"] == 0,
+            f"failed={ic['failed_cases']}/{ic.get('total_cases')}")
+    ty = sections.get("typography_icon_parity")
+    if isinstance(ty, dict) and _is_count(ty.get("font_size_outliers_count")):
+        add("UI typography standard scale 100%", ty["font_size_outliers_count"] == 0,
+            f"{ty['font_size_outliers_count']} font-size outlier(s), "
+            f"dialog_font_conformity={ty.get('dialog_font_conformity_pct')}%")
     return gates
 
 
@@ -2536,6 +2577,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--menu-shortcut-report", default=None, help="Optional JSON report from menu-shortcut-parity-auditor (12th dimension).")
     parser.add_argument("--visual-report", default=None, help="Optional JSON report from visual-parity-auditor (13th dimension).")
     parser.add_argument("--a11y-report", default=None, help="Optional JSON report from a11y-tree-auditor (14th dimension).")
+    parser.add_argument("--interactive-click-report", default=None, help="Optional JSON report from interactive_click_parity_auditor (zero-regression gate #20).")
+    parser.add_argument("--typography-icon-report", default=None, help="Optional JSON report from typography_icon_parity_auditor (zero-regression gate #21).")
     parser.add_argument("--stub-report", default="", help="JSON report from stub-closure-auditor.")
     parser.add_argument("--icon-report", default="", help="Optional JSON report from icon-parity-sync (6th dimension).")
     parser.add_argument("--i18n-report", default="", help="Optional JSON report from asset-i18n-sync --audit-ui-dir (7th dimension).")
@@ -2581,6 +2624,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             menu_shortcut_report=Path(args.menu_shortcut_report) if args.menu_shortcut_report else None,
             visual_report=Path(args.visual_report) if args.visual_report else None,
             a11y_report=Path(args.a11y_report) if args.a11y_report else None,
+            interactive_click_report=Path(args.interactive_click_report) if args.interactive_click_report else None,
+            typography_icon_report=Path(args.typography_icon_report) if args.typography_icon_report else None,
         )
     except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)

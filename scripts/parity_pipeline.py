@@ -414,6 +414,12 @@ def main() -> int:
                      help="Accessibility tree / ui.elements JSON audited by a11y-tree-auditor; its report feeds the dashboard (14th dimension).")
     six.add_argument("--a11y-viewport", default=None,
                      help="WxH viewport forwarded to a11y-tree-auditor --viewport for out-of-bounds checks.")
+    six.add_argument("--typography-source-dir", type=Path, default=None,
+                     help="UI source dir scanned by typography-icon-parity-auditor; its report feeds the dashboard (zero-regression gate #21).")
+    six.add_argument("--typography-fail-on-outliers", action="store_true", default=False,
+                     help="Forward --fail-on-outliers to typography-icon-parity-auditor (needs --typography-source-dir).")
+    six.add_argument("--interactive-click-report", type=Path, default=None,
+                     help="Pre-built interactive-click-parity-auditor JSON forwarded to the dashboard (zero-regression gate #20).")
     six.add_argument("--layout-canvas-width", type=float, default=700.0)
     six.add_argument("--layout-canvas-height", type=float, default=560.0)
     six.add_argument("--report-prefix", default="",
@@ -861,6 +867,22 @@ def main() -> int:
             a11y_args += ["--viewport", args.a11y_viewport]
         _run_step(toolkit_py, "a11y-tree-auditor", a11y_args)
         dash_args += ["--a11y-report", str(a11y_report)]
+
+    if args.typography_fail_on_outliers and args.typography_source_dir is None:
+        parser.error("--typography-fail-on-outliers requires --typography-source-dir")
+    if args.typography_source_dir is not None:
+        typo_report = rep / f"{pre}typography_icon_parity.json"
+        typo_args = [
+            "--source-dir", str(args.typography_source_dir.resolve(strict=True)),
+            "--output-json", str(typo_report),
+            "--output-md", str(rep / f"{pre}typography_icon_parity.md"),
+        ]
+        if args.typography_fail_on_outliers:
+            typo_args.append("--fail-on-outliers")
+        _run_step(toolkit_py, "typography-icon-parity-auditor", typo_args)
+        dash_args += ["--typography-icon-report", str(typo_report)]
+    if args.interactive_click_report is not None:
+        dash_args += ["--interactive-click-report", str(args.interactive_click_report.resolve(strict=True))]
 
     if len(dash_args) > 2 or args.baseline_dashboard is not None:
         dash_args += ["--output-json", str(rep / f"{pre}parity_dashboard.json"),

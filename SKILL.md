@@ -1877,3 +1877,15 @@ Wave 263：`i18n_parity_auditor.py --audit-cmd-labels-dir DIR` 遞迴檢查 Rust
 `dialog_binding_auditor.py` 新增通用的「全對話框視覺覆蓋」稽核，確保與參考應用 1:1 對齊時不漏任何對話框：`--audit-dialog-visual-coverage` 以與 `--menus-rs` 相同的 `"<id>" =>` 分派抽取器，自 `--dialogs-rs`（未給時為掃描目錄下的 `dialogs.rs`）取出所有已註冊對話框 ID，並與 `--visual-report`（`visual_screenshot_parity_auditor.py` 批次報告）中的畫面名稱比對（不分大小寫，可省略 `_dialog` 後綴，例如 `units_dialog` 涵蓋 `units`）。報告新增 `dialog_visual_coverage`：`total_registered_dialogs`、`visually_audited_count`、`missing_visual_audit_count`、`coverage_pct`、`audited_dialogs`、`missing_visual_audit_dialogs`。`--emit-missing-capture-plan PATH` 會為每個尚未覆蓋的對話框輸出一個 `live_ui_capture.py` 可直接執行的步驟（`name`、`command`、`wait_ms: 400`）；`live_ui_capture.py` 的 `screenshot` 步驟因此新增選用欄位 `command`（先經 `cmdline.input` 開啟對話框，等待 `wait_ms` 後再截圖）。
 
 `parity_pipeline.py` 對應新增 `--dialog-audit-visual-coverage`、`--dialog-emit-missing-capture-plan PATH`、`--dialog-dialogs-rs PATH`，並自動帶入管線的 `--visual-report`（或既有的 `<prefix>visual_*.json`）。`parity_dashboard.py` 在 `dialog_visual_coverage` 存在時，於摘要與 Markdown 報告顯示 `dialog_visual_coverage_pct` 與 `missing_visual_audit_count`。
+
+## Wave 268
+
+`interactive_click_parity_auditor.py`（`toolkit.py interactive-click-parity-auditor`）：透過執行中應用的控制通道（`--port`／`--host`／`--token`）對真實彈出視窗做互動點擊稽核。`--spec-json` 提供互動案例清單（或以 `--emit-default-spec-from-dialogs PATH` 由對話框清單產生預設規格；`--dry-run-plan` 僅輸出計畫），每案以 `--trigger-method`（預設 `cmdline.input`）開啟、`--state-method`（`ui.inspect`）與 `--a11y-method`（`ui.elements`）檢查狀態與尺寸（`--size-tol-px`）、`--click-method`（`ui.click`）點擊，並以 `--key-method`（`ui.key`）作為關閉後備。報告輸出 `total_cases`、`passed_cases`、`failed_cases`、`pass_rate_pct`；`--fail-on-mismatch` 於任一案失敗時回傳非零。
+
+## Wave 269
+
+`typography_icon_parity_auditor.py`（`toolkit.py typography-icon-parity-auditor`）：通用的字級與圖示尺寸稽核，掃描 `--source-dir` 下的 UI 原始碼，依 `--allowed-font-sizes`（標準字級表）、`--icon-sizes`（標準圖示尺寸）與 `--expected-dialog-font-px`（預設 12）找出非標準值。報告輸出 `font_size_histogram`、`font_size_outliers_count`、`icon_size_histogram`、`icon_size_outliers_count`、`dialog_font_conformity_pct`；`--fail-on-outliers` 於發現離群值時回傳非零。
+
+## Wave 270
+
+將 Wave 268／269 的兩個稽核器正式接入儀表板與管線，成為第 20、21 道零迴歸閘門。`parity_dashboard.py` 新增選用的 `--interactive-click-report PATH` 與 `--typography-icon-report PATH`（亦可由 `--inherit-from-baseline` 繼承）：前者寫入 `sections["interactive_click_parity"]`（`total_cases`、`passed_cases`、`failed_cases`、`pass_rate_pct`），後者寫入 `sections["typography_icon_parity"]`（`font_size_outliers_count`、`icon_size_outliers_count`、`dialog_font_conformity_pct`）；基線迴歸規則新增 `("interactive_click_parity", "failed_cases", "up_bad")` 與 `("typography_icon_parity", "font_size_outliers_count", "up_bad")`；閘門清單新增第 20 道 `Live interactive popup parity 100%`（`failed_cases == 0`）與第 21 道 `UI typography standard scale 100%`（`font_size_outliers_count == 0`），未提供報告時不產生對應閘門。`parity_pipeline.py` 新增 `--typography-source-dir DIR`（執行 `typography_icon_parity_auditor.py` 並自動帶入 `--typography-icon-report`）、`--typography-fail-on-outliers`（轉發 `--fail-on-outliers`，須搭配 `--typography-source-dir`）與 `--interactive-click-report PATH`（轉發至儀表板）。

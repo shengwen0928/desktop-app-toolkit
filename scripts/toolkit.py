@@ -171,6 +171,8 @@ ROUTES = {
     "visual-parity-auditor": ("python_module", "rust_generators.visual_screenshot_parity_auditor"),
     "live-ui-capture": ("python_module", "rust_generators.live_ui_capture"),
     "a11y-tree-auditor": ("python_module", "rust_generators.a11y_tree_auditor"),
+    "interactive-click-parity-auditor": ("python_module", "rust_generators.interactive_click_parity_auditor"),
+    "typography-icon-parity-auditor": ("python_module", "rust_generators.typography_icon_parity_auditor"),
     "parity-dashboard": ("python_module", "rust_generators.parity_dashboard"),
     "i18n-parity-audit": ("python_module", "rust_generators.i18n_parity_auditor"),
     "pe-rsrc-dialog-batch": ("python_module", "rust_generators.pe_rsrc_dialog_batch"),
