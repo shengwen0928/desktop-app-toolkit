@@ -762,8 +762,11 @@ class Auditor:
         expect = st.get("expect_popup")
         native_hwnds = self.snapshot_hwnds()
         needles = [str(n).casefold() for n in (st.get("popup_labels") or
-                                               ["recover", "restore", "discard", "later"])]
-        popup = any(n in label_of(b).casefold() for b in buttons for n in needles)
+                                               ["recover", "discard", "later", "recovery"])]
+        # Exclude the top titlebar band (y < 36): main window chrome (Maximize/Restore) is not a modal.
+        body_buttons = [b for b in buttons
+                        if (element_rect(b) is None or element_rect(b)[1] >= 36)]
+        popup = any(n in label_of(b).casefold() for b in body_buttons for n in needles)
         entry["popup"] = popup
         entry["native_windows"] = len(native_hwnds)
         if popup:

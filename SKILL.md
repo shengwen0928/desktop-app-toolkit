@@ -2026,3 +2026,10 @@ Wave 263：`i18n_parity_auditor.py --audit-cmd-labels-dir DIR` 遞迴檢查 Rust
 - `steps` 新動作 `{"action": "crash_relaunch", "screenshot_name": "...", "expect_popup": true, "wait_ms": 2500, "popup_labels": ["recover","restore","discard","later"]}`：需 `--launch-cmd`；以 `proc.kill()` + `proc.wait()` 強制終止（不走正常退出），等 0.5 秒後用同一個 `--launch-cmd` 在新連接埠重啟，等待控制通道就緒後檢查復原彈窗（主視窗 a11y 按鈕比對 `popup_labels`，否則退而擷取原生 Win32 子視窗），稽核按鈕標示與裁切，並截圖併入 `--screenshot-out-dir` 與 `--emit-capture-manifest`。
 - 稽核器的 `proc`／`ch`／`pid`／`base_hwnds` 會被乾淨更新，結束時關閉的是重啟後的新行程。
 - 沒有 `--launch-cmd` 時該步驟明確失敗；`expect_popup` 為 true/false 時驗證有無彈窗。
+
+## Wave 292
+
+修正 `crash_relaunch` 誤判：預設 `popup_labels` 的 `"restore"` 會命中主視窗標題列的最大化／還原按鈕。
+
+- 預設 `popup_labels` 改為 `["recover", "discard", "later", "recovery"]`（移除 `"restore"`）。
+- 偵測主視窗內復原彈窗時，排除標題列區帶（`y < 36`）的按鈕。
