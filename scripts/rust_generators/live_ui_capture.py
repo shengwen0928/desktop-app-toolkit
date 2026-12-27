@@ -722,6 +722,8 @@ def run_step(ch: Optional[Channel], step: Dict[str, Any], port: int,
         rec["ok"] = False
         rec["error"] = f"{type(e).__name__}: {e}"
     apply_expected_size(step, rec)
+    if "max_size" in step:
+        rec["max_size"] = step["max_size"]
     rec["elapsed_sec"] = round(time.time() - t0, 3)
     return rec
 
@@ -763,6 +765,19 @@ def build_screen_inventory(steps: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         if "expected_size" in rec:
             for k in ("expected_size", "size_match", "size_delta_px"):
                 entry[k] = rec[k]
+        max_size = rec.get("max_size")
+        if (isinstance(max_size, (list, tuple)) and len(max_size) == 2
+                and all(isinstance(v, int) and not isinstance(v, bool) for v in max_size)):
+            try:
+                mw, mh = max_size
+                w, h = int(size[0]), int(size[1])
+            except (TypeError, ValueError, IndexError):
+                pass
+            else:
+                if w > mw or h > mh:
+                    entry["overflow"] = True
+                    entry["max_size"] = [mw, mh]
+                    entry["overflow_delta_px"] = [max(0, w - mw), max(0, h - mh)]
         bbox = rec.get("cropped_bbox") or rec.get("bbox")
         if bbox:
             entry["bbox"] = bbox
@@ -785,6 +800,14 @@ def collect_size_mismatches(inventory: List[Dict[str, Any]]) -> List[Dict[str, A
     return out
 
 
+def collect_size_overflows(inventory: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Every screen that exceeds its optional maximum size constraint."""
+    return [{"name": e.get("name"), "actual": e.get("size"),
+             "max_size": e.get("max_size"), "overflow_delta_px": e.get("overflow_delta_px"),
+             **({"bbox": e["bbox"]} if e.get("bbox") else {})}
+            for e in inventory if e.get("overflow") is True]
+
+
 def render_summary_markdown(summary: Dict[str, Any]) -> str:
     """Render a compact Markdown report from the capture summary."""
     lines = [
@@ -793,6 +816,7 @@ def render_summary_markdown(summary: Dict[str, Any]) -> str:
         f"- screenshots: {summary.get('screenshots', 0)}",
         f"- a11y_elements_total: {summary.get('a11y_elements_total', 0)}",
         f"- size_mismatches_count: {len(summary.get('size_mismatches') or [])}",
+        f"- size_overflows_count: {len(summary.get('size_overflows') or [])}",
         f"- elapsed_sec: {summary.get('elapsed_sec', 0)}",
         f"- ok: {str(bool(summary.get('ok', False))).lower()}",
         "",
@@ -809,7 +833,8 @@ def render_summary_markdown(summary: Dict[str, Any]) -> str:
             "×".join(str(v) for v in expected) if isinstance(expected, (list, tuple)) else "—",
             ", ".join(str(v) for v in delta) if isinstance(delta, (list, tuple)) else "—",
             screen.get("a11y_elements") if screen.get("a11y_elements") is not None else "—",
-            "SIZE_MISMATCH" if screen.get("size_match") is False else "OK",
+            ("OVERFLOW" if screen.get("overflow") is True else
+             "SIZE_MISMATCH" if screen.get("size_match") is False else "OK"),
         ))
     return "\n".join(lines) + "\n"
 
@@ -881,6 +906,7 @@ def execute(plan: Dict[str, Any], out_dir: Optional[Path] = None) -> Dict[str, A
     summary["a11y_elements_total"] = sum(s.get("a11y_elements", 0) for s in shots)
     summary["screen_inventory"] = build_screen_inventory(summary["steps"])
     summary["size_mismatches"] = collect_size_mismatches(summary["screen_inventory"])
+    summary["size_overflows"] = collect_size_overflows(summary["screen_inventory"])
     summary["elapsed_sec"] = round(time.time() - t_start, 3)
     summary["ok"] = not errors
     return summary

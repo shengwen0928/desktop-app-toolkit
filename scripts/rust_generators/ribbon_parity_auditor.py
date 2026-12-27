@@ -91,8 +91,9 @@ def parse_ribbon(src: str) -> Dict[str, Any]:
                 b = bm.group(1)
                 c, l, ic = _CMD_RE.search(b), _LABEL_RE.search(b), _ICON_RE.search(b)
                 if c:
+                    icon = ic.group(1) if ic else None
                     buttons.append({"cmd": c.group(1), "label": l.group(1) if l else "",
-                                    "icon": ic.group(1) if ic else None})
+                                    "icon": icon})
             for cm in _CONTROL_RE.finditer(pbody):
                 controls.append(cm.group(1))
             panels.append({"id": pid.group(1) if pid else "", "title": ttl.group(1) if ttl else "",
@@ -409,6 +410,7 @@ def audit(ribbon: Dict[str, Any], known: Set[str], sysvars: Set[str],
     by_cmd: Dict[str, Dict[str, Set[str]]] = {}
     panels_n = buttons_n = controls_n = 0
     icons: Set[str] = set()
+    icon_assigned_n = 0
     for t in ribbon["tabs"]:
         for p in t["panels"]:
             panels_n += 1
@@ -417,6 +419,7 @@ def audit(ribbon: Dict[str, Any], known: Set[str], sysvars: Set[str],
                 buttons_n += 1
                 if b["icon"]:
                     icons.add(b["icon"])
+                    icon_assigned_n += 1
                 e = by_cmd.setdefault(b["cmd"], {"labels": set(), "panels": set()})
                 e["labels"].add(b["label"])
                 e["panels"].add(p["id"] or p["title"])
@@ -439,6 +442,10 @@ def audit(ribbon: Dict[str, Any], known: Set[str], sysvars: Set[str],
         "unique_commands_count": uniq, "indicator_only_count": len(indicators),
         "controls_count": controls_n,
         "icons_referenced_count": len(icons),
+        "icon_assigned_count": icon_assigned_n,
+        "icon_missing_count": buttons_n - icon_assigned_n,
+        "icon_coverage_pct": round(100.0 * icon_assigned_n / buttons_n, 2)
+        if buttons_n else 100.0,
         "commands_resolved_count": resolved, "commands_unresolved_count": len(unresolved),
         "command_resolution_pct": round(100.0 * resolved / uniq, 2) if uniq else 100.0,
     }
@@ -478,6 +485,8 @@ def render_md(report: Dict[str, Any]) -> str:
     lines = ["# Ribbon Parity Report", "", "## KPI Summary", "",
              "| KPI | Value |", "|---|---|",
              f"| Buttons total | {s.get('buttons_total', 0)} |",
+             f"| Icon coverage | {s.get('icon_assigned_count', 0)} / {s.get('buttons_total', 0)} "
+             f"({s.get('icon_coverage_pct', 100.0)}%) |",
              f"| Wired commands % | {s.get('wired_commands_pct', 100.0)}% |",
              f"| No-op placeholders | {s.get('noop_commands_count', 0)} |",
              f"| Silent-noop risks | {s.get('silent_noop_risk_count', 0)} |",
