@@ -624,6 +624,11 @@ def _extract_ribbon(data: Dict[str, Any]) -> Dict[str, Any]:
         for i in (noops[:5] if isinstance(noops, list) else [])
         if isinstance(i, dict) and isinstance(i.get("cmd"), str)
     ]
+    nb = data.get("noop_buttons")
+    out["ribbon_noop_button_labels"] = [
+        str(i["label"]) for i in (nb[:5] if isinstance(nb, list) else [])
+        if isinstance(i, dict) and isinstance(i.get("label"), str) and i["label"]
+    ]
     # Optional (reports predating the silent-noop scan lack them).
     sn = summ.get("silent_noop_risk_count", data.get("silent_noop_risk_count"))
     if isinstance(sn, int) and not isinstance(sn, bool):
@@ -1820,6 +1825,10 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
             f"(wired {rb.get('ribbon_wired_pct', 'n/a')}%)"
             + (f" (e.g. {', '.join(f'`{_escape_md_cell(x)}`' for x in ks)})" if ks else "")
         )
+        nl = rb.get("ribbon_noop_button_labels")
+        if nl:
+            action_lines.append(
+                f"  - Next targets: {', '.join(f'`{_escape_md_cell(x)}`' for x in nl)}")
     if "ribbon_parity" in sec and sec["ribbon_parity"].get("ribbon_silent_noop_risk_count", 0) > 0:
         rb = sec["ribbon_parity"]
         ks = rb.get("ribbon_silent_noop_risks")

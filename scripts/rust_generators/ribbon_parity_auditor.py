@@ -121,7 +121,8 @@ def scan_noop_bindings(src: str) -> Dict[str, Any]:
     wired = total - len(noops)
     return {"total": total, "count": len(noops),
             "wired_pct": round(100.0 * wired / total, 2) if total else 100.0,
-            "items": noops[:_NOOP_CAP]}
+            "items": noops[:_NOOP_CAP],
+            "buttons": sorted(noops, key=lambda x: (x["line"], x["label"], x["cmd"]))}
 
 
 def collect_engine_commands(root: Path) -> Dict[str, Set[str]]:
@@ -448,7 +449,8 @@ def audit(ribbon: Dict[str, Any], known: Set[str], sysvars: Set[str],
                               "indicator_only_commands": indicators,
                               "noop_commands_count": noop["count"],
                               "wired_commands_pct": noop["wired_pct"],
-                              "noop_commands": noop["items"]}
+                              "noop_commands": noop["items"],
+                              "noop_buttons": noop.get("buttons", noop["items"])}
     silent = silent or {"count": 0, "immediate_action_count": 0, "items": []}
     summary["silent_noop_risk_count"] = silent["count"]
     summary["immediate_action_count"] = silent.get("immediate_action_count", 0)
@@ -490,6 +492,12 @@ def render_md(report: Dict[str, Any]) -> str:
         lines += ["", f"## No-op placeholder bindings ({report['noop_commands_count']})", ""]
         for u in report["noop_commands"]:
             lines.append(f"- line {u['line']}: `{u['cmd']}` — {u['label']}")
+    if report.get("noop_buttons"):
+        lines += ["", "## Remaining No-Op Ribbon Buttons", "",
+                  "| Line | Label | Cmd |", "|---|---|---|"]
+        for u in report["noop_buttons"]:
+            cells = [str(u[k]).replace("|", "\\|") for k in ("line", "label", "cmd")]
+            lines.append("| " + " | ".join(cells) + " |")
     if report.get("silent_noop_risks"):
         lines += ["", f"## Silent-noop risks ({report['silent_noop_risk_count']})", ""]
         for u in report["silent_noop_risks"]:
