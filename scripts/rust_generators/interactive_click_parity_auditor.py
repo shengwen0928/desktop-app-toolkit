@@ -18,8 +18,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import shlex
 import socket
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -580,6 +583,17 @@ def build_parser() -> argparse.ArgumentParser:
                     help="engine cmd directory scanned to infer the command that opens each dialog")
     ap.add_argument("--emit-fix-workorders-md", metavar="PATH", default=None,
                     help="write failed dialogs grouped by failure category with measured/expected/delta")
+    ap.add_argument("--launch-cmd", metavar="CMD", default=None,
+                    help="launch a fresh app instance for the audit; CMD is a command line (or JSON "
+                         "list) with a {port} placeholder, e.g. 'target\\release\\aiwcad.exe --sample "
+                         "--control {port}'. With --port 0/omitted a free loopback port is chosen. "
+                         "Only the spawned process is ever shut down")
+    ap.add_argument("--cwd", metavar="DIR", default=None,
+                    help="working directory for --launch-cmd (default: current directory)")
+    ap.add_argument("--startup-timeout-sec", type=float, default=20.0,
+                    help="seconds to wait for the launched app's control channel (default 20.0)")
+    ap.add_argument("--quit-method", default="app.quit",
+                    help="RPC called to gracefully quit the launched app (default app.quit)")
     ap.add_argument("--dry-run-plan", action="store_true",
                     help="load and validate --spec-json without connecting; no --port needed")
     return ap
@@ -598,6 +612,83 @@ def load_spec(path: str) -> List[Dict[str, Any]]:
         c.setdefault("name", str(c["trigger_command"]))
         cases.append(c)
     return cases
+
+
+def free_loopback_port() -> int:
+    """Ask the OS for an unused loopback TCP port."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def port_is_listening(host: str, port: int) -> bool:
+    try:
+        socket.create_connection((host, port), timeout=0.3).close()
+        return True
+    except OSError:
+        return False
+
+
+def build_launch_argv(cmd: str, port: int) -> Any:
+    """Expand {port}; a JSON list becomes an argv list, otherwise a command string
+    (Windows) or a shlex-split argv (POSIX)."""
+    text = cmd.strip()
+    if text.startswith("["):
+        parsed = json.loads(text)
+        if not isinstance(parsed, list) or not all(isinstance(p, str) for p in parsed):
+            raise ValueError("--launch-cmd JSON must be a list of strings")
+        return [p.replace("{port}", str(port)) for p in parsed]
+    text = text.replace("{port}", str(port))
+    return text if os.name == "nt" else shlex.split(text)
+
+
+def launch_app(args: argparse.Namespace, port: int) -> "subprocess.Popen[bytes]":
+    argv = build_launch_argv(args.launch_cmd, port)
+    return subprocess.Popen(argv, cwd=args.cwd or None, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def wait_for_channel(args: argparse.Namespace, port: int,
+                     proc: "subprocess.Popen[bytes]") -> Channel:
+    """Connect once the spawned app accepts connections; fail fast if it exits early."""
+    deadline = time.monotonic() + max(0.1, args.startup_timeout_sec)
+    last: Optional[Exception] = None
+    while time.monotonic() < deadline:
+        code = proc.poll()
+        if code is not None:
+            raise RuntimeError(f"launched app exited early with code {code}")
+        try:
+            return Channel(args.host, port, args.token, timeout=max(0.05, args.timeout_ms / 1000.0))
+        except OSError as e:
+            last = e
+            time.sleep(0.25)
+    raise RuntimeError(f"control channel on {args.host}:{port} not ready within "
+                       f"{args.startup_timeout_sec:.1f}s ({last})")
+
+
+def shutdown_launched(proc: "subprocess.Popen[bytes]", ch: Optional[Channel],
+                      quit_method: str) -> str:
+    """Gracefully quit, then terminate/kill ONLY the process we spawned."""
+    how = "already-exited"
+    if proc.poll() is None and ch is not None and quit_method:
+        try:
+            ch.call(quit_method, {}, timeout=2.0)
+        except (OSError, ValueError):
+            pass
+        how = quit_method
+    if proc.poll() is None:
+        try:
+            proc.wait(timeout=5.0)
+        except subprocess.TimeoutExpired:
+            proc.terminate()
+            how = "terminate"
+            try:
+                proc.wait(timeout=5.0)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                how = "kill"
+                proc.wait(timeout=5.0)
+    return how
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -665,20 +756,44 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(json.dumps({"ok": True, "dry_run": True, "total_cases": len(cases),
                           "reference_sizes_applied": ref_filled}))
         return 0
-    if args.port is None:
-        print("error: --port is required unless --dry-run-plan is given", file=sys.stderr)
-        return 2
-
-    try:
-        ch = Channel(args.host, args.port, args.token, timeout=max(0.05, args.timeout_ms / 1000.0))
-    except OSError as e:
-        print(f"error: cannot connect to {args.host}:{args.port}: {e}", file=sys.stderr)
-        return 2
+    proc: Optional["subprocess.Popen[bytes]"] = None
+    ch: Optional[Channel] = None
+    if args.launch_cmd:
+        port = args.port or free_loopback_port()
+        if port_is_listening(args.host, port):
+            print(f"error: port {port} is already in use; refusing to launch next to (or "
+                  f"connect to) an existing app", file=sys.stderr)
+            return 2
+        try:
+            proc = launch_app(args, port)
+        except (OSError, ValueError) as e:
+            print(f"error: cannot launch --launch-cmd: {e}", file=sys.stderr)
+            return 2
+        try:
+            ch = wait_for_channel(args, port, proc)
+        except RuntimeError as e:
+            shutdown_launched(proc, None, args.quit_method)
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+    else:
+        if args.port is None:
+            print("error: --port is required unless --dry-run-plan or --launch-cmd is given",
+                  file=sys.stderr)
+            return 2
+        try:
+            ch = Channel(args.host, args.port, args.token, timeout=max(0.05, args.timeout_ms / 1000.0))
+        except OSError as e:
+            print(f"error: cannot connect to {args.host}:{args.port}: {e}", file=sys.stderr)
+            return 2
     try:
         auditor = Auditor(ch, args)
         results = [auditor.run_case(c) for c in cases]
     finally:
-        ch.close()
+        try:
+            if proc is not None:
+                shutdown_launched(proc, ch, args.quit_method)
+        finally:
+            ch.close()
 
     passed = sum(1 for r in results if r["ok"])
     total = len(results)

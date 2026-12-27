@@ -1925,3 +1925,10 @@ Wave 263：`i18n_parity_auditor.py --audit-cmd-labels-dir DIR` 遞迴檢查 Rust
 - **可靠關閉對話框**：每個指令開始前先對該程序所有既存 `#32770` 對話框（如殘留的 Options）以 `PostMessageW(hwnd, WM_CLOSE, 0, 0)` 直接關閉；擷取後於 `try ... finally` 內對該對話框 HWND 送出 `WM_CLOSE`，等待 250ms，若仍可見則改送 `WM_KEYDOWN/WM_KEYUP VK_ESCAPE` 訊息（皆不需前景焦點）；結果寫入 `closed` 與 `stale_dialogs_closed`。
 - **可靠送出指令 `--input-mode {auto,sendinput,com,wm_char}`（預設 `auto`）**：`auto` 在有 `--com-progid` 時走 COM，否則走 `sendinput`；`com` 以 PowerShell 三行小程式呼叫 `Marshal.GetActiveObject(PROGID)` 的 `ActiveDocument.SendCommand`（指令與 ProgID 經環境變數傳遞，避免引號注入；零第三方 Python 套件，不需前景視窗）；`wm_char` 以 `PostMessage WM_CHAR` 直接投遞到主視窗。`--com-progid PROGID`（如 `AutoCAD.Application`）供 `com` 與 `auto` 使用，`com` 缺少 ProgID 時 exit 2。
 - **強化 `focus_window`**：`Keyboard.focus` 以 `AttachThreadInput`（目前執行緒 + 前景視窗執行緒 + 目標視窗執行緒）搭配 `BringWindowToTop` 與 `SetForegroundWindow`，結束後解除附加，Alt 輕點僅作最後後備，使 `--input-mode sendinput` 對非 COM 應用程式也更可靠。
+
+## Wave 276
+
+- `interactive_click_parity_auditor.py` 可自動啟動全新的目標應用程式實例並完成全部 68+ 個對話框點擊／彈窗稽核，不需手動先開啟應用程式。
+- 新增 `--launch-cmd CMD`（字串或 JSON 清單，含 `{port}` 佔位符，如 `target\release\aiwcad.exe --sample --control {port}`）、`--cwd DIR`、`--startup-timeout-sec FLOAT`（預設 20.0，等待控制通道可連線）與 `--quit-method METHOD`（預設 `app.quit`）。`--port` 為 0 或省略時以 `socket.bind(('127.0.0.1', 0))` 自動挑選空閒埠；若指定埠已有程序在監聽則拒絕啟動，絕不碰既有的使用者程序。
+- 稽核結束（含例外）時於 `finally` 先呼叫 `--quit-method` 優雅關閉，逾時再 `terminate`／`kill`，且只處理本工具自己啟動的子程序；啟動後提前結束或逾時未就緒則 exit 2。
+- 不帶 `--launch-cmd` 時，`--port PORT` 連線既有執行中應用程式的行為完全不變。
