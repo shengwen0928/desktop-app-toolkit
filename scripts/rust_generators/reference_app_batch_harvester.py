@@ -6,7 +6,9 @@ the harvester focuses the target app's main window, types the command + Enter wi
 (KEYEVENTF_UNICODE, so keyboard layout / IME never corrupts ASCII), waits, detects the newly
 appeared dialog window, records its exact `[w, h]` into `--reference-sizes-json` (atomic merge)
 and saves a PNG into `--out-dir` (plus an optional `--reference-map-json` for
-`visual_screenshot_parity_auditor.py --reference-map`).  Escape closes each dialog afterwards.
+`visual_screenshot_parity_auditor.py --reference-map`).  Each dialog is closed afterwards with
+`PostMessage WM_CLOSE` (Escape message fallback).  `--input-mode auto|sendinput|com|wm_char` and
+`--com-progid` let it drive apps from a non-foreground console (COM `SendCommand`).
 Stdlib + Win32 ctypes only; reuses `os_window_probe`; exits 2 on non-Windows hosts.
 """
 from __future__ import annotations
@@ -31,6 +33,17 @@ MIN_DIALOG_W, MIN_DIALOG_H = 120, 80
 CLOSE_WAIT_S = 0.25
 VK_RETURN, VK_ESCAPE = 0x0D, 0x1B
 KEYEVENTF_KEYUP, KEYEVENTF_UNICODE = 0x0002, 0x0004
+WM_KEYDOWN, WM_KEYUP, WM_CHAR, WM_CLOSE = 0x0100, 0x0101, 0x0102, 0x0010
+INPUT_MODES = ("auto", "sendinput", "com", "wm_char")
+COM_TIMEOUT_S = 15
+# 3-line helper; command/progid travel via env vars so no quoting/injection issues.
+COM_PS_SCRIPT = (
+    "$a=[Runtime.InteropServices.Marshal]::GetActiveObject($env:HARVEST_PROGID)\n"
+    "for($i=0;$i-lt 40;$i++){try{$t=$a;if($a.ActiveDocument){$t=$a.ActiveDocument};"
+    "$t.SendCommand($env:HARVEST_CMD+\"`n\");exit 0}"
+    "catch{$hr=$_.Exception.HResult;if($hr -eq -2147418111 -or $hr -eq -2147417846 -or $_.Exception.Message -match '80010001|8001010A'){Start-Sleep -Milliseconds 250}else{throw}}}\n"
+    "throw 'SendCommand rejected after retries'\n"
+)
 
 
 def _safe_name(name: str) -> str:
@@ -100,6 +113,14 @@ class Keyboard:
         self.user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
         self.user32.IsIconic.argtypes = [wintypes.HWND]
         self.user32.BringWindowToTop.argtypes = [wintypes.HWND]
+        self.user32.GetForegroundWindow.restype = wintypes.HWND
+        self.user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.c_void_p]
+        self.user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+        self.user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+        self.user32.IsWindowVisible.argtypes = [wintypes.HWND]
+        self.user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM,
+                                             wintypes.LPARAM]
+        ctypes.windll.kernel32.GetCurrentThreadId.restype = wintypes.DWORD
 
     def _send(self, events: List[Any]) -> None:
         arr = (self.INPUT * len(events))(*events)
@@ -126,18 +147,64 @@ class Keyboard:
             self._send(events)
 
     def focus(self, hwnd: int) -> bool:
-        """Bring `hwnd` to the foreground; fall back to an Alt tap if Windows refuses."""
+        """Bring `hwnd` to the foreground even from a background console.
+
+        Attaches this thread's input queue to the current foreground window's thread and to the
+        target's thread (defeats the Windows foreground lock), then BringWindowToTop +
+        SetForegroundWindow; an Alt tap remains the last-resort fallback.
+        """
+        u = self.user32
         h = self.wintypes.HWND(hwnd)
-        if self.user32.IsIconic(h):
-            self.user32.ShowWindow(h, 9)  # SW_RESTORE
-        if self.user32.SetForegroundWindow(h):
+        if u.IsIconic(h):
+            u.ShowWindow(h, 9)  # SW_RESTORE
+        cur = self.ctypes.windll.kernel32.GetCurrentThreadId()
+        fg = u.GetForegroundWindow()
+        fg_tid = u.GetWindowThreadProcessId(fg, None) if fg else 0
+        dst_tid = u.GetWindowThreadProcessId(h, None)
+        attached = []
+        for tid in {fg_tid, dst_tid}:
+            if tid and tid != cur and u.AttachThreadInput(cur, tid, True):
+                attached.append(tid)
+        try:
+            u.BringWindowToTop(h)
+            ok = bool(u.SetForegroundWindow(h))
+        finally:
+            for tid in attached:
+                u.AttachThreadInput(cur, tid, False)
+        if ok or u.GetForegroundWindow() == hwnd:
             return True
         try:
             self.press_vk(0x12)  # Alt tap lifts the foreground lock
         except OSError:
             pass
-        self.user32.BringWindowToTop(h)
-        return bool(self.user32.SetForegroundWindow(h))
+        u.BringWindowToTop(h)
+        return bool(u.SetForegroundWindow(h))
+
+    def is_visible(self, hwnd: int) -> bool:
+        return bool(self.user32.IsWindowVisible(self.wintypes.HWND(hwnd)))
+
+    def post_key(self, hwnd: int, vk: int) -> None:
+        """PostMessage WM_KEYDOWN/WM_KEYUP straight to `hwnd` (no foreground needed)."""
+        h = self.wintypes.HWND(hwnd)
+        self.user32.PostMessageW(h, WM_KEYDOWN, vk, 0)
+        self.user32.PostMessageW(h, WM_KEYUP, vk, 0xC0000001)
+
+    def post_text(self, hwnd: int, text: str) -> None:
+        """Deliver text as WM_CHAR messages posted to `hwnd` (no foreground needed)."""
+        h = self.wintypes.HWND(hwnd)
+        for ch in text:
+            for unit in _utf16_units(ch):
+                self.user32.PostMessageW(h, WM_CHAR, unit, 0)
+
+    def close_window(self, hwnd: int) -> bool:
+        """WM_CLOSE via PostMessage, wait, fall back to an Escape key message; True when gone."""
+        h = self.wintypes.HWND(hwnd)
+        self.user32.PostMessageW(h, WM_CLOSE, 0, 0)
+        time.sleep(CLOSE_WAIT_S)
+        if self.is_visible(hwnd):
+            self.post_key(hwnd, VK_ESCAPE)
+            time.sleep(CLOSE_WAIT_S)
+        return not self.is_visible(hwnd)
 
 
 def _utf16_units(ch: str) -> List[int]:
@@ -194,31 +261,94 @@ def merge_map(path: str, key: str, value: Any) -> None:
     write_json_atomic(path, data)
 
 
-def close_dialog(kb: Keyboard, keys: List[str]) -> None:
+def resolve_mode(mode: str, progid: Optional[str]) -> str:
+    """`auto` = COM when a ProgID is given, else SendInput."""
+    if mode == "auto":
+        return "com" if progid else "sendinput"
+    return mode
+
+
+def com_send(progid: str, command: str) -> None:
+    """Deliver `command` through COM `SendCommand` (PowerShell, stdlib only; no focus needed)."""
+    import subprocess
+    env = dict(os.environ, HARVEST_PROGID=progid, HARVEST_CMD=command)
+    try:
+        proc = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", COM_PS_SCRIPT],
+            env=env, capture_output=True, text=True, timeout=COM_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        return  # SendCommand blocks while a modal dialog it opened is up: command was queued
+    except OSError as e:
+        raise OSError(f"cannot launch powershell for COM: {e}") from e
+    if proc.returncode != 0:
+        raise OSError(f"COM SendCommand failed: {(proc.stderr or proc.stdout).strip()[:300]}")
+
+
+def close_dialog(kb: Keyboard, keys: List[str], hwnd: Optional[int] = None,
+                 use_sendinput: bool = True) -> None:
+    """Close via WM_CLOSE (+ Escape message fallback) on the dialog HWND; SendInput keys last."""
+    if hwnd is not None:
+        if kb.close_window(hwnd):
+            return
+        if not use_sendinput:
+            return
+    if not use_sendinput:
+        time.sleep(CLOSE_WAIT_S)
+        return
     for k in keys:
         kb.press_vk(VK_RETURN if k == "enter" else VK_ESCAPE)
         time.sleep(0.05)
     time.sleep(CLOSE_WAIT_S)
 
 
+def close_stale_dialogs(kb: Keyboard, process_name: str, main_hwnd: int) -> int:
+    """WM_CLOSE every pre-existing #32770 dialog of the process (e.g. a stuck Options dialog)."""
+    n = 0
+    for w in _process_windows(process_name):
+        if (w["hwnd"] != main_hwnd and w["class_name"] == DIALOG_CLASS
+                and w["rect"][2] >= MIN_DIALOG_W and w["rect"][3] >= MIN_DIALOG_H):
+            kb.close_window(w["hwnd"])
+            n += 1
+    return n
+
+
 def harvest_one(kb: Keyboard, step: Dict[str, Any], process_name: str, out_dir: str,
-                sizes_json: str, map_json: Optional[str]) -> Dict[str, Any]:
-    res: Dict[str, Any] = {"name": step["name"], "command": step["command"], "ok": False}
+                sizes_json: str, map_json: Optional[str], mode: str = "sendinput",
+                progid: Optional[str] = None) -> Dict[str, Any]:
+    res: Dict[str, Any] = {"name": step["name"], "command": step["command"], "ok": False,
+                           "input_mode": mode}
     before = _process_windows(process_name)
     main = pick_main_window(before)
     if main is None:
         res["error"] = "no visible window for process"
         return res
-    kb.focus(main["hwnd"])
-    time.sleep(0.15)
-    kb.press_vk(VK_ESCAPE)
-    kb.press_vk(VK_ESCAPE)
-    time.sleep(0.2)
+    use_si = mode == "sendinput"
+    try:
+        res["stale_dialogs_closed"] = close_stale_dialogs(kb, process_name, main["hwnd"])
+        if use_si:
+            kb.focus(main["hwnd"])
+            time.sleep(0.15)
+            kb.press_vk(VK_ESCAPE)
+            kb.press_vk(VK_ESCAPE)
+        else:
+            kb.post_key(main["hwnd"], VK_ESCAPE)
+        time.sleep(0.2)
+    except OSError as e:
+        res["error"] = str(e)
+        return res
     before = _process_windows(process_name)  # baseline after reaching clean idle state
     dialog: Optional[Dict[str, Any]] = None
     try:
-        kb.type_text(step["command"])
-        kb.press_vk(VK_RETURN)
+        if mode == "com":
+            if not progid:
+                raise ValueError("--input-mode com requires --com-progid")
+            com_send(progid, step["command"])
+        elif mode == "wm_char":
+            kb.post_text(main["hwnd"], step["command"])
+            kb.post_key(main["hwnd"], VK_RETURN)
+        else:
+            kb.type_text(step["command"])
+            kb.press_vk(VK_RETURN)
         deadline = time.time() + step["wait_ms"] / 1000.0
         time.sleep(min(step["wait_ms"] / 1000.0, 0.2))
         while True:
@@ -242,7 +372,9 @@ def harvest_one(kb: Keyboard, step: Dict[str, Any], process_name: str, out_dir: 
         res["error"] = str(e)
     finally:
         try:
-            close_dialog(kb, step["close_keys"])
+            close_dialog(kb, step["close_keys"], dialog["hwnd"] if dialog else None, use_si)
+            if dialog is not None:
+                res["closed"] = not kb.is_visible(dialog["hwnd"])
         except OSError as e:
             res.setdefault("close_error", str(e))
     return res
@@ -263,6 +395,11 @@ def build_parser() -> argparse.ArgumentParser:
                     help="Write {name: abs_png_path} for visual_screenshot_parity_auditor --reference-map.")
     ap.add_argument("--output-json", metavar="PATH", default=None, help="Write the harvest summary.")
     ap.add_argument("--wait-ms", type=int, default=800, help="Default settle wait after a command.")
+    ap.add_argument("--input-mode", choices=INPUT_MODES, default="auto",
+                    help="Command delivery: auto (com if --com-progid else sendinput), sendinput, "
+                         "com (COM SendCommand), wm_char (PostMessage WM_CHAR).")
+    ap.add_argument("--com-progid", metavar="PROGID", default=None,
+                    help="COM ProgID such as AutoCAD.Application for --input-mode com/auto.")
     ap.add_argument("--dry-run", action="store_true",
                     help="Validate the plan and list process windows; send no input.")
     return ap
@@ -275,6 +412,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 2
     if not probe.IS_WINDOWS:
         print("error: reference-app-batch-harvester requires Windows (Win32 API)", file=sys.stderr)
+        return 2
+    mode = resolve_mode(args.input_mode, args.com_progid)
+    if mode == "com" and not args.com_progid:
+        print("error: --input-mode com requires --com-progid", file=sys.stderr)
         return 2
     try:
         plan = load_plan(args.commands_json, args.wait_ms)
@@ -292,6 +433,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(json.dumps(w, ensure_ascii=False))
         for s in plan:
             print(f"  plan: {s['name']} <- {s['command']!r} (wait {s['wait_ms']} ms)")
+        print(f"input mode: {mode}")
         summary["dry_run"] = True
         summary["windows"] = wins
         summary["plan"] = plan
@@ -307,7 +449,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 1
         for s in plan:
             r = harvest_one(kb, s, args.process_name, args.out_dir, args.reference_sizes_json,
-                            args.reference_map_json)
+                            args.reference_map_json, mode, args.com_progid)
             summary["results"].append(r)
             if r["ok"]:
                 summary["harvested"] += 1

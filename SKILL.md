@@ -1918,3 +1918,10 @@ Wave 263：`i18n_parity_auditor.py --audit-cmd-labels-dir DIR` 遞迴檢查 Rust
 - 等待 `wait_ms`（預設 `--wait-ms 800`）期間輪詢偵測新出現的可見視窗（HWND 不在基準快照內，優先 `#32770` 對話框類別，否則取 `w >= 120 and h >= 80` 的非主視窗），將其 `[w, h]` 原子合併寫入 `--reference-sizes-json`，並以 `os_window_probe.screenshot_window` 將 PNG 存為 `--out-dir/<name>.png`；`--reference-map-json` 同步寫出 `{name: 絕對 PNG 路徑}`，可直接交給 `visual_screenshot_parity_auditor.py --reference-map`。
 - 每個指令於 `try ... finally` 內送出 Escape（或 `close_keys`）並等待 250ms 關閉對話框，單一指令失敗不中斷後續批次；`--output-json` 輸出 `{total, harvested, failed, results: [...]}`，任一指令失敗時 exit 1。
 - `--dry-run` 只驗證計畫並列出目標程序的視窗，不送出任何鍵盤輸入。
+
+## Wave 275
+
+- 實機驗證 AutoCAD 2027 發現：背景主控台的 `SetForegroundWindow` 會被 Windows 前景鎖擋下，`SendInput` 因此到不了 `acad.exe`，已開啟的 `#32770` Options 對話框也無法靠 Escape 關閉。`reference_app_batch_harvester.py` 升級為可從非前景終端機可靠驅動任何執行中的 Win32 參考應用程式。
+- **可靠關閉對話框**：每個指令開始前先對該程序所有既存 `#32770` 對話框（如殘留的 Options）以 `PostMessageW(hwnd, WM_CLOSE, 0, 0)` 直接關閉；擷取後於 `try ... finally` 內對該對話框 HWND 送出 `WM_CLOSE`，等待 250ms，若仍可見則改送 `WM_KEYDOWN/WM_KEYUP VK_ESCAPE` 訊息（皆不需前景焦點）；結果寫入 `closed` 與 `stale_dialogs_closed`。
+- **可靠送出指令 `--input-mode {auto,sendinput,com,wm_char}`（預設 `auto`）**：`auto` 在有 `--com-progid` 時走 COM，否則走 `sendinput`；`com` 以 PowerShell 三行小程式呼叫 `Marshal.GetActiveObject(PROGID)` 的 `ActiveDocument.SendCommand`（指令與 ProgID 經環境變數傳遞，避免引號注入；零第三方 Python 套件，不需前景視窗）；`wm_char` 以 `PostMessage WM_CHAR` 直接投遞到主視窗。`--com-progid PROGID`（如 `AutoCAD.Application`）供 `com` 與 `auto` 使用，`com` 缺少 ProgID 時 exit 2。
+- **強化 `focus_window`**：`Keyboard.focus` 以 `AttachThreadInput`（目前執行緒 + 前景視窗執行緒 + 目標視窗執行緒）搭配 `BringWindowToTop` 與 `SetForegroundWindow`，結束後解除附加，Alt 輕點僅作最後後備，使 `--input-mode sendinput` 對非 COM 應用程式也更可靠。
