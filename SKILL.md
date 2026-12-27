@@ -1866,3 +1866,8 @@ Wave 263：`i18n_parity_auditor.py --audit-cmd-labels-dir DIR` 遞迴檢查 Rust
 ## Wave 265
 
 `i18n_parity_auditor.py` 新增可重複的 `--extra-tsv PATH`，單次稽核可同步檢查多個語系 TSV 的重複鍵、UI 鍵覆蓋率，以及搭配 `--audit-cmd-labels-dir` 時的引擎指令／選單標籤缺漏，並輸出 `extra_tsvs`、`extra_tsvs_total_duplicates` 與 `extra_tsvs_total_missing_cmd_labels`；`parity_pipeline.py` 對應新增可重複的 `--i18n-extra-tsv PATH` 轉發至 `--extra-tsv`。
+
+
+## Wave 266
+
+`portability_audit.py` 新增 `--audit-encoding`，掃描 `.py`、`.md`、`.rs`、`.tsv`、`.json`、`.toml` 的無效 UTF-8、U+FFFD 與連續四個以上問號；`--fail-on-encoding-corruption` 會啟用稽核，並在發現損壞時回報失敗。編輯文字檔請使用 Python `pathlib.Path.write_text(..., encoding='utf-8')` 寫入，避免 Windows PowerShell ANSI 寫入導致文字損壞。

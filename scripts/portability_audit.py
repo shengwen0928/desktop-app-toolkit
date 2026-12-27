@@ -68,6 +68,7 @@ _PORTABLE_REWRITES: list[tuple[re.Pattern[str], str]] = [
 
 _SKIP_DIRS = {".git", "bin", "obj", "target", "__pycache__", "node_modules"}
 _SCAN_EXTS = {".py", ".ps1", ".sh", ".md", ".json", ".toml", ".yaml", ".yml"}
+_ENCODING_SCAN_EXTS = {".py", ".md", ".rs", ".tsv", ".json", ".toml"}
 
 
 def scan_portability(root: Path, *, include_docs: bool = True) -> dict[str, Any]:
@@ -130,6 +131,44 @@ def rewrite_file_portable(path: Path) -> int:
     return total
 
 
+def scan_encoding_corruptions(root: Path) -> list[dict[str, Any]]:
+    corruptions: list[dict[str, Any]] = []
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or any(part in _SKIP_DIRS for part in path.parts):
+            continue
+        if path.suffix.lower() not in _ENCODING_SCAN_EXTS:
+            continue
+        rel = path.relative_to(root).as_posix()
+        try:
+            data = path.read_bytes()
+        except OSError:
+            continue
+
+        decoded = data.decode("utf-8", errors="replace")
+        lines = decoded.splitlines()
+        invalid_lines: set[int] = set()
+        offset = 0
+        for raw_line in data.splitlines(keepends=True):
+            try:
+                raw_line.decode("utf-8", errors="strict")
+            except UnicodeDecodeError:
+                invalid_lines.add(offset + 1)
+            offset += raw_line.count(b"\n")
+
+        def add(line_no: int, reason: str, snippet: str) -> None:
+            corruptions.append({"file": rel, "line": line_no, "reason": reason, "snippet": snippet[:160]})
+
+        for line_no in sorted(invalid_lines):
+            line = lines[line_no - 1] if line_no <= len(lines) else ""
+            add(line_no, "invalid_utf8", line)
+        for line_no, line in enumerate(lines, start=1):
+            if "\ufffd" in line:
+                add(line_no, "replacement_character", line)
+            if re.search(r"\?{4,}", line):
+                add(line_no, "consecutive_question_marks", line)
+    return corruptions
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True, help="Toolkit or repo directory to audit")
@@ -137,6 +176,8 @@ def main() -> int:
     parser.add_argument("--rewrite-file", type=Path, action="append", default=[], help="Normalize hardcoded paths in specific file(s)")
     parser.add_argument("--output-report", type=Path, default=None)
     parser.add_argument("--fail-on-hardcoded", action="store_true")
+    parser.add_argument("--audit-encoding", action="store_true", help="Audit target text files for UTF-8 corruption")
+    parser.add_argument("--fail-on-encoding-corruption", action="store_true", help="Fail when encoding corruption is found (also enables the audit)")
     args = parser.parse_args()
 
     rewrites: dict[str, int] = {}
@@ -145,6 +186,10 @@ def main() -> int:
         rewrites[str(rp)] = rewrite_file_portable(rp)
 
     report = scan_portability(args.root.resolve(strict=True), include_docs=not args.scripts_only)
+    if args.audit_encoding or args.fail_on_encoding_corruption:
+        encoding_corruptions = scan_encoding_corruptions(args.root.resolve(strict=True))
+        report["encoding_corruptions_count"] = len(encoding_corruptions)
+        report["encoding_corruptions"] = encoding_corruptions
     if rewrites:
         report["rewrites"] = rewrites
 
@@ -154,6 +199,8 @@ def main() -> int:
 
     print(json.dumps(report["summary"], indent=2, ensure_ascii=False))
     if args.fail_on_hardcoded and not report["summary"]["portable"]:
+        return 1
+    if args.fail_on_encoding_corruption and report["encoding_corruptions_count"] > 0:
         return 1
     return 0
 
