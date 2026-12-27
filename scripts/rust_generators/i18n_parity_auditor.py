@@ -152,6 +152,9 @@ def audit_hardcoded_ui_strings(
                 lit = _unescape_rust(dm.group(1))
                 if not _NON_ASCII_RX.search(lit):
                     continue
+                # Pure symbols/arrows/ellipsis carry no natural language to translate.
+                if not any(ord(ch) > 127 and ch.isalpha() for ch in lit):
+                    continue
                 count += 1
                 key = f"{root.name}/{rel.as_posix()}"
                 per_file[key] = per_file.get(key, 0) + 1
