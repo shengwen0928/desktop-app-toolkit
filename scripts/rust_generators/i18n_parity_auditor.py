@@ -278,7 +278,19 @@ def main() -> int:
         default=None,
         help="Directory scanned by --audit-hardcoded-ui-strings (default: --audit-ui-dir).",
     )
+    parser.add_argument(
+        "--max-hardcoded-ui-strings",
+        type=int,
+        default=None,
+        help="With --audit-hardcoded-ui-strings: exit 2 (after writing the report) when the "
+        "hardcoded UI string count exceeds this value (default: no gate).",
+    )
     args = parser.parse_args()
+    if args.max_hardcoded_ui_strings is not None:
+        if args.max_hardcoded_ui_strings < 0:
+            parser.error("--max-hardcoded-ui-strings must be >= 0")
+        if not args.audit_hardcoded_ui_strings:
+            parser.error("--max-hardcoded-ui-strings requires --audit-hardcoded-ui-strings")
 
     label_regexes = args.label_regex or list(DEFAULT_LABEL_REGEXES)
     for pattern in label_regexes:
@@ -312,6 +324,17 @@ def main() -> int:
     if args.fail_on_duplicates and report.get("duplicate_keys_count", 0) > 0:
         print(f"duplicate keys found: {report['duplicate_keys_count']}", file=sys.stderr)
         return 1
+    limit = args.max_hardcoded_ui_strings
+    if args.audit_hardcoded_ui_strings and limit is not None:
+        count = report.get("hardcoded_ui_strings_count", 0)
+        if count > limit:
+            print(
+                f"hardcoded UI strings {count} exceed max {limit} (excess {count - limit})",
+                file=sys.stderr,
+            )
+            for s in report.get("hardcoded_ui_strings_sample", [])[:10]:
+                print(f"  {s['file']}:{s['line']}: {s['text']!r}", file=sys.stderr)
+            return 2
     return 0
 
 
