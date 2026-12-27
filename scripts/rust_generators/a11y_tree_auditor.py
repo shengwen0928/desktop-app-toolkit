@@ -263,7 +263,7 @@ def batch_markdown(rep: Dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def load_capture_screens(path: Path) -> Tuple[List[Dict[str, Any]], List[str]]:
+def load_capture_screens(path: Path, seen_paths: Optional[set] = None) -> Tuple[List[Dict[str, Any]], List[str]]:
     """Collect existing accessibility captures from a live UI capture manifest."""
     data = json.loads(path.read_text(encoding="utf-8-sig"))
     steps = data.get("steps") if isinstance(data, dict) else None
@@ -271,10 +271,14 @@ def load_capture_screens(path: Path) -> Tuple[List[Dict[str, Any]], List[str]]:
         raise ValueError("capture manifest needs a 'steps' list")
     screens = []
     missing = []
+    seen_paths = seen_paths if seen_paths is not None else set()
     for step in steps:
         if not isinstance(step, dict) or not step.get("out_a11y_json"):
             continue
-        src = Path(step["out_a11y_json"])
+        src = Path(step["out_a11y_json"]).resolve()
+        if src in seen_paths:
+            continue
+        seen_paths.add(src)
         if not src.is_file():
             name = str(step.get("name") or f"screen{len(screens) + len(missing) + 1}")
             missing.append(f"{name}: accessibility capture file not found: {src}")
@@ -317,13 +321,12 @@ def capture_manifest_markdown(rep: Dict[str, Any]) -> str:
         lines.append(f"| {screen['name']} | {summary['total_elements']} | {summary['unlabeled_interactive']} |")
     return "\n".join(lines) + "\n"
 
-
 def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(description="Generic accessibility tree parity auditor.")
     grp = p.add_mutually_exclusive_group(required=True)
     grp.add_argument("--input-json", help="Accessibility tree / ui.elements JSON")
     grp.add_argument("--inputs-json", help="Batch manifest: [{name,input_json,viewport}] or {screens:[...]}")
-    grp.add_argument("--capture-manifest", help="live_ui_capture.py manifest JSON")
+    grp.add_argument("--capture-manifest", action="append", help="live_ui_capture.py manifest JSON (repeatable)")
     p.add_argument("--viewport", type=parse_viewport, default=None, help="WxH for out-of-bounds checks")
     p.add_argument("--out-json", default=None)
     p.add_argument("--out-md", default=None)
@@ -331,17 +334,24 @@ def main(argv: Optional[List[str]] = None) -> int:
     a = p.parse_args(argv)
 
     if a.capture_manifest:
-        man = Path(a.capture_manifest)
-        if not man.is_file():
-            print(f"error: capture manifest not found: {man}", file=sys.stderr)
-            return 2
+        manifests = [Path(value) for value in a.capture_manifest]
+        for man in manifests:
+            if not man.is_file():
+                print(f"error: capture manifest not found: {man}", file=sys.stderr)
+                return 2
         try:
-            screens, missing = load_capture_screens(man)
+            screens = []
+            missing = []
+            seen_paths = set()
+            for man in manifests:
+                loaded, absent = load_capture_screens(man, seen_paths)
+                screens.extend(loaded)
+                missing.extend(absent)
             rep = audit_capture_manifest(screens, missing)
         except (json.JSONDecodeError, ValueError, OSError) as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
-        rep["input"] = man.name
+        rep["input"] = manifests[0].name if len(manifests) == 1 else [man.name for man in manifests]
         if a.out_json:
             o = Path(a.out_json)
             o.parent.mkdir(parents=True, exist_ok=True)
