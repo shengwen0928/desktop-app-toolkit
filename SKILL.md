@@ -1889,3 +1889,11 @@ Wave 263：`i18n_parity_auditor.py --audit-cmd-labels-dir DIR` 遞迴檢查 Rust
 ## Wave 270
 
 將 Wave 268／269 的兩個稽核器正式接入儀表板與管線，成為第 20、21 道零迴歸閘門。`parity_dashboard.py` 新增選用的 `--interactive-click-report PATH` 與 `--typography-icon-report PATH`（亦可由 `--inherit-from-baseline` 繼承）：前者寫入 `sections["interactive_click_parity"]`（`total_cases`、`passed_cases`、`failed_cases`、`pass_rate_pct`），後者寫入 `sections["typography_icon_parity"]`（`font_size_outliers_count`、`icon_size_outliers_count`、`dialog_font_conformity_pct`）；基線迴歸規則新增 `("interactive_click_parity", "failed_cases", "up_bad")` 與 `("typography_icon_parity", "font_size_outliers_count", "up_bad")`；閘門清單新增第 20 道 `Live interactive popup parity 100%`（`failed_cases == 0`）與第 21 道 `UI typography standard scale 100%`（`font_size_outliers_count == 0`），未提供報告時不產生對應閘門。`parity_pipeline.py` 新增 `--typography-source-dir DIR`（執行 `typography_icon_parity_auditor.py` 並自動帶入 `--typography-icon-report`）、`--typography-fail-on-outliers`（轉發 `--fail-on-outliers`，須搭配 `--typography-source-dir`）與 `--interactive-click-report PATH`（轉發至儀表板）。
+
+## Wave 271
+
+`interactive_click_parity_auditor.py` 升級為可對照參考應用實測視窗尺寸，一次檢查全部對話框並產出逐對話框修復工單：
+
+- `--reference-sizes-json PATH`：`{對話框名稱或 id: [寬, 高]}`（取自 AutoCAD 2027 實測），自動為 `--spec-json` 中未寫死 `expected_size` 的案例補上期望尺寸。
+- `--command-map-json PATH`：`{dialog_id: 觸發指令}`；另可用 `--menus-rs` / `--engine-cmd-dir` 自動掃描推斷，於 `--emit-default-spec-from-dialogs` 產生規格時填入真正開啟對話框的指令，找不到則退回 `dialog_id`。
+- `--emit-fix-workorders-md PATH`：將失敗對話框依 `failed_to_open`、`size_mismatch`、`unlabeled_buttons`、`clipped_widgets`、`failed_to_close` 分組，列出實測與期望 `[w, h]` 及差值 `[dw, dh]`，供工程師或 AI 代理批次修復。

@@ -383,11 +383,130 @@ def extract_dialogs(path: Path) -> Dict[str, Any]:
             "unresolved_constants": unresolved}
 
 
-def emit_spec(dialogs_path: Path) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+def _load_json_map(path: str, what: str) -> Dict[str, Any]:
+    data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    if not isinstance(data, dict):
+        raise ValueError(f"{what} must be a JSON object")
+    return data
+
+
+CMD_ID_RE = re.compile(r'(?:\bid\s*:\s*|\(\s*)"([a-z][a-z0-9_]*(?:[.\-][a-z0-9_]+)*)"')
+
+
+def scan_command_ids(menus_rs: Optional[str], engine_cmd_dir: Optional[str]) -> List[str]:
+    """Collect command ids: `UI_COMMANDS` tuple heads and `CommandSpec` `id: "..."` fields."""
+    files: List[Path] = []
+    if menus_rs:
+        files.append(Path(menus_rs))
+    if engine_cmd_dir:
+        files.extend(sorted(Path(engine_cmd_dir).rglob("*.rs")))
+    ids: List[str] = []
+    for f in files:
+        if not f.is_file():
+            continue
+        text = f.read_text(encoding="utf-8-sig", errors="replace")
+        for m in CMD_ID_RE.finditer(text):
+            if m.group(1) not in ids:
+                ids.append(m.group(1))
+    return ids
+
+
+def infer_command(dialog_id: str, known: List[str]) -> str:
+    """Pick the real command that opens `dialog_id`; exact match, then `ui.<id>`, then a unique
+    command whose last dotted segment equals the dialog id.  Falls back to `dialog_id`."""
+    if dialog_id in known:
+        return dialog_id
+    if f"ui.{dialog_id}" in known:
+        return f"ui.{dialog_id}"
+    tail = [c for c in known if c.rsplit(".", 1)[-1] == dialog_id]
+    return tail[0] if len(tail) == 1 else dialog_id
+
+
+def emit_spec(dialogs_path: Path, command_map: Optional[Dict[str, Any]] = None,
+              known_commands: Optional[List[str]] = None) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     found = extract_dialogs(dialogs_path)
-    spec = [{"name": d, "trigger_command": d, "close_command": DEFAULT_CLOSE}
-            for d in found["ids"]]
+    command_map = command_map or {}
+    known = known_commands or []
+    spec = []
+    mapped = 0
+    for d in found["ids"]:
+        cmd = str(command_map[d]) if command_map.get(d) else infer_command(d, known)
+        mapped += cmd != d
+        spec.append({"name": d, "trigger_command": cmd, "close_command": DEFAULT_CLOSE})
+    found["commands_mapped"] = mapped
     return spec, found
+
+
+def apply_reference_sizes(cases: List[Dict[str, Any]], sizes: Dict[str, Any]) -> int:
+    """Fill `expected_size` from measured reference sizes (matched by name, then trigger_command)
+    for cases that do not hardcode one.  Returns the number of cases populated."""
+    n = 0
+    for c in cases:
+        if c.get("expected_size"):
+            continue
+        for key in (c.get("name"), c.get("trigger_command")):
+            v = sizes.get(key) if key is not None else None
+            if isinstance(v, (list, tuple)) and len(v) == 2 and all(isinstance(x, (int, float)) for x in v):
+                c["expected_size"] = [int(round(v[0])), int(round(v[1]))]
+                n += 1
+                break
+    return n
+
+
+FIX_CATEGORIES = ("failed_to_open", "size_mismatch", "unlabeled_buttons", "clipped_widgets",
+                  "failed_to_close")
+
+
+def classify_failures(rec: Dict[str, Any], tol: int) -> List[str]:
+    cats: List[str] = []
+    fails = rec.get("failures") or []
+    if rec.get("opened") is False or any(f.startswith(("trigger failed", "a11y query failed")) for f in fails):
+        cats.append("failed_to_open")
+    delta = rec.get("size_delta_px")
+    if delta and max(abs(delta[0]), abs(delta[1])) > tol:
+        cats.append("size_mismatch")
+    if rec.get("unlabeled_buttons"):
+        cats.append("unlabeled_buttons")
+    if rec.get("clipped_widgets"):
+        cats.append("clipped_widgets")
+    if rec.get("opened") and (rec.get("closed") is False or any(f.startswith("close failed") for f in fails)):
+        cats.append("failed_to_close")
+    return cats
+
+
+def render_fix_workorders(report: Dict[str, Any], tol: int) -> str:
+    groups: Dict[str, List[Dict[str, Any]]] = {c: [] for c in FIX_CATEGORIES}
+    for r in report["results"]:
+        for c in classify_failures(r, tol):
+            groups[c].append(r)
+    lines = ["# Dialog Fix Workorders", "",
+             f"- failed_dialogs: {report['failed_cases']} / {report['total_cases']}", ""]
+    for c in FIX_CATEGORIES:
+        rows = groups[c]
+        lines += [f"## {c} ({len(rows)})", ""]
+        if not rows:
+            lines += ["_none_", ""]
+            continue
+        if c == "size_mismatch":
+            lines += ["| dialog | command | measured [w, h] | expected [w, h] | delta [dw, dh] |",
+                      "| --- | --- | --- | --- | --- |"]
+            for r in rows:
+                meas = r.get("frame_size") or r.get("size")
+                lines.append("| {} | {} | {} | {} | {} |".format(
+                    r.get("name"), r.get("trigger_command"), meas, r.get("expected_size"),
+                    r.get("size_delta_px")))
+        else:
+            lines += ["| dialog | command | detail |", "| --- | --- | --- |"]
+            for r in rows:
+                if c == "unlabeled_buttons":
+                    detail = f"{len(r['unlabeled_buttons'])} unlabeled button(s)"
+                elif c == "clipped_widgets":
+                    detail = f"{len(r['clipped_widgets'])} clipped widget(s)"
+                else:
+                    detail = "; ".join(r.get("failures") or []).replace("|", "/")
+                lines.append(f"| {r.get('name')} | {r.get('trigger_command')} | {detail} |")
+        lines.append("")
+    return "\n".join(lines)
 
 
 # --------------------------------------------------------------------------- reporting
@@ -450,6 +569,17 @@ def build_parser() -> argparse.ArgumentParser:
                     help="accessibility tree RPC (default ui.elements)")
     ap.add_argument("--click-method", default="ui.click", help="click RPC (default ui.click)")
     ap.add_argument("--key-method", default="ui.key", help="key RPC used as close fallback")
+    ap.add_argument("--reference-sizes-json", metavar="PATH", default=None,
+                    help="JSON {dialog_name_or_id: [w, h]} measured from the reference app; fills "
+                         "expected_size for --spec-json cases that do not hardcode one")
+    ap.add_argument("--command-map-json", metavar="PATH", default=None,
+                    help="JSON {dialog_id: trigger_command} used by --emit-default-spec-from-dialogs")
+    ap.add_argument("--menus-rs", metavar="PATH", default=None,
+                    help="menus.rs scanned to infer the command that opens each dialog")
+    ap.add_argument("--engine-cmd-dir", metavar="DIR", default=None,
+                    help="engine cmd directory scanned to infer the command that opens each dialog")
+    ap.add_argument("--emit-fix-workorders-md", metavar="PATH", default=None,
+                    help="write failed dialogs grouped by failure category with measured/expected/delta")
     ap.add_argument("--dry-run-plan", action="store_true",
                     help="load and validate --spec-json without connecting; no --port needed")
     return ap
@@ -471,22 +601,44 @@ def load_spec(path: str) -> List[Dict[str, Any]]:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    args = build_parser().parse_args(argv)
+    ap = build_parser()
+    args = ap.parse_args(argv)
+
+    if not args.emit_default_spec_from_dialogs and (
+            args.command_map_json or args.menus_rs or args.engine_cmd_dir):
+        ap.error("--command-map-json/--menus-rs/--engine-cmd-dir require --emit-default-spec-from-dialogs")
 
     if args.emit_default_spec_from_dialogs:
         src = Path(args.emit_default_spec_from_dialogs)
         if not src.is_file():
             print(f"error: dialogs file not found: {src}", file=sys.stderr)
             return 2
-        spec, found = emit_spec(src)
+        try:
+            cmap = _load_json_map(args.command_map_json, "--command-map-json") if args.command_map_json else {}
+        except (OSError, ValueError) as e:
+            print(f"error: cannot read --command-map-json: {e}", file=sys.stderr)
+            return 2
+        known = scan_command_ids(args.menus_rs, args.engine_cmd_dir)
+        spec, found = emit_spec(src, cmap, known)
         if not spec:
             print("error: no registered dialogs found", file=sys.stderr)
             return 2
+        emit_ref_filled = 0
+        if args.reference_sizes_json:
+            try:
+                emit_ref_filled = apply_reference_sizes(
+                    spec, _load_json_map(args.reference_sizes_json, "--reference-sizes-json"))
+            except (OSError, ValueError) as e:
+                print(f"error: cannot read --reference-sizes-json: {e}", file=sys.stderr)
+                return 2
         write_json(args.output_json, spec)
         print(json.dumps({"ok": True, "dialogs": len(spec),
+                          "reference_sizes_applied": emit_ref_filled,
                           "prefix_families": found["prefix_families"],
                           "prefix_members": {k: len(v) for k, v in found["prefix_members"].items()},
                           "unresolved_constants": found["unresolved_constants"],
+                          "commands_mapped": found["commands_mapped"],
+                          "known_commands_scanned": len(known),
                           "output_json": args.output_json}, indent=2))
         return 0
 
@@ -498,10 +650,20 @@ def main(argv: Optional[List[str]] = None) -> int:
     except (OSError, ValueError) as e:
         print(f"error: cannot read --spec-json: {e}", file=sys.stderr)
         return 2
+    ref_filled = 0
+    if args.reference_sizes_json:
+        try:
+            ref_filled = apply_reference_sizes(
+                cases, _load_json_map(args.reference_sizes_json, "--reference-sizes-json"))
+        except (OSError, ValueError) as e:
+            print(f"error: cannot read --reference-sizes-json: {e}", file=sys.stderr)
+            return 2
     if args.dry_run_plan:
         write_json(args.output_json, {"dry_run": True, "total_cases": len(cases),
+                                      "reference_sizes_applied": ref_filled,
                                       "cases": [c["name"] for c in cases]})
-        print(json.dumps({"ok": True, "dry_run": True, "total_cases": len(cases)}))
+        print(json.dumps({"ok": True, "dry_run": True, "total_cases": len(cases),
+                          "reference_sizes_applied": ref_filled}))
         return 0
     if args.port is None:
         print("error: --port is required unless --dry-run-plan is given", file=sys.stderr)
@@ -532,6 +694,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         md = Path(args.output_md)
         md.parent.mkdir(parents=True, exist_ok=True)
         md.write_text(render_markdown(report), encoding="utf-8")
+    if args.emit_fix_workorders_md:
+        wo = Path(args.emit_fix_workorders_md)
+        wo.parent.mkdir(parents=True, exist_ok=True)
+        wo.write_text(render_fix_workorders(report, args.size_tol_px), encoding="utf-8")
     print(json.dumps({k: report[k] for k in ("total_cases", "passed_cases", "failed_cases",
                                              "pass_rate_pct")}, indent=2))
     if args.fail_on_mismatch and report["failed_cases"]:
