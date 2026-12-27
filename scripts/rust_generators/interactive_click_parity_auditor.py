@@ -319,7 +319,31 @@ class Auditor:
         rx = re.escape(title) if title and pid is None else None
         if pid is None and rx is None:
             return False
-        return capture_window_png(str(out_png), pid=pid, title_regex=rx) is not None
+        base = getattr(self, "base_hwnds", None) or set()
+        # Wave 286: poll briefly (<= 0.5s) while the OS child window is still spawning.
+        deadline = time.time() + (0.5 if pid is not None else 0.0)
+        while True:
+            if capture_window_png(str(out_png), pid=pid, title_regex=rx,
+                                  exclude_hwnds=base, prefer_smallest=True) is not None:
+                return True
+            if time.time() >= deadline:
+                return False
+            time.sleep(0.1)
+
+    def snapshot_hwnds(self) -> set:
+        """Wave 286: visible HWNDs of the target PID right now (empty if unavailable)."""
+        pid = getattr(self, "pid", None)
+        if pid is None:
+            return set()
+        try:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            try:
+                from os_window_probe import enumerate_windows  # type: ignore
+            finally:
+                sys.path.pop(0)
+            return {w["hwnd"] for w in enumerate_windows() if w["pid"] == pid}
+        except Exception:  # noqa: BLE001
+            return set()
 
     def capture(self, rec: Dict[str, Any], case: Dict[str, Any], native: bool) -> None:
         """Capture a screenshot of the open dialog and record it on `rec` (never raises)."""
@@ -435,6 +459,7 @@ class Auditor:
             baseline = {element_key(e) for e in base_els}
             base_state = self.rpc(self.args.state_method)
             base_dialog = state_dialog(base_state)
+            self.base_hwnds = self.snapshot_hwnds()
             reply = self.trigger(case)
             if not reply.get("ok"):
                 fails.append(f"trigger failed: {reply.get('error')}")

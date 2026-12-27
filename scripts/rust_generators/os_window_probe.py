@@ -229,18 +229,27 @@ def screenshot_window(hwnd: int, w: int, h: int, out_png: str) -> None:
 
 
 def capture_window_png(out_png: str, pid: Optional[int] = None, title_regex: Optional[str] = None,
-                       process_name: Optional[str] = None, exclude_hwnd: Optional[int] = None
+                       process_name: Optional[str] = None, exclude_hwnd: Optional[int] = None,
+                       exclude_hwnds: Optional[set] = None, prefer_smallest: bool = False
                        ) -> Optional[Dict[str, Any]]:
     """Capture the best matching visible window to `out_png`; return its info dict or None.
 
     Prefers a window other than `exclude_hwnd` (e.g. the main window) so a child/dialog
-    window of the target process is chosen when one exists. Never raises."""
+    window of the target process is chosen when one exists. `exclude_hwnds` drops a set of
+    pre-existing HWNDs; `prefer_smallest` picks the smallest reasonable window (w >= 120,
+    h >= 80) over a huge main frame. Never raises."""
     if not IS_WINDOWS:
         return None
     try:
         matched = filter_windows(enumerate_windows(), process_name, pid, title_regex)
         if exclude_hwnd is not None:
             matched = [w for w in matched if w["hwnd"] != exclude_hwnd] or matched
+        if exclude_hwnds:
+            matched = [w for w in matched if w["hwnd"] not in exclude_hwnds]
+        if prefer_smallest and len(matched) > 1:
+            sized = [w for w in matched if w["rect"][2] >= 120 and w["rect"][3] >= 80]
+            if sized:
+                matched = sorted(sized, key=lambda w: w["rect"][2] * w["rect"][3])
         target = pick_window(matched)
         if target is None:
             return None
