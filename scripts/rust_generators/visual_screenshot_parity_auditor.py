@@ -713,6 +713,31 @@ def probe_markdown_line(name: Optional[str], probe: Dict[str, Any]) -> str:
             f"cand=({c['x']},{c['y']},{c['w']}x{c['h']}) delta_xywh={d}")
 
 
+def _image_tone(img) -> Dict[str, Any]:
+    """Whole-image median/mean luminance (0-255) and per-channel median hex from PIL histograms."""
+    hist = img.convert("L").histogram()
+    total = max(1, sum(hist))
+    mean = sum(i * c for i, c in enumerate(hist)) / total
+    acc, median = 0, 0
+    for i, c in enumerate(hist):
+        acc += c
+        if acc * 2 >= total:
+            median = i
+            break
+    chans = []
+    full = img.histogram()
+    for ch in range(3):
+        h = full[ch * 256:(ch + 1) * 256]
+        t, run, med = max(1, sum(h)), 0, 0
+        for i, c in enumerate(h):
+            run += c
+            if run * 2 >= t:
+                med = i
+                break
+        chans.append(med)
+    return {"median_luminance": median, "mean_luminance": round(mean, 2), "median_hex": _hex(chans)}
+
+
 def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
           diff_png: Optional[str] = None, max_shift_px: int = 3,
           sub_bands: bool = False, crop_diff_zones_dir: Optional[str] = None,
@@ -826,6 +851,8 @@ def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
         "candidate_size": list(cand.size),
         "dimension_delta_px": [cand.size[0] - ref.size[0], cand.size[1] - ref.size[1]],
         "resolution_matched": matched,
+        "reference_tone": _image_tone(ref),
+        "candidate_tone": _image_tone(cand),
         "resized_for_comparison": not matched,
         "mean_abs_rgb_diff": round(float(mad), 4),
         "rgb_similarity_pct": round(100.0 * (1 - mad / 255.0), 4),
@@ -1605,6 +1632,10 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
                 "window_frame_mismatches": {"count": len(frame_bad), "sides": frame_bad},
                 "color_calibration_suggestions": rep["color_calibration_suggestions"][:3],
                 "resolution_matched": rep["resolution_matched"],
+                "reference_tone": rep["reference_tone"],
+                "candidate_tone": rep["candidate_tone"],
+                "zone_colors": {n: {"ref_hex": z["ref_median_hex"], "cand_hex": z["cand_median_hex"]}
+                                for n, z in rep["zones"].items()},
                 "reference_size": rep["reference_size"],
                 "candidate_size": rep["candidate_size"],
                 "dimension_delta_px": rep["dimension_delta_px"],
@@ -1730,6 +1761,61 @@ def worst_zone_shifts(zones: Any, align: Any, top_n: int = 2) -> List[Dict[str, 
         item["text"] = text + ")"
         out.append(item)
     return out
+
+
+LIGHT_LUMA = 180
+DARK_LUMA = 90
+COLOR_BORDER_SIMILARITY_PCT = 96.0
+
+
+def _is_light(t: Dict[str, Any]) -> bool:
+    return t.get("median_luminance", 0) >= LIGHT_LUMA or t.get("mean_luminance", 0) >= LIGHT_LUMA
+
+
+def _is_dark(t: Dict[str, Any]) -> bool:
+    return t.get("median_luminance", 255) <= DARK_LUMA or t.get("mean_luminance", 255) <= DARK_LUMA
+
+
+def visual_workorders_markdown(screens: List[Dict[str, Any]]) -> str:
+    """Prioritized, mutually exclusive workorder buckets derived from batch/manifest per-screen results."""
+    theme: List[str] = []
+    resolution: List[str] = []
+    align: List[str] = []
+    color: List[str] = []
+    for s in screens:
+        if s.get("status", "ok") != "ok":
+            continue
+        sid = s.get("screen_id", "<unnamed>")
+        rt, ct = s.get("reference_tone") or {}, s.get("candidate_tone") or {}
+        delta = s.get("dimension_delta_px")
+        if rt and ct and ((_is_light(rt) and _is_dark(ct)) or (_is_dark(rt) and _is_light(ct))):
+            theme.append(f"- [ ] {sid}: rgb {s.get('rgb_similarity_pct')}%, ref {rt.get('median_hex')} "
+                         f"(luma median {rt.get('median_luminance')}/mean {rt.get('mean_luminance')}) vs cand "
+                         f"{ct.get('median_hex')} (luma median {ct.get('median_luminance')}/mean "
+                         f"{ct.get('mean_luminance')}), resolution delta {delta}")
+            continue
+        if s.get("resolution_matched") is False:
+            resolution.append(f"- [ ] {sid}: candidate {s.get('candidate_size')}, "
+                              f"reference {s.get('reference_size')}, delta {delta}")
+            continue
+        shifts = [a for a in (s.get("alignment_suggestions") or [])
+                  if a.get("best_dx_px", 0) != 0 or a.get("best_dy_px", 0) != 0]
+        if shifts:
+            for a in shifts:
+                align.append(f"- [ ] {sid} / {a['zone']}: dx={a.get('best_dx_px', 0):+d}, "
+                             f"dy={a.get('best_dy_px', 0):+d}, edge similarity gain +{a.get('edge_gain_pct')}%")
+            continue
+        sim = s.get("rgb_similarity_pct")
+        if isinstance(sim, (int, float)) and sim < COLOR_BORDER_SIMILARITY_PCT:
+            wz = s.get("worst_zone") or {}
+            zc = (s.get("zone_colors") or {}).get(wz.get("zone"), {})
+            color.append(f"- [ ] {sid}: rgb {sim}%, worst zone {wz.get('zone')} "
+                         f"({wz.get('rgb_similarity_pct')}%), ref {zc.get('ref_hex')} vs cand {zc.get('cand_hex')}")
+    L = ["# Visual Workorders", ""]
+    for title, items in (("theme_or_chrome_mismatch", theme), ("resolution_mismatch", resolution),
+                         ("pixel_alignment_shifts", align), ("color_and_border_deltas", color)):
+        L += [f"## {title}", ""] + (items or ["- none"]) + [""]
+    return "\n".join(L)
 
 
 def top_priorities_markdown(screens: List[Dict[str, Any]], top_n: int = 3) -> List[str]:
@@ -1951,7 +2037,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--fail-on-resolution-mismatch", action="store_true", default=False,
                    help="in batch/manifest mode, exit with status 2 after writing reports if any screen "
                         "has a resolution mismatch")
+    p.add_argument("--emit-visual-workorders-md", metavar="PATH",
+                   help="(--capture-manifest/--batch-manifest) write a prioritized Markdown workorder checklist: "
+                        "theme_or_chrome_mismatch, resolution_mismatch, pixel_alignment_shifts, "
+                        "color_and_border_deltas")
     a = p.parse_args(argv)
+    if a.emit_visual_workorders_md and not (a.capture_manifest or a.batch_manifest):
+        p.error("--emit-visual-workorders-md requires --capture-manifest or --batch-manifest")
     inset = max(0, a.inner_inset_px)
     if a.reference_inventory_dir and not (a.capture_manifest or a.batch_manifest):
         p.error("--reference-inventory-dir requires --capture-manifest or --batch-manifest")
@@ -2034,6 +2126,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     if a.output_md:
         Path(a.output_md).parent.mkdir(parents=True, exist_ok=True)
         Path(a.output_md).write_text(md, encoding="utf-8")
+    if a.emit_visual_workorders_md:
+        wo = Path(a.emit_visual_workorders_md)
+        wo.parent.mkdir(parents=True, exist_ok=True)
+        wo.write_text(visual_workorders_markdown(report.get("per_screen", [])), encoding="utf-8")
     print(md)
     if a.fail_on_resolution_mismatch and (a.batch_manifest or a.capture_manifest):
         mismatched = [screen for screen in report.get("per_screen", [])

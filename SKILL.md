@@ -1987,3 +1987,8 @@ Wave 263：`i18n_parity_auditor.py --audit-cmd-labels-dir DIR` 遞迴檢查 Rust
 - `interactive_click_parity_auditor.py` 的 `run_case()` 在記錄 `baseline` 與觸發前先做「乾淨起點重置」：呼叫 `self.rpc(close_cmd)`（預設 `ui.dialog.close`，可由案例 `close_command` 覆寫）與 `self.rpc("cmdline.key", {"key": "escape"})`（目標應用未實作時忽略錯誤），再 sleep 0.1 秒，避免前一案例殘留的對話框或指令提示污染後續案例。
 - `trigger()` 回傳 `ok` 為真、但 `result` 是帶 `error` 的 dict 時，立即記錄 `trigger returned error: <error>`，不再等到誤導性的 timeout。
 - spec 案例支援 `skip_reason`（例如會阻塞 GUI 執行緒的 OS 原生檔案選擇器 `rfd`）：該案例標記 `skipped: true`、`ok: true` 並保留 `skip_reason`；報告新增 `skipped_cases`（`passed_cases` 與 `failed_cases` 皆不含跳過者，`pass_rate_pct` 以非跳過案例為分母），Markdown 報告也列出，跳過不會讓 `--fail-on-mismatch` 失敗。
+
+## Wave 285
+
+- `visual_screenshot_parity_auditor.py` 新增 `--emit-visual-workorders-md PATH`（僅限 `--batch-manifest`／`--capture-manifest`）：由既有稽核結果產生精簡、依優先序且互斥的 Markdown 工單清單，分四組：`theme_or_chrome_mismatch`（參考與候選整體中位數／平均亮度一淺一深，淺 >= 180、深 <= 90；列 rgb %、雙方 hex 與解析度差）、`resolution_mismatch`（候選 `[w, h]`、參考 `[w, h]` 與 `[dw, dh]`）、`pixel_alignment_shifts`（解析度相符且區域有 `dx != 0 or dy != 0` 對齊建議；列區域、dx/dy 與邊緣相似度增益）、`color_and_border_deltas`（其餘 RGB 相似度 < 96% 者，列最差區域的參考 vs 候選 hex）。
+- `audit()` 新增 `reference_tone`／`candidate_tone`（整圖亮度中位數／平均與中位數 hex），per_screen 新增 `zone_colors`。純 stdlib 與既有依賴，無硬編碼路徑或應用程式字串。
