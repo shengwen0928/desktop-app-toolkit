@@ -601,6 +601,52 @@ def capture_os_window(step: Dict[str, Any], out_dir: Optional[Path],
     return rec
 
 
+def close_dialog(ch: Channel, step: Dict[str, Any], rec: Dict[str, Any]) -> None:
+    """Close the dialog a screenshot step opened ("close_after"), then settle 150ms.
+
+    "close_command" (string) is sent through "command_method" (default cmdline.input);
+    without it the Escape key is sent via ui.key. "close_params" overrides the ui.key params.
+    A failed close is recorded as close_error but does not fail the capture itself.
+    """
+    timeout = float(step.get("timeout_sec", 60))
+    if step.get("close_command"):
+        method = step.get("command_method", "cmdline.input")
+        params: Dict[str, Any] = {"text": str(step["close_command"])}
+    else:
+        method = step.get("close_method", "ui.key")
+        params = dict(step.get("close_params", {"key": "Escape"}))
+    reply = ch.call(method, params, timeout=timeout)
+    rec["closed"] = bool(reply.get("ok"))
+    if not rec["closed"]:
+        rec["close_error"] = reply.get("error")
+    time.sleep(max(0, int(step.get("close_wait_ms", 150))) / 1000.0)
+
+
+def capture_step_window(step: Dict[str, Any], rec: Dict[str, Any], out_dir: Optional[Path],
+                        proc: Optional[subprocess.Popen]) -> None:
+    """"capture_window": also grab the native Win32 viewport of the dialog via capture_os_window.
+
+    Reuses the PID-aware helper. Needs title_regex/title_pattern (default: the step "command");
+    writes to "window_out_png" (default <out_png stem>_window.png). Result goes into
+    rec["window_capture"]; a failure is recorded there and does not fail the screenshot.
+    """
+    out = step.get("window_out_png")
+    if not out and step.get("out_png"):
+        p = Path(str(step["out_png"]))
+        out = str(p.with_name(p.stem + "_window.png"))
+    sub: Dict[str, Any] = {k: step[k] for k in (
+        "title_regex", "title_pattern", "timeout_s", "same_pid", "bring_to_front",
+        "client_area_only") if k in step}
+    if "title_regex" not in sub and "title_pattern" not in sub and step.get("command"):
+        sub["title_pattern"] = str(step["command"])
+    sub["out_png"] = out
+    sub["wait_ms"] = step.get("window_wait_ms", step.get("wait_ms", 300))
+    if step.get("name"):
+        sub["name"] = f"{step['name']}_window"
+    wrec = capture_os_window(sub, out_dir, proc)
+    rec["window_capture"] = wrec
+
+
 def run_step(ch: Optional[Channel], step: Dict[str, Any], port: int,
              out_dir: Optional[Path] = None,
              state: Optional[Dict[str, Any]] = None,
@@ -692,55 +738,67 @@ def run_step(ch: Optional[Channel], step: Dict[str, Any], port: int,
                                 + (f" (last error: {last_err})" if last_err else ""))
         elif action == "screenshot":
             rec["name"] = step.get("name")
-            if step.get("command"):  # open a dialog/command first, then let it settle
-                cmd_reply = ch.call(step.get("command_method", "cmdline.input"),
-                                    {"text": str(step["command"])},
-                                    timeout=float(step.get("timeout_sec", 60)))
-                rec["command"] = step["command"]
-                if not cmd_reply.get("ok"):
-                    rec["ok"] = False
-                    rec["error"] = f"command {step['command']!r} failed: {cmd_reply.get('error')}"
-                    return rec
-                time.sleep(max(0, int(step.get("wait_ms", 300))) / 1000.0)
-            params: Dict[str, Any] = dict(step.get("params", {}))
-            if step.get("out_png") and "path" not in params and step.get("pass_path"):
-                params["path"] = expand(step["out_png"], port)
-            reply = ch.call(step.get("method", "ui.screenshot"), params,
-                            timeout=float(step.get("timeout_sec", 60)))
-            rec["ok"] = bool(reply.get("ok"))
-            if rec["ok"]:
-                out = expand(step["out_png"], port) if step.get("out_png") else None
-                rec.update(save_png(reply.get("result") or {}, out))
-            else:
-                rec["error"] = reply.get("error")
-            a11y_res: Any = None
-            if step.get("capture_a11y"):
-                a_reply = ch.call(step.get("a11y_method", "ui.elements"),
-                                  step.get("a11y_params", {}),
-                                  timeout=float(step.get("timeout_sec", 60)))
-                rec["a11y_ok"] = bool(a_reply.get("ok"))
-                if rec["a11y_ok"]:
-                    res = a_reply.get("result")
-                    a11y_res = res
-                    rec["a11y_elements"] = count_elements(res)
-                    if step.get("out_a11y_json"):
-                        dst = Path(expand(step["out_a11y_json"], port))
-                        dst.parent.mkdir(parents=True, exist_ok=True)
-                        dst.write_text(json.dumps(res, indent=2, ensure_ascii=False) + "\n",
-                                       encoding="utf-8")
-                        rec["out_a11y_json"] = str(dst)
+            # close_after must run even if screenshot/capture_window raises; a stray Escape
+            # is never sent when neither "command" nor "close_command" opened something.
+            opened = bool(step.get("command") or step.get("close_command"))
+            try:
+                if step.get("command"):  # open a dialog/command first, then let it settle
+                    cmd_reply = ch.call(step.get("command_method", "cmdline.input"),
+                                        {"text": str(step["command"])},
+                                        timeout=float(step.get("timeout_sec", 60)))
+                    rec["command"] = step["command"]
+                    if not cmd_reply.get("ok"):
+                        rec["ok"] = False
+                        rec["error"] = f"command {step['command']!r} failed: {cmd_reply.get('error')}"
+                        return rec
+                    time.sleep(max(0, int(step.get("wait_ms", 300))) / 1000.0)
+                params: Dict[str, Any] = dict(step.get("params", {}))
+                if step.get("out_png") and "path" not in params and step.get("pass_path"):
+                    params["path"] = expand(step["out_png"], port)
+                reply = ch.call(step.get("method", "ui.screenshot"), params,
+                                timeout=float(step.get("timeout_sec", 60)))
+                rec["ok"] = bool(reply.get("ok"))
+                if rec["ok"]:
+                    out = expand(step["out_png"], port) if step.get("out_png") else None
+                    rec.update(save_png(reply.get("result") or {}, out))
                 else:
-                    rec["a11y_error"] = a_reply.get("error")
-            if a11y_res is not None and step.get("name") and state is not None:
-                state.setdefault("a11y_ids", {})[step["name"]] = {
-                    element_key(e) for e in element_list(a11y_res) if isinstance(e, dict)}
-            if rec.get("ok") and (step.get("crop_rect") or step.get("crop_to_bounds_of")):
-                apply_crop(ch, step, rec, port, a11y_res)
-            elif rec.get("ok") and step.get("crop_to_new_elements_from"):
-                apply_new_elements_crop(step, rec, a11y_res, state)
-            if rec.get("ok") and rec.get("out_png") and step.get("name") and state is not None:
-                # recorded after cropping so a later diff compares same-sized images
-                state.setdefault("png_paths", {})[step["name"]] = rec["out_png"]
+                    rec["error"] = reply.get("error")
+                a11y_res: Any = None
+                if step.get("capture_a11y"):
+                    a_reply = ch.call(step.get("a11y_method", "ui.elements"),
+                                      step.get("a11y_params", {}),
+                                      timeout=float(step.get("timeout_sec", 60)))
+                    rec["a11y_ok"] = bool(a_reply.get("ok"))
+                    if rec["a11y_ok"]:
+                        res = a_reply.get("result")
+                        a11y_res = res
+                        rec["a11y_elements"] = count_elements(res)
+                        if step.get("out_a11y_json"):
+                            dst = Path(expand(step["out_a11y_json"], port))
+                            dst.parent.mkdir(parents=True, exist_ok=True)
+                            dst.write_text(json.dumps(res, indent=2, ensure_ascii=False) + "\n",
+                                           encoding="utf-8")
+                            rec["out_a11y_json"] = str(dst)
+                    else:
+                        rec["a11y_error"] = a_reply.get("error")
+                if a11y_res is not None and step.get("name") and state is not None:
+                    state.setdefault("a11y_ids", {})[step["name"]] = {
+                        element_key(e) for e in element_list(a11y_res) if isinstance(e, dict)}
+                if rec.get("ok") and (step.get("crop_rect") or step.get("crop_to_bounds_of")):
+                    apply_crop(ch, step, rec, port, a11y_res)
+                elif rec.get("ok") and step.get("crop_to_new_elements_from"):
+                    apply_new_elements_crop(step, rec, a11y_res, state)
+                if rec.get("ok") and rec.get("out_png") and step.get("name") and state is not None:
+                    # recorded after cropping so a later diff compares same-sized images
+                    state.setdefault("png_paths", {})[step["name"]] = rec["out_png"]
+                if step.get("capture_window"):
+                    capture_step_window(step, rec, out_dir, proc)
+            finally:
+                if step.get("close_after") and opened and ch is not None and not rec.get("closed"):
+                    try:  # never leave a dialog open to stack under the next step
+                        close_dialog(ch, step, rec)
+                    except Exception as ce:  # noqa: BLE001
+                        rec["close_error"] = f"{type(ce).__name__}: {ce}"
         else:
             rec["ok"] = False
             rec["error"] = f"unknown action: {action!r}"

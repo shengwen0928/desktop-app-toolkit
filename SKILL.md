@@ -1897,3 +1897,9 @@ Wave 263：`i18n_parity_auditor.py --audit-cmd-labels-dir DIR` 遞迴檢查 Rust
 - `--reference-sizes-json PATH`：`{對話框名稱或 id: [寬, 高]}`（取自 AutoCAD 2027 實測），自動為 `--spec-json` 中未寫死 `expected_size` 的案例補上期望尺寸。
 - `--command-map-json PATH`：`{dialog_id: 觸發指令}`；另可用 `--menus-rs` / `--engine-cmd-dir` 自動掃描推斷，於 `--emit-default-spec-from-dialogs` 產生規格時填入真正開啟對話框的指令，找不到則退回 `dialog_id`。
 - `--emit-fix-workorders-md PATH`：將失敗對話框依 `failed_to_open`、`size_mismatch`、`unlabeled_buttons`、`clipped_widgets`、`failed_to_close` 分組，列出實測與期望 `[w, h]` 及差值 `[dw, dh]`，供工程師或 AI 代理批次修復。
+
+## Wave 272
+
+- `live_ui_capture.py` 的 `screenshot` 步驟新增 `"close_after": true`（預設 false）：截圖後自動關閉由 `"command"` 開啟的對話框並等待 150ms（`close_wait_ms` 可調），避免批次擷取時對話框堆疊。預設以 `ui.key` 送出 Escape；可用 `"close_command"`（經 `command_method` 送出）或 `close_method`／`close_params` 覆寫。關閉失敗只記錄 `close_error`，不使截圖失敗。
+- 新增 `"capture_window": true`：沿用 PID 感知的 `capture_os_window`，另行擷取原生 Win32 子視窗，輸出預設為 `<out_png>_window.png`（`window_out_png` 可覆寫），結果記於 `window_capture`；標題比對預設取 `command`，亦可給 `title_regex`／`title_pattern`。
+- `dialog_binding_auditor.py --emit-missing-capture-plan` 產生的每個缺漏對話框步驟皆帶 `"close_after": true`，數十個對話框的擷取計畫可一次連續執行、零人工介入。

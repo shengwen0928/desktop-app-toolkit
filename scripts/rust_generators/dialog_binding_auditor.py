@@ -1347,7 +1347,8 @@ def build_missing_capture_plan(missing: List[str], wait_ms: int = 400) -> Dict[s
     for dlg in missing:
         safe = re.sub(r"[^0-9A-Za-z]+", "_", dlg).strip("_") or "dialog"
         steps.append({"action": "screenshot", "name": f"{safe}_dialog", "command": dlg,
-                      "wait_ms": wait_ms, "out_png": f"{safe}_dialog.png"})
+                      "wait_ms": wait_ms, "out_png": f"{safe}_dialog.png",
+                      "close_after": True})
     return {"host": "127.0.0.1", "port": 0, "steps": steps}
 
 
