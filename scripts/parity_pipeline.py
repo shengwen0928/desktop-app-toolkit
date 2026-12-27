@@ -85,7 +85,11 @@ def _print_dashboard_metrics(dash_path: Path) -> dict:
     sec = dash.get("sections") if isinstance(dash.get("sections"), dict) else {}
     rp = sec.get("ribbon_parity") if isinstance(sec.get("ribbon_parity"), dict) else {}
     vp = sec.get("visual_parity") if isinstance(sec.get("visual_parity"), dict) else {}
+    ip = sec.get("i18n_parity") if isinstance(sec.get("i18n_parity"), dict) else {}
     metrics: dict = {}
+    if ip.get("hardcoded_ui_strings_count") is not None:
+        metrics["hardcoded_ui_strings_count"] = ip["hardcoded_ui_strings_count"]
+        print(f"[parity-pipeline] hardcoded_ui_strings: {metrics['hardcoded_ui_strings_count']}", flush=True)
     for src, keys in ((ovs, ("perfect_dimensions_count", "total_dimensions_count")),
                       (rp, ("ribbon_noop_count", "ribbon_wired_pct", "ribbon_silent_noop_risk_count",
                             "ribbon_immediate_action_count")),
@@ -220,6 +224,8 @@ def main() -> int:
                      help="Extra engine/command source dirs for i18n_parity_auditor; repeatable or comma-separated.")
     six.add_argument("--i18n-fail-on-duplicates", action="store_true",
                      help="Fail the i18n step when the TSV has duplicate (context, key) entries.")
+    six.add_argument("--i18n-audit-hardcoded-ui-strings", action="store_true", default=False,
+                     help="Forward --audit-hardcoded-ui-strings to i18n_parity_auditor (counts UI literals bypassing translation).")
     six.add_argument("--i18n-report", type=Path, default=None,
                      help="7th dimension: pre-built i18n JSON report; skips running asset-i18n-sync.")
     six.add_argument("--full-ui-dialog-dir", type=Path, default=None,
@@ -404,7 +410,7 @@ def main() -> int:
         i18n_report = rep / f"{pre}i18n.json"
         extra_dirs = [d.strip() for raw in (args.i18n_extra_source_dirs or [])
                       for d in raw.split(",") if d.strip()]
-        if extra_dirs or args.i18n_fail_on_duplicates:
+        if extra_dirs or args.i18n_fail_on_duplicates or args.i18n_audit_hardcoded_ui_strings:
             # Wave 120: backend command labels + duplicate-key check via i18n_parity_auditor.
             auditor = Path(__file__).resolve().parent / "rust_generators" / "i18n_parity_auditor.py"
             cmd = [sys.executable, str(auditor),
@@ -415,6 +421,8 @@ def main() -> int:
                 cmd += ["--extra-source-dirs", str(Path(d).resolve(strict=True))]
             if args.i18n_fail_on_duplicates:
                 cmd.append("--fail-on-duplicates")
+            if args.i18n_audit_hardcoded_ui_strings:
+                cmd.append("--audit-hardcoded-ui-strings")
             print("=== [parity-pipeline] i18n-parity-auditor ===", flush=True)
             proc = subprocess.run(cmd)
             if proc.returncode != 0:
