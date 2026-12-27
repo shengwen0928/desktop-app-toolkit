@@ -2011,3 +2011,11 @@ Wave 263：`i18n_parity_auditor.py --audit-cmd-labels-dir DIR` 遞迴檢查 Rust
 - `scripts/rust_generators/interactive_click_parity_auditor.py`：啟用 `--screenshot-out-dir` 與 `screenshot_native_win32` 時，截圖前先偵測啟動 PID 是否出現「新的」可見子 Win32 視窗（`exclude_hwnds=base_hwnds`），有則擷取該原生子視窗，否則才退回主視窗 `ui.screenshot`（修正同時註冊主視窗元素的原生對話框被誤截成整個主視窗）。
 - 全程通用：無應用程式專屬字串、無硬編碼路徑。
 - 修正：`win32_chrome` 步驟的 `close` 操作可能因未存檔確認彈窗而使視窗仍存在（`effective=False`），故步驟僅在回傳 `error` 時判定失敗；非 `close` 操作仍以 `effective` 驗證。
+
+
+## Wave 290
+
+`interactive_click_parity_auditor.py` 新增主視窗全分頁巡檢（通用、僅標準庫、無應用特定字串）：
+
+- `steps` 新動作 `{"action": "probe_all_tabs", "screenshot_prefix": "...", "max_tabs": 20}`：列出目前視窗所有可見 `role == "tab"` 控制項（例如主視窗 Ribbon 分頁），依序點擊，每個分頁檢查未標示按鈕與超出視埠的元件；設定 `--screenshot-out-dir` 時擷取 `<prefix>_<safe_tab>.png` 並併入 `--emit-capture-manifest`。找不到任何分頁時該步驟失敗。
+- CLI 旗標 `--audit-main-tabs`：自動於案例最前面插入 `main_window_tabs` 案例（純 steps，無需 trigger_command）。

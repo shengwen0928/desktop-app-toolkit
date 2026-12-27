@@ -588,6 +588,50 @@ class Auditor:
             safe = re.sub(r"[^A-Za-z0-9_.-]", "_", label) or "tab"
             self.extra_shot(rec, f"{case.get('name')}__tab_{safe}", rec.get("_dialog_rect"))
 
+    def probe_all_tabs(self, st: Dict[str, Any], entry: Dict[str, Any], rec: Dict[str, Any],
+                       fails: List[str], tag: str) -> None:
+        """Wave 290: discover visible role=="tab" controls on the current window, click each in turn,
+        check every tab for unlabeled buttons / viewport-clipped widgets and capture
+        <prefix>_<safe_tab>.png (queued for the capture manifest)."""
+        prefix = str(st.get("screenshot_prefix") or f"{rec.get('name') or 'tabs'}__tab")
+        max_tabs = max(1, int(st.get("max_tabs", 20)))
+        els = [e for e in (self.elements() or []) if is_visible(e)]
+        tabs = [(label_of(e), element_rect(e)) for e in els
+                if str(e.get("role", "")).casefold() == "tab" and element_rect(e)][:max_tabs]
+        tab_log: List[Dict[str, Any]] = []
+        entry["tabs"] = tab_log
+        if not tabs:
+            entry["ok"] = False
+            fails.append(f"{tag}: no visible role=tab controls found")
+            return
+        seen: set = set()
+        for label, r in tabs:
+            x, y, w, h = r  # type: ignore[misc]
+            item: Dict[str, Any] = {"tab": label, "ok": True}
+            tab_log.append(item)
+            reply = self.rpc(self.args.click_method, {"x": x + w / 2, "y": y + h / 2, "button": "left"})
+            if not reply.get("ok"):
+                item["ok"] = False
+                fails.append(f"{tag}: tab {label!r} click failed: {reply.get('error')}")
+                continue
+            time.sleep(st.get("wait_ms", 250) / 1000.0)
+            cur = [e for e in (self.elements() or []) if is_visible(e)]
+            info = analyse_popup(cur, state_viewport(self.rpc(self.args.state_method)))
+            item["clipped_widgets"] = len(info["clipped_widgets"])
+            item["unlabeled_buttons"] = len(info["unlabeled_buttons"])
+            if info["clipped_widgets"]:
+                fails.append(f"{tag}: tab {label!r}: {len(info['clipped_widgets'])} overflow/clipped widget(s)")
+            if info["unlabeled_buttons"]:
+                fails.append(f"{tag}: tab {label!r}: {len(info['unlabeled_buttons'])} unlabeled button(s)")
+            safe = re.sub(r"[^A-Za-z0-9_.-]", "_", label) or "tab"
+            base, n = f"{prefix}_{safe}", 2
+            while base in seen:
+                base, n = f"{prefix}_{safe}_{n}", n + 1
+            seen.add(base)
+            self.extra_shot(rec, base)
+        entry["ok"] = all(t["ok"] for t in tab_log) and not any(
+            t.get("clipped_widgets") or t.get("unlabeled_buttons") for t in tab_log)
+
     def dismiss_popup(self, before: set) -> None:
         self.rpc(self.args.key_method, {"key": "escape"})
         self.wait_for(before, False, 0.5)
@@ -625,6 +669,8 @@ class Auditor:
                     entry["ok"] = bool(res.get("ok"))
                     time.sleep(st.get("wait_ms", 200) / 1000.0)
                     self.after_action(st, before, entry, rec, fails, tag, name)
+                elif action == "probe_all_tabs":
+                    self.probe_all_tabs(st, entry, rec, fails, tag)
                 elif action == "win32_chrome":
                     self.chrome_step(st, entry, rec, fails, tag, name)
                 else:
@@ -1031,6 +1077,9 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--auto-probe-tabs", action="store_true",
                     help="when a dialog opens, click every visible role=tab element, check each tab for "
                          "clipping/unlabeled buttons and save <dialog>__tab_<tab>.png (Wave 287)")
+    ap.add_argument("--audit-main-tabs", action="store_true",
+                    help="prepend a main_window_tabs case that runs probe_all_tabs on the main window "
+                         "(e.g. every Ribbon tab), saving main_window_tabs_<tab>.png (Wave 290)")
     ap.add_argument("--emit-capture-manifest", metavar="PATH", default=None,
                     help="write a capture manifest for visual_screenshot_parity_auditor "
                          "--capture-manifest: {shots:[{name,path,trigger_command,dialog_rect}], "
@@ -1256,6 +1305,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     except (OSError, ValueError) as e:
         print(f"error: cannot read --spec-json: {e}", file=sys.stderr)
         return 2
+    if args.audit_main_tabs:
+        cases.insert(0, {"name": "main_window_tabs", "steps": [
+            {"action": "probe_all_tabs", "screenshot_prefix": "main_window_tabs", "max_tabs": 20}]})
     ref_filled = 0
     if args.reference_sizes_json:
         try:
