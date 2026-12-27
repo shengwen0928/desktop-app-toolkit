@@ -352,6 +352,12 @@ def main() -> int:
                      help="Engine command dir for menu-shortcut-parity-auditor (defaults to --ribbon-engine-cmd-dir).")
     six.add_argument("--accelerator-xml", type=Path, default=None,
                      help="Optional reference AcceleratorRoot.cui XML forwarded to menu-shortcut-parity-auditor.")
+    six.add_argument("--menu-audit-unbound-shortcuts", action="store_true", default=False,
+                     help="Forward --audit-unbound-shortcuts to menu-shortcut-parity-auditor.")
+    six.add_argument("--menu-fail-on-unbound-shortcuts", action="store_true", default=False,
+                     help="Forward --fail-on-unbound-shortcuts to menu-shortcut-parity-auditor.")
+    six.add_argument("--menu-exclude-unbound-shortcut", action="append", default=[], metavar="KEY:ID",
+                     help="Exclude an externally handled shown shortcut; may be repeated.")
     six.add_argument("--menu-shortcut-report", type=Path, default=None,
                      help="Pre-built menu-shortcut-parity-auditor JSON report (used when --menu-files is not given).")
     six.add_argument("--visual-ref-png", type=Path, default=None,
@@ -701,6 +707,12 @@ def main() -> int:
         )
         if args.accelerator_xml is not None:
             menu_args += ["--accelerator-xml", str(args.accelerator_xml.resolve(strict=True))]
+        if args.menu_audit_unbound_shortcuts:
+            menu_args.append("--audit-unbound-shortcuts")
+        if args.menu_fail_on_unbound_shortcuts:
+            menu_args.append("--fail-on-unbound-shortcuts")
+        for exclusion in args.menu_exclude_unbound_shortcut:
+            menu_args += ["--exclude-unbound-shortcut", exclusion]
         _run_step(toolkit_py, "menu-shortcut-parity-auditor", menu_args)
         dash_args += ["--menu-shortcut-report", str(menu_report)]
     elif args.menu_shortcut_report is not None:

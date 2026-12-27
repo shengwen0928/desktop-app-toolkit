@@ -741,6 +741,8 @@ def _extract_menu_shortcut(data: Dict[str, Any]) -> Dict[str, Any]:
         )
     }
     out["menu_command_resolution_pct"] = _require_float(data, "menu_command_resolution_pct", label)
+    if "unbound_shown_shortcuts_count" in data:
+        out["unbound_shown_shortcuts_count"] = _require_int(data, "unbound_shown_shortcuts_count", label)
     has_accelerators_total = "accelerators_total" in data
     has_accelerators_matched = "accelerators_matched" in data
     if has_accelerators_total != has_accelerators_matched:
@@ -1184,6 +1186,7 @@ _BASELINE_RULES = (
     ("menu_shortcut_parity", "menu_command_resolution_pct", "down_bad"),
     ("menu_shortcut_parity", "menu_commands_unresolved", "up_bad"),
     ("menu_shortcut_parity", "accelerator_match_pct", "down_bad"),
+    ("menu_shortcut_parity", "unbound_shown_shortcuts_count", "up_bad"),
     ("a11y_tree", "a11y_health_pct", "down_bad"),
     ("a11y_tree", "critical_defects", "up_bad"),
 )
@@ -1675,6 +1678,9 @@ def _build_gate_checklist(sections: Dict[str, Any], control_style: Optional[Dict
     if isinstance(ms, dict) and _is_count(ms.get("duplicate_shortcuts_count")):
         n = ms["duplicate_shortcuts_count"]
         add("Menu shortcut conflicts 0", n == 0, f"{n} duplicate shortcut(s)")
+    if isinstance(ms, dict) and _is_count(ms.get("unbound_shown_shortcuts_count")):
+        n = ms["unbound_shown_shortcuts_count"]
+        add("Menu shown shortcuts 100% bound", n == 0, f"{n} shown shortcut(s) unbound")
     if isinstance(ms, dict) and _is_count(ms.get("noop_invocations_count")):
         n = ms["noop_invocations_count"]
         add("Menu/UI no-op placeholders 0", n == 0, f"noop={n}")

@@ -39,6 +39,7 @@ SPEC_NEW_RE = re.compile(r'CommandSpec\s*::\s*new\s*\(\s*"([^"]+)"')
 SPEC_STRUCT_RE = re.compile(r'CommandSpec\s*\{\s*id\s*:\s*"([^"]+)"')
 ALIAS_RE = re.compile(r"\.alias\s*\(\s*&\s*\[([^\]]*)\]")
 KEY_RE = re.compile(r'\.key\s*\(\s*"([^"]+)"\s*\)')
+SHORTCUT_RE = re.compile(r'\.shortcut\s*\(\s*"([^"]+)"\s*\)')
 STR_LIT_RE = re.compile(r'"((?:[^"\\]|\\.)*)"')
 
 # Direct invocation call forms with a literal command id.
@@ -92,7 +93,8 @@ def collect_engine(
 ) -> Tuple[Set[str], Set[str], Dict[str, str]]:
     """Return (ids, aliases, id -> registry shortcut).
 
-    When ``locs`` is given it is filled with ``id -> "file:line"`` of each ``.key(...)`` shortcut.
+    When ``locs`` is given it is filled with ``id -> "file:line"`` of each ``.key(...)`` or
+    ``.shortcut(...)`` declaration.
     When ``alias_map`` is given it is filled with ``alias -> canonical command id``.
     """
     ids: Set[str] = set()
@@ -101,11 +103,12 @@ def collect_engine(
     for f in iter_rs(cmd_dir):
         clean = read_clean(f)
         events: List[Tuple[int, str, str]] = []
-        key_lines = {m.start(): line_of(clean, m.start()) for m in KEY_RE.finditer(clean)}
+        key_matches = list(KEY_RE.finditer(clean)) + list(SHORTCUT_RE.finditer(clean))
+        key_lines = {m.start(): line_of(clean, m.start()) for m in key_matches}
         for rx in (SPEC_NEW_RE, SPEC_STRUCT_RE):
             for m in rx.finditer(clean):
                 events.append((m.start(), "id", m.group(1).lower()))
-        for m in KEY_RE.finditer(clean):
+        for m in key_matches:
             events.append((m.start(), "key", m.group(1)))
         for m in ALIAS_RE.finditer(clean):
             for lit in STR_LIT_RE.findall(m.group(1)):
@@ -236,6 +239,7 @@ def norm_combo(mods: List[str], key: str) -> str:
 RUNTIME_SC_RE = re.compile(
     r'\(\s*sc\s*\(\s*(?P<mods>[^,()]+?)\s*,\s*(?:egui::)?Key::(?P<key>[A-Za-z0-9]+)\s*\)\s*,\s*"(?P<cid>[^"]+)"\s*\)'
 )
+BUILTIN_SHORTCUTS_START_RE = re.compile(r"\bfn\s+builtin_shortcuts\s*\([^)]*\)[^{]*\{")
 _RUNTIME_MOD_TOKENS = {"CMD": "CTRL", "COMMAND": "CTRL", "CTRL": "CTRL", "SHIFT": "SHIFT", "ALT": "ALT", "NONE": ""}
 
 
@@ -265,6 +269,33 @@ def norm_registry_shortcut(sc: str) -> Optional[str]:
     if len(parts) < 1:
         return None
     return norm_combo(parts[:-1], parts[-1])
+
+
+def collect_builtin_shortcuts(menu_files: List[Path]) -> Set[Tuple[str, str]]:
+    """Collect normalized (shortcut, command id) pairs registered by builtin_shortcuts()."""
+    bound: Set[Tuple[str, str]] = set()
+    for path in menu_files:
+        clean = read_clean(path)
+        for function in BUILTIN_SHORTCUTS_START_RE.finditer(clean):
+            depth = 1
+            end = function.end()
+            while end < len(clean) and depth:
+                depth += (clean[end] == "{") - (clean[end] == "}")
+                end += 1
+            body = clean[function.end():end - 1]
+            for entry in RUNTIME_SC_RE.finditer(body):
+                key = runtime_key(entry.group("key"))
+                if key:
+                    bound.add((norm_combo(runtime_mods(entry.group("mods")), key), entry.group("cid").lower()))
+    return bound
+
+
+def parse_unbound_exclusion(value: str) -> Tuple[str, str]:
+    shortcut, sep, command_id = value.partition(":")
+    combo = norm_registry_shortcut(shortcut)
+    if not sep or not combo or not command_id.strip():
+        raise ValueError(f"invalid unbound shortcut exclusion {value!r}; expected KEY:ID")
+    return combo, command_id.strip().lower()
 
 
 def load_accelerators(path: Path) -> List[Dict[str, str]]:
@@ -309,6 +340,8 @@ def audit(
     sysvar_report: Optional[Path] = None,
     accelerator_xml: Optional[Path] = None,
     sample_limit: int = 50,
+    audit_unbound_shortcuts: bool = False,
+    exclude_unbound_shortcuts: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     engine_locs: Dict[str, str] = {}
     alias_to_canonical: Dict[str, str] = {}
@@ -386,6 +419,8 @@ def audit(
         combo = norm_registry_shortcut(sc)
         if combo:
             record(combo, cid, sc, origin, loc)
+    shown_shortcuts = [(c, s, "engine", engine_locs.get(c, "")) for c, s in engine_keys.items()]
+    shown_shortcuts += [(c, s, "ui", ui_locs.get(c, "")) for c, s in ui_cmds.items() if s]
     # Runtime `(sc(<mods>, Key::X), "cmd_id")` KeyboardShortcut table entries.
     for f in menu_files:
         clean = read_clean(f)
@@ -396,6 +431,24 @@ def audit(
                 continue
             combo = norm_combo(mods, key)
             record(combo, m.group("cid"), "+".join(mods + [key]), "runtime", f"{f.name}:{line_of(clean, m.start())}")
+
+    if audit_unbound_shortcuts:
+        builtin_pairs = collect_builtin_shortcuts(menu_files)
+        exclusions = {parse_unbound_exclusion(item) for item in (exclude_unbound_shortcuts or [])}
+        unbound: List[Dict[str, str]] = []
+        for cid, shortcut, origin, source in shown_shortcuts:
+            combo = norm_registry_shortcut(shortcut)
+            if not combo:
+                continue
+            command = cid.lower()
+            satisfied = (combo, command) in builtin_pairs
+            if not satisfied and not command.startswith("ui."):
+                satisfied = (combo, f"ui.{command}") in builtin_pairs
+            if not satisfied and (combo, command) not in exclusions:
+                unbound.append({"shortcut": combo, "command_id": command, "source": source or origin})
+        unbound.sort(key=lambda item: (item["shortcut"], item["command_id"], item["source"]))
+    else:
+        unbound = []
 
     def canonical_base(cmd_id: str) -> str:
         base = (cmd_id[3:] if cmd_id.lower().startswith("ui.") else cmd_id).lower()
@@ -440,6 +493,9 @@ def audit(
         "duplicate_shortcuts_count": len(duplicate_shortcuts),
         "duplicate_shortcuts": duplicate_shortcuts,
     }
+    if audit_unbound_shortcuts:
+        report["unbound_shown_shortcuts_count"] = len(unbound)
+        report["unbound_shown_shortcuts"] = unbound
     if accelerator_xml is not None:
         acc = load_accelerators(accelerator_xml)
         matched = [a for a in acc if a["combo"] in ours]
@@ -529,6 +585,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                    help="Optional Markdown summary path (resolved/unresolved commands, shortcut conflicts, no-op placeholders).")
     p.add_argument("--sample-limit", type=int, default=50)
     p.add_argument("--fail-on-unresolved", action="store_true", help="Exit 1 when any menu command is unresolved.")
+    p.add_argument("--audit-unbound-shortcuts", action="store_true", help="Report shown shortcuts not registered in builtin_shortcuts().")
+    p.add_argument("--fail-on-unbound-shortcuts", action="store_true", help="Exit 1 when a shown shortcut is not registered in builtin_shortcuts().")
+    p.add_argument("--exclude-unbound-shortcut", action="append", default=[], metavar="KEY:ID",
+                   help="Exclude an externally handled shown shortcut; may be repeated.")
     a = p.parse_args(argv)
 
     menu_files = [Path(x) for x in a.menu_files]
@@ -547,7 +607,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(f"error: file not found: {extra}", file=sys.stderr)
             return 2
     try:
-        report = audit(menu_files, cmd_dir, sv, ax, a.sample_limit)
+        report = audit(menu_files, cmd_dir, sv, ax, a.sample_limit,
+                       a.audit_unbound_shortcuts or a.fail_on_unbound_shortcuts,
+                       a.exclude_unbound_shortcut)
     except (ValueError, ET.ParseError, json.JSONDecodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -559,7 +621,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         md.parent.mkdir(parents=True, exist_ok=True)
         md.write_text(to_markdown(report), encoding="utf-8")
     print(to_markdown(report))
-    return 1 if a.fail_on_unresolved and report["menu_commands_unresolved"] else 0
+    return 1 if ((a.fail_on_unresolved and report["menu_commands_unresolved"])
+                 or (a.fail_on_unbound_shortcuts and report.get("unbound_shown_shortcuts_count", 0) > 0)) else 0
 
 
 if __name__ == "__main__":
