@@ -506,11 +506,15 @@ def _extract_i18n(data: Dict[str, Any]) -> Dict[str, Any]:
         v = data.get(key)
         if isinstance(v, int) and not isinstance(v, bool):
             out[key] = v
+    # Wave 203 t()-call key audit field (optional; absent unless --audit-t-calls ran).
+    tc = data.get("t_call_missing_keys_count")
+    if isinstance(tc, int) and not isinstance(tc, bool) and tc >= 0:
+        out["t_call_missing_keys_count"] = tc
     # Wave 180 hardcoded-literal audit fields (optional; absent in older reports).
-    hc = data.get("hardcoded_ui_strings_count")
+    hc =data.get("hardcoded_ui_strings_count")
     if isinstance(hc, int) and not isinstance(hc, bool) and hc >= 0:
         out["hardcoded_ui_strings_count"] = hc
-        hs = data.get("hardcoded_ui_strings_sample")
+        hs =data.get("hardcoded_ui_strings_sample")
         if isinstance(hs, list):
             locs: List[str] = []
             for item in hs:
@@ -1471,8 +1475,12 @@ def _build_gate_checklist(sections: Dict[str, Any], control_style: Optional[Dict
     if isinstance(i18, dict) and isinstance(i18.get("coverage_pct"), (int, float)):
         dups = i18.get("duplicate_keys_count")
         dups = dups if _is_count(dups) else 0
-        add("i18n coverage 100% & 0 duplicates", i18["coverage_pct"] >= 100.0 and dups == 0,
-            f"coverage={i18['coverage_pct']:.2f}%, duplicates={dups}")
+        tck = i18.get("t_call_missing_keys_count")
+        has_tck = _is_count(tck)
+        add("i18n coverage 100% & 0 duplicates", i18["coverage_pct"] >= 100.0 and dups == 0
+            and (not has_tck or tck == 0),
+            f"coverage={i18['coverage_pct']:.2f}%, duplicates={dups}"
+            + (f", t_call_missing_keys={tck}" if has_tck else ""))
     vp = sections.get("visual_parity")
     if isinstance(vp, dict):
         pct = next((float(vp[k]) for k in ("exact_resolution_match_pct", "resolution_match_rate_pct")
@@ -1597,6 +1605,8 @@ def _key_health_lines(dashboard: Dict[str, Any]) -> List[str]:
     i18p = sec.get("i18n_parity") if isinstance(sec, dict) else None
     if isinstance(i18p, dict) and i18p.get("hardcoded_ui_strings_count") is not None:
         out.append(f"- Hardcoded UI Strings (untranslated): {i18p['hardcoded_ui_strings_count']}")
+    if isinstance(i18p, dict) and i18p.get("t_call_missing_keys_count") is not None:
+        out.append(f"- t() Call Keys Missing From TSV: {i18p['t_call_missing_keys_count']}")
     gt, gp = dashboard.get("gate_total_count"), dashboard.get("gate_pass_count")
     if _is_count(gt) and _is_count(gp) and gt > 0:
         out.append(f"- **Zero-Regression Gates**: {gp}/{gt} PASS")

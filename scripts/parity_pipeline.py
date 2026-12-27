@@ -90,6 +90,9 @@ def _print_dashboard_metrics(dash_path: Path) -> dict:
     if ip.get("hardcoded_ui_strings_count") is not None:
         metrics["hardcoded_ui_strings_count"] = ip["hardcoded_ui_strings_count"]
         print(f"[parity-pipeline] hardcoded_ui_strings: {metrics['hardcoded_ui_strings_count']}", flush=True)
+    if ip.get("t_call_missing_keys_count") is not None:
+        metrics["t_call_missing_keys_count"] = ip["t_call_missing_keys_count"]
+        print(f"[parity-pipeline] t_call_missing_keys: {metrics['t_call_missing_keys_count']}", flush=True)
     for src, keys in ((ovs, ("perfect_dimensions_count", "total_dimensions_count")),
                       (rp, ("ribbon_noop_count", "ribbon_wired_pct", "ribbon_silent_noop_risk_count",
                             "ribbon_immediate_action_count")),
@@ -232,7 +235,11 @@ def main() -> int:
                      help="Forward --audit-hardcoded-ui-strings to i18n_parity_auditor (counts UI literals bypassing translation).")
     six.add_argument("--i18n-max-hardcoded-ui-strings", type=int, default=None,
                      help="Regression gate: with --i18n-audit-hardcoded-ui-strings, fail the i18n step (exit 2) when the hardcoded UI string count exceeds this.")
-    six.add_argument("--i18n-min-coverage-pct", type=float, default=None,
+    six.add_argument("--i18n-audit-t-calls", action="store_true", default=False,
+                     help="Forward --audit-t-calls to i18n_parity_auditor (reports t() call keys missing from the TSV).")
+    six.add_argument("--i18n-fail-on-missing-t-keys", action="store_true", default=False,
+                     help="With --i18n-audit-t-calls: fail the i18n step (exit 2) when any t() call key is missing from the TSV.")
+    six.add_argument("--i18n-min-coverage-pct",type=float, default=None,
                      help="Regression gate: fail the i18n step (exit 2) when i18n coverage_pct is below this.")
     six.add_argument("--i18n-report", type=Path, default=None,
                      help="7th dimension: pre-built i18n JSON report; skips running asset-i18n-sync.")
@@ -431,7 +438,7 @@ def main() -> int:
         extra_dirs = [d.strip() for raw in (args.i18n_extra_source_dirs or [])
                       for d in raw.split(",") if d.strip()]
         if extra_dirs or args.i18n_fail_on_duplicates or args.i18n_audit_hardcoded_ui_strings \
-                or args.i18n_min_coverage_pct is not None:
+                or args.i18n_min_coverage_pct is not None or args.i18n_audit_t_calls:
             # Wave 120: backend command labels + duplicate-key check via i18n_parity_auditor.
             auditor = Path(__file__).resolve().parent / "rust_generators" / "i18n_parity_auditor.py"
             cmd = [sys.executable, str(auditor),
@@ -449,6 +456,10 @@ def main() -> int:
                 cmd.append("--audit-hardcoded-ui-strings")
                 if args.i18n_max_hardcoded_ui_strings is not None:
                     cmd += ["--max-hardcoded-ui-strings", str(args.i18n_max_hardcoded_ui_strings)]
+            if args.i18n_audit_t_calls:
+                cmd.append("--audit-t-calls")
+                if args.i18n_fail_on_missing_t_keys:
+                    cmd.append("--fail-on-missing-t-keys")
             print("=== [parity-pipeline] i18n-parity-auditor ===", flush=True)
             proc = subprocess.run(cmd)
             if proc.returncode != 0:
