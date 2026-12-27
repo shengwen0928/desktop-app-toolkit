@@ -307,6 +307,10 @@ def main() -> int:
                      help="Pass --audit-all-static-a11y to audit all six static accessibility control types.")
     six.add_argument("--dialog-fail-on-all-static-a11y", action="store_true",
                      help="Pass --fail-on-all-static-a11y to audit all six static accessibility control types and fail when any are unlabeled.")
+    six.add_argument("--dialog-audit-all-rust-safety", action="store_true",
+                     help="Pass --audit-all-rust-safety to run all four Rust static code-quality/safety audits.")
+    six.add_argument("--dialog-fail-on-all-rust-safety", action="store_true",
+                     help="Pass --fail-on-all-rust-safety to run all four Rust static code-quality/safety audits and fail on any violations.")
     six.add_argument("--full-ui-dialog-report", type=Path, default=None,
                      help="Pre-built whole-UI dialog-binding-auditor JSON report (used when --full-ui-dialog-dir is not given).")
     six.add_argument("--layout-source-dir", type=Path, default=None,
@@ -608,6 +612,10 @@ def main() -> int:
             dialog_args.append("--audit-all-static-a11y")
         if args.dialog_fail_on_all_static_a11y:
             dialog_args.append("--fail-on-all-static-a11y")
+        if args.dialog_audit_all_rust_safety:
+            dialog_args.append("--audit-all-rust-safety")
+        if args.dialog_fail_on_all_rust_safety:
+            dialog_args.append("--fail-on-all-rust-safety")
         if args.dialog_audit_control_style:
             dialog_args.append("--audit-control-style")
             if args.dialog_only_styled_files:

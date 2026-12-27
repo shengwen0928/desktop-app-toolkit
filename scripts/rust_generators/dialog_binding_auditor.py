@@ -1390,6 +1390,8 @@ def main(argv: List[str] | None = None) -> int:
     parser.add_argument("--fail-on-unlabeled-radios", action="store_true", help="With --audit-unlabeled-radios, exit 1 when unlabeled radios are found.")
     parser.add_argument("--audit-all-static-a11y", action="store_true", help="Audit unlabeled TextEdit, DragValue, ComboBox, Slider, Checkbox, and Radio controls.")
     parser.add_argument("--fail-on-all-static-a11y", action="store_true", help="Audit all six static accessibility control types and exit 1 when any unlabeled controls are found.")
+    parser.add_argument("--audit-all-rust-safety", action="store_true", help="Audit deprecated egui APIs, panic-safety calls, unsafe code, and unbounded scroll shrink chains.")
+    parser.add_argument("--fail-on-all-rust-safety", action="store_true", help="Audit all four Rust static code-quality/safety checks and exit 1 when any violations are found.")
     parser.add_argument("--fail-on-placeholders", action="store_true", help="Exit 1 when placeholder notices are found (also enables the audit).")
     parser.add_argument("--audit-scroll-shrink", action="store_true", help="Audit vertical ScrollArea auto_shrink([false, true]) chains without min_scrolled_height.")
     parser.add_argument("--fail-on-scroll-shrink", action="store_true", help="With --audit-scroll-shrink, exit 1 when unbounded scroll shrink chains are found.")
@@ -1415,6 +1417,17 @@ def main(argv: List[str] | None = None) -> int:
         args.fail_on_unlabeled_sliders = True
         args.fail_on_unlabeled_checkboxes = True
         args.fail_on_unlabeled_radios = True
+
+    if args.audit_all_rust_safety or args.fail_on_all_rust_safety:
+        args.audit_deprecated_egui = True
+        args.audit_panic_safety = True
+        args.audit_unsafe_code = True
+        args.audit_scroll_shrink = True
+    if args.fail_on_all_rust_safety:
+        args.fail_on_deprecated_egui = True
+        args.fail_on_panic_safety = True
+        args.fail_on_unsafe_code = True
+        args.fail_on_scroll_shrink = True
 
     if args.fail_on_regression and not args.baseline:
         print("error: --fail-on-regression requires --baseline", file=sys.stderr)
