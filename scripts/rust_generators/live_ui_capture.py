@@ -763,15 +763,26 @@ def build_screen_inventory(steps: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         if "expected_size" in rec:
             for k in ("expected_size", "size_match", "size_delta_px"):
                 entry[k] = rec[k]
+        bbox = rec.get("cropped_bbox") or rec.get("bbox")
+        if bbox:
+            entry["bbox"] = bbox
         inventory.append(entry)
     return inventory
 
 
 def collect_size_mismatches(inventory: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Every screen whose size_match is False: name, expected_size and size_delta_px."""
-    return [{"name": e.get("name"), "expected_size": e.get("expected_size"),
+    """Every screen whose size_match is False: name, actual, expected_size, size_delta_px, bbox."""
+    out: List[Dict[str, Any]] = []
+    for e in inventory:
+        if e.get("size_match") is not False:
+            continue
+        m = {"name": e.get("name"), "actual": e.get("size"),
+             "expected_size": e.get("expected_size"),
              "size_delta_px": e.get("size_delta_px")}
-            for e in inventory if e.get("size_match") is False]
+        if e.get("bbox"):
+            m["bbox"] = e["bbox"]
+        out.append(m)
+    return out
 
 
 def shutdown(ch: Optional[Channel], quit_method: str, proc: Optional[subprocess.Popen],
@@ -879,8 +890,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.fail_on_size_mismatch and mismatches:
         print(f"error: {len(mismatches)} size mismatch(es):", file=sys.stderr)
         for m in mismatches:
-            print(f"  {m['name']}: expected={m['expected_size']} delta={m['size_delta_px']}",
-                  file=sys.stderr)
+            line = (f"  {m['name']}: actual={m.get('actual')} expected={m['expected_size']} "
+                    f"delta={m['size_delta_px']}")
+            if m.get("bbox"):
+                line += f" bbox={m['bbox']}"
+            print(line, file=sys.stderr)
         return 2
     return 0 if summary["ok"] else 1
 
