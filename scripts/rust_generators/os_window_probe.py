@@ -191,6 +191,10 @@ def window_chrome_action(pid: int, op: str, hwnd: Optional[int] = None) -> Dict[
             hwnd = picked["hwnd"]
             res["hwnd"] = hwnd
         else:
+            user32.IsWindow.argtypes = [wintypes.HWND]
+            if not user32.IsWindow(hwnd):
+                res["error"] = f"hwnd {hwnd} is not a valid window"
+                return res
             owner = wintypes.DWORD(0)
             user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, _ctypes.POINTER(wintypes.DWORD)]
             user32.GetWindowThreadProcessId(hwnd, _ctypes.byref(owner))
@@ -214,11 +218,11 @@ def window_chrome_action(pid: int, op: str, hwnd: Optional[int] = None) -> Dict[
                 break
             time.sleep(0.1)
         res["after"] = state
-        res["ok"] = True
         if op == "restore":
             res["effective"] = _restore_done(res["before"], state)
         else:
             res["effective"] = bool(state.get(want)) if want else not state["exists"]
+        res["ok"] = bool(res["effective"])
     except Exception as e:  # noqa: BLE001
         res["error"] = f"{type(e).__name__}: {e}"
     return res

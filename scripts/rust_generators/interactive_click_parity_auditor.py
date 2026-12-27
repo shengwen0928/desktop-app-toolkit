@@ -305,7 +305,7 @@ class Auditor:
                         return True
         return False
 
-    def capture_native(self, out_png: Path, title: Optional[str]) -> bool:
+    def capture_native(self, out_png: Path, title: Optional[str], poll: float = 0.5) -> bool:
         """Capture a Win32 window of the target process via the sibling os_window_probe module."""
         try:
             sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -321,7 +321,7 @@ class Auditor:
             return False
         base = getattr(self, "base_hwnds", None) or set()
         # Wave 286: poll briefly (<= 0.5s) while the OS child window is still spawning.
-        deadline = time.time() + (0.5 if pid is not None else 0.0)
+        deadline = time.time() + (poll if pid is not None else 0.0)
         while True:
             if capture_window_png(str(out_png), pid=pid, title_regex=rx,
                                   exclude_hwnds=base, prefer_smallest=True) is not None:
@@ -353,7 +353,11 @@ class Auditor:
             out = self.shot_path(case.get("name"))
             out.parent.mkdir(parents=True, exist_ok=True)
             ok = False
-            if not native:
+            # Wave 289: a NEW visible child Win32 window of the launched PID wins over the main viewport.
+            if (not native and self.args.screenshot_native_win32 and getattr(self, "pid", None) is not None
+                    and getattr(self, "base_hwnds", None)):
+                ok = self.capture_native(out, rec.get("dialog"), poll=0.0)
+            if not ok and not native:
                 ok = self.capture_main(out)
             if not ok and (native or self.args.screenshot_native_win32):
                 ok = self.capture_native(out, rec.get("dialog"))

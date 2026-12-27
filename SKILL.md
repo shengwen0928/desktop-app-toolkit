@@ -2004,3 +2004,9 @@ Wave 263：`i18n_parity_auditor.py --audit-cmd-labels-dir DIR` 遞迴檢查 Rust
 - `scripts/rust_generators/interactive_click_parity_auditor.py`：spec case 支援 `steps: [...]` 多步工作流（於 `trigger_command` 之後執行，或省略 `trigger_command` 時獨立執行）：`rpc`（任意 JSON-RPC，如先改變狀態再測關閉確認）、`click`（依 label 點擊，可 `expect_popup`／`screenshot_name`／`wait_ms`，檢查巢狀彈窗未標示按鈕與裁切並截圖）、`key`（`ui.key`／`cmdline.key`）、`win32_chrome`（呼叫 `window_chrome_action`，驗證狀態變更或擷取 `close` 觸發的未存檔確認彈窗；需 `--launch-cmd` 以取得 pid）。步驟截圖寫入 `--screenshot-out-dir` 並納入 `--emit-capture-manifest`。
 - 新增 `--auto-probe-tabs`：對話框開啟後自動偵測所有可見 `role == "tab"`，逐一點擊並檢查裁切／未標示按鈕，另存 `<dialog>__tab_<safe_tab>.png` 至擷取清單。
 - 全程通用：無應用程式專屬字串、無硬編碼路徑。
+
+## Wave 289
+
+- `scripts/rust_generators/os_window_probe.py`：`window_chrome_action` 在檢查 PID／送出 `WM_SYSCOMMAND` 前先以 `user32.IsWindow(hwnd)` 驗證視窗有效；`ok` 現在等於 `effective`，未生效或逾時的外框操作回傳 `ok=False`。
+- `scripts/rust_generators/interactive_click_parity_auditor.py`：啟用 `--screenshot-out-dir` 與 `screenshot_native_win32` 時，截圖前先偵測啟動 PID 是否出現「新的」可見子 Win32 視窗（`exclude_hwnds=base_hwnds`），有則擷取該原生子視窗，否則才退回主視窗 `ui.screenshot`（修正同時註冊主視窗元素的原生對話框被誤截成整個主視窗）。
+- 全程通用：無應用程式專屬字串、無硬編碼路徑。
