@@ -534,6 +534,39 @@ def audit_control_style(source_dir: Path, styled_prefix: str, exclude_files: Lis
     return result
 
 
+MENU_DIALOG_ASSIGN_RE = re.compile(r'\bdialog\s*=\s*Some\(\s*"([^"]+)"\s*(?:\.to_string\(\)|\.into\(\)|\.to_owned\(\)|\.into_owned\(\))?\s*\)')
+MENU_DIALOG_ID_VAR_RE = re.compile(r'\bdialog\s*=\s*Some\(\s*id\s*\.\s*to_string\(\)\s*\)')
+DISPATCH_ARM_RE = re.compile(r'((?:"[^"\n]+"\s*\|\s*)*"[^"\n]+")\s*(?:if\b[^=\n]*)?=>')
+STRING_LIT_RE = re.compile(r'"([^"\n]+)"')
+
+
+def audit_menu_dialog_dispatch(menus_rs: Path, dispatch_sources: List[Path]) -> Dict[str, Any]:
+    """Cross-check dialog ids opened by ``menus.rs`` against ``"<id>" =>`` dispatch arms."""
+    menu_ids: set[str] = set()
+    if menus_rs.is_file():
+        menus_text = _clean_source(menus_rs.read_text(encoding="utf-8", errors="ignore"))
+        menu_ids.update(m.group(1) for m in MENU_DIALOG_ASSIGN_RE.finditer(menus_text))
+        # `Some(id.to_string())`: ids come from sibling literal match arms / string literals bound to `id`.
+        for m in MENU_DIALOG_ID_VAR_RE.finditer(menus_text):
+            # Nearest preceding literal match arm (`"a" | "b" => ... Some(id.to_string())`).
+            arms = list(DISPATCH_ARM_RE.finditer(menus_text, 0, m.start()))
+            if arms:
+                menu_ids.update(STRING_LIT_RE.findall(arms[-1].group(1)))
+    dispatched: set[str] = set()
+    for src in dispatch_sources:
+        if not src.is_file():
+            continue
+        text = _clean_source(src.read_text(encoding="utf-8", errors="ignore"))
+        for m in DISPATCH_ARM_RE.finditer(text):
+            dispatched.update(STRING_LIT_RE.findall(m.group(1)))
+    missing = sorted(i for i in menu_ids if i not in dispatched)
+    return {
+        "menus_dialog_ids_count": len(menu_ids),
+        "missing_dialog_dispatches": missing,
+        "missing_dialog_dispatches_count": len(missing),
+    }
+
+
 def main(argv: List[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Audit unwired/dead UI button calls in Rust UI code.")
     parser.add_argument("--audit-control-style", action="store_true", help="Add control_style_consistency to the report: legacy ui.checkbox/radio calls vs --styled-prefix wrappers under --source-dir.")
@@ -550,6 +583,9 @@ def main(argv: List[str] | None = None) -> int:
     parser.add_argument("--fail-on-regression", action="store_true", help="Exit 1 if unwired button or control counts increase vs --baseline.")
     parser.add_argument("--output-report", default="", help="Optional JSON report output path.")
     parser.add_argument("--exclude-dirs", nargs="*", default=list(DEFAULT_EXCLUDE_DIRS), help="Directory names to skip while scanning (default: tests). Test files (tests.rs, *_tests.rs) and #[cfg(test)] blocks are always skipped.")
+    parser.add_argument("--menus-rs", default=None, help="Optional menus source file: cross-check string dialog ids it opens (`.dialog = Some(\"id\".to_string())`) against `\"id\" =>` dispatch arms; adds menus_dialog_ids_count / missing_dialog_dispatches(_count) to the report.")
+    parser.add_argument("--dialogs-rs", default=None, help="With --menus-rs, dispatch source file (default: every dialogs.rs under --source-dir, else all scanned files).")
+    parser.add_argument("--fail-on-missing-dialog-dispatch", action="store_true", help="With --menus-rs, exit 2 when missing_dialog_dispatches_count > 0.")
     args = parser.parse_args(argv)
 
     if args.fail_on_regression and not args.baseline:
@@ -708,6 +744,16 @@ def main(argv: List[str] | None = None) -> int:
             src_root, args.styled_prefix, args.exclude_style_files.split(","), args.exclude_dirs,
             only_styled_files=args.only_styled_files)
 
+    if args.menus_rs:
+        if args.dialogs_rs:
+            dispatch_sources = [Path(args.dialogs_rs)]
+        else:
+            dispatch_sources = [f for f in rs_files if f.name == "dialogs.rs"] or list(rs_files)
+        report.update(audit_menu_dialog_dispatch(Path(args.menus_rs), dispatch_sources))
+    elif args.fail_on_missing_dialog_dispatch:
+        print("error: --fail-on-missing-dialog-dispatch requires --menus-rs", file=sys.stderr)
+        return 2
+
     text = json.dumps(report, ensure_ascii=False, indent=2)
     if args.output_report:
         out = Path(args.output_report)
@@ -716,6 +762,9 @@ def main(argv: List[str] | None = None) -> int:
     print(text)
     if args.fail_on_regression and regressions:
         return 1
+    if args.fail_on_missing_dialog_dispatch and report.get("missing_dialog_dispatches_count", 0) > 0:
+        print(f'missing dialog dispatch: {", ".join(report["missing_dialog_dispatches"])}', file=sys.stderr)
+        return 2
     if args.fail_on_legacy_controls and args.audit_control_style and report["control_style_consistency"]["legacy_count"] > 0:
         return 2
     if args.audit_control_style and args.min_style_consistency_pct is not None:
