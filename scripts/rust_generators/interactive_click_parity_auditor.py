@@ -527,7 +527,7 @@ class Auditor:
             for wanted in case.get("click_buttons") or []:
                 rec["clicks"].append(self.click(str(wanted), new, fails))
             if getattr(self.args, "auto_probe_tabs", False):
-                self.probe_tabs(new, case, rec, fails)
+                self.probe_tabs(new, case, rec, fails, baseline)
             if case.get("steps"):
                 self.run_steps(case, rec, fails)
             closed_ok, how = self.close(case, baseline)
@@ -567,7 +567,8 @@ class Auditor:
         return info
 
     def probe_tabs(self, new: List[Dict[str, Any]], case: Dict[str, Any],
-                   rec: Dict[str, Any], fails: List[str]) -> None:
+                   rec: Dict[str, Any], fails: List[str],
+                   baseline: Optional[set] = None) -> None:
         """Click every visible role=="tab" element in turn and check each tab's content."""
         tabs = [(label_of(e), element_rect(e)) for e in new
                 if str(e.get("role", "")).casefold() == "tab" and is_visible(e) and element_rect(e)]
@@ -592,10 +593,20 @@ class Auditor:
                 # Native dialog: its content lives in its own OS window, so bound it by the dialog's
                 # own outer rect, never by the main viewport.
                 viewport = (float(dlg[2]), float(dlg[3]))
+                # Wave 294: the main window's own elements (present before the dialog opened) are in
+                # a different coordinate space and must not be judged against the dialog's rect.
+                if baseline:
+                    cur = [e for e in cur if element_key(e) not in baseline]
+                # ...and a late main-window toast/notification (origin wholly outside the dialog's own
+                # rect) is not dialog content either.
+                cur = [e for e in cur if not (element_rect(e) and
+                                              (element_rect(e)[0] >= viewport[0] or element_rect(e)[1] >= viewport[1]))]
             else:
                 viewport = state_viewport(self.rpc(self.args.state_method))
             info = analyse_popup(cur, viewport)
             entry["clipped_widgets"] = len(info["clipped_widgets"])
+            if info["clipped_widgets"]:
+                entry["clipped_detail"] = [str(c)[:160] for c in info["clipped_widgets"][:5]]
             entry["unlabeled_buttons"] = len(info["unlabeled_buttons"])
             if info["clipped_widgets"]:
                 fails.append(f"tab {label!r}: {len(info['clipped_widgets'])} overflow/clipped widget(s)")

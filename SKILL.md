@@ -2046,3 +2046,5 @@ Wave 263：`i18n_parity_auditor.py --audit-cmd-labels-dir DIR` 遞迴檢查 Rust
 ## Wave 294
 
 `os_window_probe.window_chrome_action`：`WM_SYSCOMMAND`（minimize / maximize / restore）送出後若視窗狀態未改變（例如 winit `with_decorations(false)` 的無邊框自繪標題列視窗忽略 `SC_MINIMIZE`），自動退回 `ShowWindowAsync(hwnd, SW_MINIMIZE/SW_MAXIMIZE/SW_RESTORE)` 並再輪詢驗證；結果 JSON 以 `fallback: "ShowWindowAsync"` 標示。`close` 不套用後備。完全通用，與目標程式無關。
+`interactive_click_parity_auditor.probe_tabs`：原生對話框分頁探測時，排除對話框開啟前即存在的主視窗元素（`baseline`），不再把主視窗按鈕拿去對照對話框自身外框而誤報「clipped」。另：`chrome_minimize_restore` 失敗的根因可能是前次 crash 測試遺留的復原彈窗擋住主視窗最小化——稽核請用乾淨設定目錄（如 `AIWCAD_CONFIG_DIR`）隔離。
+同函式另排除原點完全落在對話框外框之外的元素（晚到的主視窗 toast／通知），並在每個分頁記錄中輸出 `clipped_detail`（前 5 筆被裁切元素的 label/rect/原因）方便定位。
