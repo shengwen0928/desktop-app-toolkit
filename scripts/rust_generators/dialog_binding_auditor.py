@@ -254,27 +254,26 @@ def audit_unlabeled_combos(source_dir: Path, exclude_dirs: List[str] | None = No
             if statement_end == -1:
                 continue
             statement = cleaned[match.start():statement_end + 1]
-            show_match = re.search(r'\.\s*show_ui\s*\(', statement)
+            show_match = re.search(r'\.\s*(?:show_ui|show_index)\s*\(', statement)
+            if not show_match:
+                continue
             labeled = False
-            if show_match:
-                show_open = match.start() + show_match.end() - 1
-                show_close = _find_matching_paren(cleaned, show_open)
-                if show_close != -1:
-                    # Only inspect the chain after the complete show_ui call; closure contents
-                    # belong to popup children and cannot label the ComboBox response.
-                    outside_tail = cleaned[show_close + 1:statement_end]
-                    labeled = bool(ACCESSIBLE_MARKER_RE.search(outside_tail))
-                    if not labeled:
-                        before_start = match.start()
-                        boundary = max(cleaned.rfind(";", 0, before_start), cleaned.rfind("{", 0, before_start), cleaned.rfind("}", 0, before_start))
-                        prefix = cleaned[boundary + 1:before_start]
-                        binding = re.search(r'\blet\s+(?:mut\s+)?([A-Za-z_]\w*)\s*=\s*$', prefix)
-                        if binding:
-                            var = binding.group(1)
-                            follow_start = statement_end + 1
-                            labeled = direct_response_label(bounded_scope(cleaned, follow_start, var), var)
-            else:
-                labeled = bool(ACCESSIBLE_MARKER_RE.search(statement[len(invocation):]))
+            show_open = match.start() + show_match.end() - 1
+            show_close = _find_matching_paren(cleaned, show_open)
+            if show_close != -1:
+                # Only inspect the chain after the complete show call; closure contents
+                # belong to popup children and cannot label the ComboBox response.
+                outside_tail = cleaned[show_close + 1:statement_end]
+                labeled = bool(ACCESSIBLE_MARKER_RE.search(outside_tail))
+                if not labeled:
+                    before_start = match.start()
+                    boundary = max(cleaned.rfind(";", 0, before_start), cleaned.rfind("{", 0, before_start), cleaned.rfind("}", 0, before_start))
+                    prefix = cleaned[boundary + 1:before_start]
+                    binding = re.search(r'\blet\s+(?:mut\s+)?([A-Za-z_]\w*)\s*=\s*(?:(?:[A-Za-z_]\w*)\s*::\s*)*$', prefix)
+                    if binding:
+                        var = binding.group(1)
+                        follow_start = statement_end + 1
+                        labeled = direct_response_label(bounded_scope(cleaned, follow_start, var), var)
             if labeled:
                 continue
             line = cleaned.count("\n", 0, match.start()) + 1
@@ -402,20 +401,51 @@ def audit_unlabeled_sliders(source_dir: Path, exclude_dirs: List[str] | None = N
             call_end = _find_matching_paren(cleaned, open_idx)
             if call_end == -1:
                 continue
-            statement_end = _combo_statement_end(cleaned, call_end)
+            statement_end = call_end + 1
+            while statement_end < len(cleaned):
+                ch = cleaned[statement_end]
+                if ch == "(":
+                    close = _find_matching_paren(cleaned, statement_end)
+                    if close == -1:
+                        statement_end = -1
+                        break
+                    statement_end = close + 1
+                    continue
+                if ch == "{":
+                    close = _matching_delimiter(cleaned, statement_end, "{", "}")
+                    if close == -1:
+                        statement_end = -1
+                        break
+                    statement_end = close + 1
+                    continue
+                if ch == ";":
+                    break
+                if ch == "}":
+                    statement_end -= 1
+                    break
+                statement_end += 1
             if statement_end == -1:
                 continue
             statement = cleaned[match.start():statement_end + 1]
+            slider_segment = statement
             text_labeled = False
-            for text_match in text_call.finditer(statement):
-                text_open = statement.find("(", text_match.start(), text_match.end())
-                text_close = _find_matching_paren(statement, text_open)
+            for text_match in text_call.finditer(slider_segment):
+                text_open = slider_segment.find("(", text_match.start(), text_match.end())
+                text_close = _find_matching_paren(slider_segment, text_open)
                 if text_close == -1:
                     continue
-                argument = statement[text_open + 1:text_close].strip()
+                argument = slider_segment[text_open + 1:text_close].strip()
                 if argument and argument not in {'""', "''"}:
                     text_labeled = True
                     break
+            if not text_labeled:
+                split_builder = re.search(r'\b[A-Za-z_]\w*\s*\.\s*text\s*\(', slider_segment)
+                if split_builder:
+                    text_open = slider_segment.find("(", split_builder.start(), split_builder.end())
+                    text_close = _find_matching_paren(slider_segment, text_open)
+                    if text_close != -1:
+                        argument = slider_segment[text_open + 1:text_close].strip()
+                        text_labeled = bool(argument and argument not in {'""', "''"})
             if text_labeled or ACCESSIBLE_MARKER_RE.search(statement):
                 continue
             line_start = cleaned.rfind("\n", 0, match.start()) + 1
@@ -429,6 +459,15 @@ def audit_unlabeled_sliders(source_dir: Path, exclude_dirs: List[str] | None = N
                 labeled = direct_response_label(bounded_scope(cleaned, follow_start, var), var)
                 if not labeled:
                     labeled = single_statement_builder_label(cleaned, match.start(), var)
+                if not labeled:
+                    builder_scope = bounded_scope(cleaned, match.start(), var)
+                    split_builder = re.search(rf'\b{re.escape(var)}\s*\.\s*text\s*\(', builder_scope)
+                    if split_builder:
+                        text_open = builder_scope.find("(", split_builder.start(), split_builder.end())
+                        text_close = _find_matching_paren(builder_scope, text_open)
+                        if text_close != -1:
+                            argument = builder_scope[text_open + 1:text_close].strip()
+                            labeled = bool(argument and argument not in {'""', "''"})
             if labeled:
                 continue
             line = cleaned.count("\n", 0, match.start()) + 1
