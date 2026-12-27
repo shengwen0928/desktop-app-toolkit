@@ -785,6 +785,35 @@ def collect_size_mismatches(inventory: List[Dict[str, Any]]) -> List[Dict[str, A
     return out
 
 
+def render_summary_markdown(summary: Dict[str, Any]) -> str:
+    """Render a compact Markdown report from the capture summary."""
+    lines = [
+        "# Live UI Capture Summary",
+        "",
+        f"- screenshots: {summary.get('screenshots', 0)}",
+        f"- a11y_elements_total: {summary.get('a11y_elements_total', 0)}",
+        f"- size_mismatches_count: {len(summary.get('size_mismatches') or [])}",
+        f"- elapsed_sec: {summary.get('elapsed_sec', 0)}",
+        f"- ok: {str(bool(summary.get('ok', False))).lower()}",
+        "",
+        "| screen | size | expected | delta | a11y elements | status |",
+        "| --- | --- | --- | --- | ---: | --- |",
+    ]
+    for screen in summary.get("screen_inventory", []):
+        expected = screen.get("expected_size")
+        delta = screen.get("size_delta_px")
+        size = screen.get("size")
+        lines.append("| {} | {} | {} | {} | {} | {} |".format(
+            screen.get("name") or "—",
+            "×".join(str(v) for v in size) if isinstance(size, (list, tuple)) else "—",
+            "×".join(str(v) for v in expected) if isinstance(expected, (list, tuple)) else "—",
+            ", ".join(str(v) for v in delta) if isinstance(delta, (list, tuple)) else "—",
+            screen.get("a11y_elements") if screen.get("a11y_elements") is not None else "—",
+            "SIZE_MISMATCH" if screen.get("size_match") is False else "OK",
+        ))
+    return "\n".join(lines) + "\n"
+
+
 def shutdown(ch: Optional[Channel], quit_method: str, proc: Optional[subprocess.Popen],
              errors: List[str]) -> None:
     if ch is not None:
@@ -865,6 +894,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--plan-json", required=True, help="JSON plan file (host, port, launch_cmd, "
                     "cwd, token_file, startup_timeout_sec, quit_method, steps)")
     ap.add_argument("--out-json", required=True, help="summary manifest JSON to write")
+    ap.add_argument("--summary-md", default=None,
+                    help="optional Markdown summary report to write")
     ap.add_argument("--out-dir", default=None, help="base directory for relative step outputs "
                     "(capture_os_window); default: current directory")
     ap.add_argument("--fail-on-size-mismatch", action="store_true",
@@ -883,6 +914,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     out = Path(args.out_json)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    if args.summary_md:
+        summary_md = Path(args.summary_md)
+        summary_md.parent.mkdir(parents=True, exist_ok=True)
+        summary_md.write_text(render_summary_markdown(summary), encoding="utf-8")
     print(json.dumps({k: summary[k] for k in
                       ("ok", "port", "screenshots", "a11y_elements_total", "elapsed_sec")},
                      indent=2))
