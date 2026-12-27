@@ -183,6 +183,33 @@ def audit_hardcoded_ui_strings(
     return result
 
 
+_T_CALL_RX = re.compile(r'(?<![A-Za-z0-9_])(?:i18n::)?t\(\s*"((?:[^"\\]|\\.)*)"\s*\)')
+
+
+def audit_t_calls(ui_dir: Path, tsv_path: Path, limit: int = 50) -> dict[str, Any]:
+    """Find direct literal `t("...")` / `i18n::t("...")` calls whose key is absent from the TSV."""
+    root = ui_dir.resolve(strict=True)
+    have = load_tsv_keys(tsv_path)
+    used: set[str] = set()
+    for rs in sorted(root.rglob("*.rs")):
+        if is_test_path(rs.relative_to(root)):
+            continue
+        text = strip_cfg_test_blocks(rs.read_text(encoding="utf-8-sig", errors="replace"))
+        for m in _T_CALL_RX.finditer(text):
+            line_start = text.rfind("\n", 0, m.start()) + 1
+            if text[line_start:m.start()].lstrip().startswith("//"):
+                continue
+            key = _unescape_rust(m.group(1))
+            if key.strip():
+                used.add(key)
+    missing = sorted(k for k in used if k not in have)
+    return {
+        "t_call_keys_count": len(used),
+        "t_call_missing_keys_count": len(missing),
+        "t_call_missing_keys": missing[:limit],
+    }
+
+
 def find_duplicate_keys(tsv_path: Path, limit: int = 50) -> tuple[int, list[dict[str, Any]]]:
     """Detect repeated (context, key) entries; returns (total count, first `limit` entries)."""
     seen: dict[tuple[str, str], list[int]] = {}
@@ -315,6 +342,17 @@ def main() -> int:
         "whose relative path contains SUBSTRING); global totals are unchanged.",
     )
     parser.add_argument(
+        "--audit-t-calls",
+        action="store_true",
+        help="Also report direct literal t(\"...\") / i18n::t(\"...\") call keys missing from the TSV "
+        "(scans --ui-src-dir, default --audit-ui-dir).",
+    )
+    parser.add_argument(
+        "--fail-on-missing-t-keys",
+        action="store_true",
+        help="With --audit-t-calls: exit 2 (after writing the report) when t_call_missing_keys_count > 0.",
+    )
+    parser.add_argument(
         "--markdown",
         type=Path,
         default=None,
@@ -332,6 +370,9 @@ def main() -> int:
             parser.error("--max-hardcoded-ui-strings must be >= 0")
         if not args.audit_hardcoded_ui_strings:
             parser.error("--max-hardcoded-ui-strings requires --audit-hardcoded-ui-strings")
+
+    if args.fail_on_missing_t_keys and not args.audit_t_calls:
+        parser.error("--fail-on-missing-t-keys requires --audit-t-calls")
 
     if args.hardcoded_file_filter is not None and not args.audit_hardcoded_ui_strings:
         parser.error("--hardcoded-file-filter requires --audit-hardcoded-ui-strings")
@@ -365,6 +406,8 @@ def main() -> int:
                 (args.ui_src_dir or args.audit_ui_dir), file_filter=args.hardcoded_file_filter
             )
         )
+    if args.audit_t_calls:
+        report.update(audit_t_calls(args.ui_src_dir or args.audit_ui_dir, args.tsv.resolve(strict=True)))
     args.output_report.parent.mkdir(parents=True, exist_ok=True)
     args.output_report.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     if args.markdown is not None:
@@ -380,7 +423,7 @@ def main() -> int:
                 md.append(f"| {cell} | {e['count']} |")
         args.markdown.parent.mkdir(parents=True, exist_ok=True)
         args.markdown.write_text("\n".join(md) + "\n", encoding="utf-8")
-    skip = ("missing_keys_sample", "missing_by_file", "missing_ui_keys", "missing_command_labels", "missing_command_labels_by_file", "duplicate_keys", "hardcoded_ui_strings_sample", "hardcoded_ui_strings_by_file", "hardcoded_ui_strings_filtered")
+    skip = ("missing_keys_sample", "missing_by_file", "missing_ui_keys", "missing_command_labels", "missing_command_labels_by_file", "duplicate_keys", "hardcoded_ui_strings_sample", "hardcoded_ui_strings_by_file", "hardcoded_ui_strings_filtered", "t_call_missing_keys")
     print(json.dumps({k: v for k, v in report.items() if k not in skip}, indent=2, ensure_ascii=False))
     if args.fail_on_duplicates and report.get("duplicate_keys_count", 0) > 0:
         print(f"duplicate keys found: {report['duplicate_keys_count']}", file=sys.stderr)
@@ -393,6 +436,9 @@ def main() -> int:
                 file=sys.stderr,
             )
             return 2
+    if args.fail_on_missing_t_keys and report.get("t_call_missing_keys_count", 0) > 0:
+        print(f"t() call keys missing from TSV: {report['t_call_missing_keys_count']}", file=sys.stderr)
+        return 2
     limit = args.max_hardcoded_ui_strings
     if args.audit_hardcoded_ui_strings and limit is not None:
         count = report.get("hardcoded_ui_strings_count", 0)
