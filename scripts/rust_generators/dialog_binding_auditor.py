@@ -477,6 +477,8 @@ LEGACY_CONTROL_RES = [
     re.compile(r'\begui\s*::\s*Checkbox\s*::\s*new\s*\('),
     re.compile(r'\begui\s*::\s*RadioButton\s*::\s*new\s*\('),
 ]
+# Legacy ComboBox (with or without the egui:: path); not counted inside the style module itself.
+LEGACY_COMBO_RE = re.compile(r'(?<![\w:])(?:egui\s*::\s*)?ComboBox\s*::\s*from_id_salt\s*\(')
 
 
 UNMIGRATED_LOCATIONS_LIMIT = 50
@@ -485,7 +487,7 @@ UNMIGRATED_LOCATIONS_LIMIT = 50
 def audit_control_style(source_dir: Path, styled_prefix: str, exclude_files: List[str],
                         exclude_dirs: List[str] | None = None,
                         only_styled_files: bool = False) -> Dict[str, Any]:
-    """Count legacy egui checkbox/radio calls vs project-styled wrapper calls per file.
+    """Count legacy egui checkbox/radio/ComboBox calls vs project-styled wrapper calls per file.
 
     With only_styled_files, files that never mention styled_prefix (e.g. dark side panels
     next to light styled modal dialogs) are skipped and counted in skipped_non_styled_files.
@@ -493,7 +495,8 @@ def audit_control_style(source_dir: Path, styled_prefix: str, exclude_files: Lis
     prefix_re = re.compile(r'(?<!\w)' + re.escape(styled_prefix))
     skipped_non_styled = 0
     styled_res = [re.compile(r'(?<!\w)' + re.escape(styled_prefix) + name + r'\s*\(')
-                  for name in ("checkbox", "radio_value")]
+                  for name in ("checkbox", "radio_value", "combo_box")]
+    style_stem = styled_prefix.rstrip(":").strip().lower()
     excl = {n.strip().lower() for n in exclude_files if n.strip()}
     files = iter_rust_files(source_dir, exclude_dirs) if source_dir.exists() else []
     rows: List[Dict[str, Any]] = []
@@ -506,10 +509,11 @@ def audit_control_style(source_dir: Path, styled_prefix: str, exclude_files: Lis
         if only_styled_files and not prefix_re.search(cleaned):
             skipped_non_styled += 1
             continue
+        legacy_res = LEGACY_CONTROL_RES if rf.stem.lower() == style_stem else LEGACY_CONTROL_RES + [LEGACY_COMBO_RE]
         legacy_hits = sorted({(cleaned.count("\n", 0, m.start()) + 1, re.sub(r'\s*', '', m.group(0)).rstrip("("))
-                              for rx in LEGACY_CONTROL_RES for m in rx.finditer(cleaned)})
+                              for rx in legacy_res for m in rx.finditer(cleaned)})
         legacy_lines = sorted({ln for ln, _ in legacy_hits})
-        legacy_n = sum(len(rx.findall(cleaned)) for rx in LEGACY_CONTROL_RES)
+        legacy_n = sum(len(rx.findall(cleaned)) for rx in legacy_res)
         styled_n = sum(len(rx.findall(cleaned)) for rx in styled_res)
         if not legacy_n and not styled_n:
             continue
