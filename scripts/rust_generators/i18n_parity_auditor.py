@@ -263,7 +263,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--audit-ui-dir", type=Path, required=True)
     parser.add_argument("--tsv", type=Path, required=True)
-    parser.add_argument("--output-report", type=Path, required=True)
+    parser.add_argument("--output-report", "--output-json", dest="output_report", type=Path, required=True)
     parser.add_argument(
         "--extra-source-dirs",
         action="append",

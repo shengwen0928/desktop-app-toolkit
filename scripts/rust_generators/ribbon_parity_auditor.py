@@ -533,7 +533,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--cuix-ribbon-xml", nargs="+",
                     help="One or more CUI XML files or directories (scanned recursively).")
     ap.add_argument("--output-json", required=True)
-    ap.add_argument("--output-md")
+    ap.add_argument("--output-md", "--markdown", dest="output_md")
     a = ap.parse_args(argv)
     try:
         ribbon_src = read_text(Path(a.ribbon_rs))

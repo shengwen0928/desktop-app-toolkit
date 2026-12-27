@@ -615,7 +615,7 @@ def main(argv: List[str] | None = None) -> int:
     parser.add_argument("--baseline", default="", help="Optional previous JSON report to compute closure delta.")
     parser.add_argument("--emit-action-plan", action="store_true", help="Include prefix-grouped unwired control action plan in the JSON report.")
     parser.add_argument("--fail-on-regression", action="store_true", help="Exit 1 if unwired button or control counts increase vs --baseline.")
-    parser.add_argument("--output-report", default="", help="Optional JSON report output path.")
+    parser.add_argument("--output-report", "--output-json", dest="output_report", default="", help="Optional JSON report output path.")
     parser.add_argument("--exclude-dirs", nargs="*", default=list(DEFAULT_EXCLUDE_DIRS), help="Directory names to skip while scanning (default: tests). Test files (tests.rs, *_tests.rs) and #[cfg(test)] blocks are always skipped.")
     parser.add_argument("--menus-rs", default=None, help="Optional menus source file: cross-check string dialog ids it opens (`.dialog = Some(\"id\".to_string())`) against `\"id\" =>` dispatch arms; adds menus_dialog_ids_count / missing_dialog_dispatches(_count) to the report.")
     parser.add_argument("--dialogs-rs", default=None, help="With --menus-rs, dispatch source file (default: every dialogs.rs under --source-dir, else all scanned files).")
