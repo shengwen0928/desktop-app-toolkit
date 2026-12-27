@@ -421,7 +421,8 @@ def main() -> int:
             cmd = [sys.executable, str(auditor),
                    "--audit-ui-dir", str(args.i18n_ui_dir.resolve(strict=True)),
                    "--tsv", str(args.i18n_tsv.resolve(strict=True)),
-                   "--output-report", str(i18n_report)]
+                   "--output-report", str(i18n_report),
+                   "--markdown", str(rep / f"{pre}i18n_parity.md")]
             for d in extra_dirs:
                 cmd += ["--extra-source-dirs", str(Path(d).resolve(strict=True))]
             if args.i18n_fail_on_duplicates:
@@ -493,6 +494,7 @@ def main() -> int:
         ribbon_args = [
             "--ribbon-rs", str(args.ribbon_rs.resolve(strict=True)),
             "--output-json", str(ribbon_report),
+            "--output-md", str(rep / f"{pre}ribbon_parity.md"),
         ]
         if args.ribbon_dispatch_rs is not None:
             ribbon_args += ["--ribbon-dispatch-rs", str(args.ribbon_dispatch_rs.resolve(strict=True))]
@@ -635,6 +637,15 @@ def main() -> int:
         if isinstance(csc, dict):
             print(f"[parity-pipeline] control_style_consistency: {csc.get('consistency_pct', 0):.2f}% "
                   f"(styled={csc.get('styled_count', 0)}, legacy={csc.get('legacy_count', 0)})", flush=True)
+    i18n_summary_path = args.i18n_report or rep / f"{pre}i18n.json"
+    if i18n_summary_path.is_file():
+        try:
+            by_file = _load_json(i18n_summary_path).get("hardcoded_ui_strings_by_file")
+        except (OSError, ValueError, AttributeError):
+            by_file = None
+        if isinstance(by_file, list) and by_file:
+            top = ", ".join(f"{e.get('file')}({e.get('count')})" for e in by_file[:3] if isinstance(e, dict))
+            print(f"[parity-pipeline] top_hardcoded_files: {top}", flush=True)
     dash_metrics = _print_dashboard_metrics(rep / f"{pre}parity_dashboard.json")
     if dash_metrics:
         print("[parity-pipeline] dashboard_metrics_json: "
