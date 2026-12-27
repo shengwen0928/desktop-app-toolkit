@@ -561,13 +561,15 @@ def audit_control_style(source_dir: Path, styled_prefix: str, exclude_files: Lis
     styled_res = [re.compile(r'(?<!\w)' + re.escape(styled_prefix) + name + r'\s*\(')
                   for name in ("checkbox", "radio_value", "combo_box")]
     style_stem = styled_prefix.rstrip(":").strip().lower()
-    excl = {n.strip().lower() for n in exclude_files if n.strip()}
+    excl_names = {Path(n.strip()).name.lower() for n in exclude_files if n.strip() and "/" not in n.strip() and "\\" not in n.strip()}
+    excl_paths = {n.strip().replace("\\", "/").lower() for n in exclude_files if n.strip() and ("/" in n.strip() or "\\" in n.strip())}
     files = iter_rust_files(source_dir, exclude_dirs) if source_dir.exists() else []
     rows: List[Dict[str, Any]] = []
     legacy_total = styled_total = 0
     locations: List[Dict[str, Any]] = []
     for rf in files:
-        if rf.name.lower() in excl:
+        rel = rf.name if source_dir.is_file() else str(rf.relative_to(source_dir)).replace("\\", "/")
+        if rf.name.lower() in excl_names or rel.lower() in excl_paths:
             continue
         cleaned = _clean_source(rf.read_text(encoding="utf-8", errors="ignore"))
         if only_styled_files and not prefix_re.search(cleaned):
@@ -581,7 +583,6 @@ def audit_control_style(source_dir: Path, styled_prefix: str, exclude_files: Lis
         styled_n = sum(len(rx.findall(cleaned)) for rx in styled_res)
         if not legacy_n and not styled_n:
             continue
-        rel = rf.name if source_dir.is_file() else str(rf.relative_to(source_dir)).replace("\\", "/")
         rows.append({"file": rel, "legacy_count": legacy_n, "styled_count": styled_n, "lines": legacy_lines})
         legacy_total += legacy_n
         styled_total += styled_n
@@ -679,7 +680,7 @@ def main(argv: List[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Audit unwired/dead UI button calls in Rust UI code.")
     parser.add_argument("--audit-control-style", action="store_true", help="Add control_style_consistency to the report: legacy ui.checkbox/radio calls vs --styled-prefix wrappers under --source-dir.")
     parser.add_argument("--styled-prefix", default="win32_dlg::", help="Prefix of the project's styled control wrappers (e.g. win32_dlg::checkbox).")
-    parser.add_argument("--exclude-style-files", default="win32_dlg.rs", help="Comma-separated file names skipped by the style audit (wrapper definition files).")
+    parser.add_argument("--exclude-style-files", action="append", default=[], metavar="FILE", help="File basename or source-relative path to skip in the style audit; repeat for multiple files (wrapper definition files are always skipped).")
     parser.add_argument("--only-styled-files", action="store_true", help="With --audit-control-style, only count files that mention --styled-prefix (skips e.g. dark side panels); skipped count is reported as skipped_non_styled_files.")
     parser.add_argument("--fail-on-legacy-controls", action="store_true", help="With --audit-control-style, exit 2 when legacy_count > 0.")
     parser.add_argument("--min-style-consistency-pct", type=float, default=None, help="With --audit-control-style, exit 2 and list unmigrated file:line entries when consistency_pct is strictly below this threshold.")
@@ -861,7 +862,7 @@ def main(argv: List[str] | None = None) -> int:
 
     if args.audit_control_style:
         report["control_style_consistency"] = audit_control_style(
-            src_root, args.styled_prefix, args.exclude_style_files.split(","), args.exclude_dirs,
+            src_root, args.styled_prefix, ["win32_dlg.rs", *args.exclude_style_files], args.exclude_dirs,
             only_styled_files=args.only_styled_files)
 
     if args.menus_rs:
