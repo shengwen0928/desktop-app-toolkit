@@ -1917,6 +1917,22 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
             f"| Full UI Controls (egui) | {f['handled_controls']}/{f['total_controls']} ({f['wired_pct']}%) | "
             f"disabled_by_design={f['disabled_by_design_count']}, unwired={f['unwired_controls']} |"
         )
+    a11y_metrics = (
+        ("unlabeled_text_inputs_count", "TextEdit"),
+        ("unlabeled_drag_values_count", "DragValue"),
+        ("unlabeled_combos_count", "ComboBox"),
+    )
+    a11y_parts = []
+    for metric, label in a11y_metrics:
+        value = next(
+            (sec[section].get(metric) for section in ("dialog_bindings", "full_ui_dialog_bindings")
+             if isinstance(sec.get(section), dict) and _is_count(sec[section].get(metric))),
+            None,
+        )
+        if value is not None:
+            a11y_parts.append(f"{label}={value}")
+    if a11y_parts:
+        lines.append(f"| Static Input A11y | {', '.join(a11y_parts)} unlabeled | Generic static WCAG input scans |")
     if "engine_stubs" in sec:
         st = sec["engine_stubs"]
         by_kind_cell = _escape_md_cell(json.dumps(st["by_kind"], ensure_ascii=False))
