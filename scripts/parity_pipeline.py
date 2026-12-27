@@ -283,6 +283,10 @@ def main() -> int:
                      help="Pass --audit-unlabeled-sliders to the full-UI dialog-binding-auditor step.")
     six.add_argument("--dialog-fail-on-unlabeled-sliders", action="store_true", default=False,
                      help="Pass --fail-on-unlabeled-sliders to the full-UI dialog-binding-auditor step (also enables the audit).")
+    six.add_argument("--dialog-audit-unlabeled-checkboxes", action="store_true", default=False,
+                     help="Pass --audit-unlabeled-checkboxes to the full-UI dialog-binding-auditor step.")
+    six.add_argument("--dialog-fail-on-unlabeled-checkboxes", action="store_true", default=False,
+                     help="Pass --fail-on-unlabeled-checkboxes to the full-UI dialog-binding-auditor step (also enables the audit).")
     six.add_argument("--full-ui-dialog-report", type=Path, default=None,
                      help="Pre-built whole-UI dialog-binding-auditor JSON report (used when --full-ui-dialog-dir is not given).")
     six.add_argument("--layout-source-dir", type=Path, default=None,
@@ -560,6 +564,10 @@ def main() -> int:
             dialog_args.append("--audit-unlabeled-sliders")
         if args.dialog_fail_on_unlabeled_sliders:
             dialog_args.append("--fail-on-unlabeled-sliders")
+        if args.dialog_audit_unlabeled_checkboxes or args.dialog_fail_on_unlabeled_checkboxes:
+            dialog_args.append("--audit-unlabeled-checkboxes")
+        if args.dialog_fail_on_unlabeled_checkboxes:
+            dialog_args.append("--fail-on-unlabeled-checkboxes")
         if args.dialog_audit_control_style:
             dialog_args.append("--audit-control-style")
             if args.dialog_only_styled_files:

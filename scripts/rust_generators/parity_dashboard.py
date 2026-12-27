@@ -268,6 +268,9 @@ def _extract_dialogs(data: Dict[str, Any]) -> Dict[str, Any]:
     unlabeled_sliders_count = data.get("unlabeled_sliders_count")
     if _is_count(unlabeled_sliders_count):
         out["unlabeled_sliders_count"] = unlabeled_sliders_count
+    unlabeled_checkboxes_count = data.get("unlabeled_checkboxes_count")
+    if _is_count(unlabeled_checkboxes_count):
+        out["unlabeled_checkboxes_count"] = unlabeled_checkboxes_count
     if "total_handled_interactive_controls" in data and data["total_handled_interactive_controls"] is not None:
         out["handled_interactive_controls"] = _require_int(data, "total_handled_interactive_controls", label)
     if "total_unwired_interactive_controls" in data and data["total_unwired_interactive_controls"] is not None:
@@ -362,6 +365,9 @@ def _extract_full_ui_dialogs(data: Dict[str, Any]) -> Dict[str, Any]:
     unlabeled_sliders_count = data.get("unlabeled_sliders_count")
     if _is_count(unlabeled_sliders_count):
         out["unlabeled_sliders_count"] = unlabeled_sliders_count
+    unlabeled_checkboxes_count = data.get("unlabeled_checkboxes_count")
+    if _is_count(unlabeled_checkboxes_count):
+        out["unlabeled_checkboxes_count"] = unlabeled_checkboxes_count
     _add_missing_dispatches(out, data)
     sample: List[Dict[str, Any]] = []
     for key in ("unwired_interactive_items", "unwired_button_items", "egui_unwired_items"):
@@ -1640,6 +1646,12 @@ def _build_gate_checklist(sections: Dict[str, Any], control_style: Optional[Dict
     if slider_counts:
         n = max(slider_counts)
         add("UI Slider inputs labeled 100%", n == 0, f"{n} unlabeled Slider(s)")
+    checkbox_counts = [sec["unlabeled_checkboxes_count"] for sec in
+                       (sections.get("dialog_bindings"), sections.get("full_ui_dialog_bindings"))
+                       if isinstance(sec, dict) and _is_count(sec.get("unlabeled_checkboxes_count"))]
+    if checkbox_counts:
+        n = max(checkbox_counts)
+        add("UI Checkbox inputs labeled 100%", n == 0, f"{n} unlabeled Checkbox(es)")
     def _num(v: Any) -> Optional[float]:
         return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
@@ -1934,6 +1946,7 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
         ("unlabeled_drag_values_count", "DragValue"),
         ("unlabeled_combos_count", "ComboBox"),
         ("unlabeled_sliders_count", "Slider"),
+        ("unlabeled_checkboxes_count", "Checkbox"),
     )
     a11y_parts = []
     for metric, label in a11y_metrics:

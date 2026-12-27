@@ -174,6 +174,38 @@ def direct_response_label(scope: str, var: str) -> bool:
     return bool(direct_re.search(scope))
 
 
+def _builder_text_label(text: str, start: int, end: int) -> bool:
+    """Check top-level methods chained from a builder expression for non-empty text."""
+    i = start
+    while i < end:
+        if text[i] == "(":
+            close = _find_matching_paren(text, i)
+            if close == -1 or close >= end:
+                return False
+            i = close + 1
+            continue
+        if text[i] == "{":
+            close = _matching_delimiter(text, i, "{", "}")
+            if close == -1 or close >= end:
+                return False
+            i = close + 1
+            continue
+        if text[i] == ".":
+            method = re.match(r'\.\s*([A-Za-z_]\w*)\s*\(', text[i:end])
+            if method:
+                open_idx = i + method.end() - 1
+                close = _find_matching_paren(text, open_idx)
+                if close == -1 or close >= end:
+                    return False
+                if method.group(1) == "text":
+                    argument = text[open_idx + 1:close].strip()
+                    return bool(argument and argument not in {'""', "''"})
+                i = close + 1
+                continue
+        i += 1
+    return False
+
+
 def _matching_delimiter(text: str, open_idx: int, opening: str, closing: str) -> int:
     """Find a balanced Rust delimiter pair in comment-cleaned source."""
     depth = 0
@@ -389,7 +421,6 @@ def audit_unlabeled_sliders(source_dir: Path, exclude_dirs: List[str] | None = N
     """Find egui Slider builders without visible text or accessibility labels."""
     locations: List[Dict[str, Any]] = []
     slider_start = re.compile(r'\bSlider\s*::\s*new\s*\(')
-    text_call = re.compile(r'\.\s*text\s*\(')
     for rust_file in iter_rust_files(source_dir, exclude_dirs):
         try:
             cleaned = _clean_source(rust_file.read_text(encoding="utf-8", errors="ignore"))
@@ -427,25 +458,7 @@ def audit_unlabeled_sliders(source_dir: Path, exclude_dirs: List[str] | None = N
             if statement_end == -1:
                 continue
             statement = cleaned[match.start():statement_end + 1]
-            slider_segment = statement
-            text_labeled = False
-            for text_match in text_call.finditer(slider_segment):
-                text_open = slider_segment.find("(", text_match.start(), text_match.end())
-                text_close = _find_matching_paren(slider_segment, text_open)
-                if text_close == -1:
-                    continue
-                argument = slider_segment[text_open + 1:text_close].strip()
-                if argument and argument not in {'""', "''"}:
-                    text_labeled = True
-                    break
-            if not text_labeled:
-                split_builder = re.search(r'\b[A-Za-z_]\w*\s*\.\s*text\s*\(', slider_segment)
-                if split_builder:
-                    text_open = slider_segment.find("(", split_builder.start(), split_builder.end())
-                    text_close = _find_matching_paren(slider_segment, text_open)
-                    if text_close != -1:
-                        argument = slider_segment[text_open + 1:text_close].strip()
-                        text_labeled = bool(argument and argument not in {'""', "''"})
+            text_labeled = _builder_text_label(cleaned, call_end + 1, statement_end)
             if text_labeled or ACCESSIBLE_MARKER_RE.search(statement):
                 continue
             line_start = cleaned.rfind("\n", 0, match.start()) + 1
@@ -474,6 +487,95 @@ def audit_unlabeled_sliders(source_dir: Path, exclude_dirs: List[str] | None = N
             locations.append({"file": rel, "line": line, "snippet": " ".join(statement.split())[:180]})
     locations.sort(key=lambda item: (item["file"], item["line"], item["snippet"]))
     return {"unlabeled_sliders_count": len(locations), "unlabeled_sliders": locations}
+
+
+def audit_unlabeled_checkboxes(source_dir: Path, exclude_dirs: List[str] | None = None) -> Dict[str, Any]:
+    """Find empty-label checkbox calls without an accessibility label."""
+    locations: List[Dict[str, Any]] = []
+    checkbox_start = re.compile(
+        r'\b(?:[A-Za-z_]\w*\s*::\s*)?Checkbox\s*::\s*new\s*\('
+        r'|\b(?:[A-Za-z_]\w*\s*::\s*)?checkbox\s*\('
+    )
+    for rust_file in iter_rust_files(source_dir, exclude_dirs):
+        try:
+            cleaned = _clean_source(rust_file.read_text(encoding="utf-8", errors="ignore"))
+        except OSError:
+            continue
+        rel = rust_file.name if source_dir.is_file() else rust_file.relative_to(source_dir).as_posix()
+        for match in checkbox_start.finditer(cleaned):
+            open_idx = cleaned.find("(", match.start(), match.end())
+            call_end = _find_matching_paren(cleaned, open_idx)
+            if call_end == -1:
+                continue
+            args = cleaned[open_idx + 1:call_end]
+            parts: List[str] = []
+            depth = 0
+            in_str = False
+            last = 0
+            i = 0
+            while i < len(args):
+                ch = args[i]
+                if in_str:
+                    if ch == "\\" and i + 1 < len(args):
+                        i += 2
+                        continue
+                    if ch == '"':
+                        in_str = False
+                elif ch == '"':
+                    in_str = True
+                elif ch in "([{":
+                    depth += 1
+                elif ch in ")]}":
+                    depth -= 1
+                elif ch == "," and depth == 0:
+                    parts.append(args[last:i].strip())
+                    last = i + 1
+                i += 1
+            parts.append(args[last:].strip())
+            while parts and not parts[-1]:
+                parts.pop()
+            if not parts or parts[-1] not in {'""', 'r""', 'r#""#'}:
+                continue
+            statement_end = call_end + 1
+            while statement_end < len(cleaned):
+                ch = cleaned[statement_end]
+                if ch == "(":
+                    close = _find_matching_paren(cleaned, statement_end)
+                    if close == -1:
+                        statement_end = -1
+                        break
+                    statement_end = close + 1
+                    continue
+                if ch == "{":
+                    close = _matching_delimiter(cleaned, statement_end, "{", "}")
+                    if close == -1:
+                        statement_end = -1
+                        break
+                    statement_end = close + 1
+                    continue
+                if ch == ";":
+                    break
+                if ch == "}":
+                    statement_end -= 1
+                    break
+                statement_end += 1
+            if statement_end < 0:
+                continue
+            statement = cleaned[match.start():statement_end + (statement_end < len(cleaned))]
+            if ACCESSIBLE_MARKER_RE.search(statement):
+                continue
+            line_start = cleaned.rfind("\n", 0, match.start()) + 1
+            prior = cleaned[max(0, line_start - 1200):match.start()]
+            prior = prior[prior.rfind(";") + 1:]
+            bindings = list(BINDING_RE.finditer(prior))
+            var = bindings[-1].group(1) if bindings else None
+            follow_start = statement_end + (statement_end < len(cleaned))
+            if var and direct_response_label(bounded_scope(cleaned, follow_start, var), var):
+                continue
+            line = cleaned.count("\n", 0, match.start()) + 1
+            locations.append({"file": rel, "line": line, "snippet": " ".join(statement.split())[:180]})
+    locations.sort(key=lambda item: (item["file"], item["line"], item["snippet"]))
+    return {"unlabeled_checkboxes_count": len(locations), "unlabeled_checkboxes": locations}
 
 
 def _blank_preserving_newlines(text: str) -> str:
@@ -1029,6 +1131,12 @@ def render_markdown(report: Dict[str, Any]) -> str:
         for item in report.get("unlabeled_sliders", []):
             lines.append(f"  - `{item['file']}:{item['line']}` — {item['snippet']}")
         lines.append("")
+    if "unlabeled_checkboxes_count" in report:
+        lines += ["## Unlabeled Checkbox controls", "",
+                  f"- Unlabeled controls: {report.get('unlabeled_checkboxes_count', 0)}"]
+        for item in report.get("unlabeled_checkboxes", []):
+            lines.append(f"  - `{item['file']}:{item['line']}` — {item['snippet']}")
+        lines.append("")
     return "\n".join(lines)
 
 
@@ -1061,6 +1169,8 @@ def main(argv: List[str] | None = None) -> int:
     parser.add_argument("--fail-on-unlabeled-combos", action="store_true", help="With --audit-unlabeled-combos, exit 1 when unlabeled ComboBox controls are found.")
     parser.add_argument("--audit-unlabeled-sliders", action="store_true", help="Add egui Slider controls without visible text or accessible labels to the report.")
     parser.add_argument("--fail-on-unlabeled-sliders", action="store_true", help="With --audit-unlabeled-sliders, exit 1 when unlabeled Slider controls are found.")
+    parser.add_argument("--audit-unlabeled-checkboxes", action="store_true", help="Add empty-label checkbox calls without accessibility labels to the report.")
+    parser.add_argument("--fail-on-unlabeled-checkboxes", action="store_true", help="With --audit-unlabeled-checkboxes, exit 1 when unlabeled checkboxes are found.")
     parser.add_argument("--fail-on-placeholders", action="store_true", help="Exit 1 when placeholder notices are found (also enables the audit).")
     parser.add_argument("--audit-scroll-shrink", action="store_true", help="Audit vertical ScrollArea auto_shrink([false, true]) chains without min_scrolled_height.")
     parser.add_argument("--fail-on-scroll-shrink", action="store_true", help="With --audit-scroll-shrink, exit 1 when unbounded scroll shrink chains are found.")
@@ -1083,6 +1193,9 @@ def main(argv: List[str] | None = None) -> int:
         return 2
     if args.fail_on_unlabeled_sliders and not args.audit_unlabeled_sliders:
         print("error: --fail-on-unlabeled-sliders requires --audit-unlabeled-sliders", file=sys.stderr)
+        return 2
+    if args.fail_on_unlabeled_checkboxes and not args.audit_unlabeled_checkboxes:
+        print("error: --fail-on-unlabeled-checkboxes requires --audit-unlabeled-checkboxes", file=sys.stderr)
         return 2
 
     res = scan_ui_dir(Path(args.source_dir), include_controls=args.include_controls, exclude_dirs=args.exclude_dirs, include_egui=args.include_egui)
@@ -1130,6 +1243,8 @@ def main(argv: List[str] | None = None) -> int:
         report.update(audit_unlabeled_combos(src_root, args.exclude_dirs))
     if args.audit_unlabeled_sliders:
         report.update(audit_unlabeled_sliders(src_root, args.exclude_dirs))
+    if args.audit_unlabeled_checkboxes:
+        report.update(audit_unlabeled_checkboxes(src_root, args.exclude_dirs))
     if args.audit_scroll_shrink:
         report.update(audit_scroll_shrink(src_root, args.exclude_dirs))
     def _item_rows(want_button: bool) -> List[Dict[str, Any]]:
@@ -1294,6 +1409,10 @@ def main(argv: List[str] | None = None) -> int:
     if args.fail_on_unlabeled_sliders and report.get("unlabeled_sliders_count", 0) > 0:
         count = report["unlabeled_sliders_count"]
         print(f"unlabeled Slider controls found: {count}", file=sys.stderr)
+        return 1
+    if args.fail_on_unlabeled_checkboxes and report.get("unlabeled_checkboxes_count", 0) > 0:
+        count = report["unlabeled_checkboxes_count"]
+        print(f"unlabeled checkbox controls found: {count}", file=sys.stderr)
         return 1
     if args.fail_on_missing_dialog_dispatch and report.get("missing_dialog_dispatches_count", 0) > 0:
         print(f'missing dialog dispatch: {", ".join(report["missing_dialog_dispatches"])}', file=sys.stderr)
