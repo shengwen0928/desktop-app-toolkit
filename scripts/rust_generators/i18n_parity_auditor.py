@@ -121,11 +121,18 @@ def _call_args(text: str, start: int) -> tuple[list[tuple[int, str]], int]:
     return args, i
 
 
-def audit_hardcoded_ui_strings(ui_dir: Path, limit: int = 50) -> dict[str, Any]:
-    """Find non-ASCII string literals passed directly to UI widget calls (bypassing translation)."""
+def audit_hardcoded_ui_strings(
+    ui_dir: Path, limit: int = 50, file_filter: str | None = None
+) -> dict[str, Any]:
+    """Find non-ASCII string literals passed directly to UI widget calls (bypassing translation).
+
+    With `file_filter`, also lists every hit whose relative path contains the substring
+    (`hardcoded_ui_strings_filtered`); totals stay global.
+    """
     root = ui_dir.resolve(strict=True)
     count = 0
     samples: list[dict[str, Any]] = []
+    filtered: list[dict[str, Any]] = []
     per_file: dict[str, int] = {}
     direct_rx = re.compile(r'^\s*&?\s*"((?:[^"\\]|\\.)*)"\s*$', re.S)
     for rs in sorted(root.rglob("*.rs")):
@@ -148,16 +155,19 @@ def audit_hardcoded_ui_strings(ui_dir: Path, limit: int = 50) -> dict[str, Any]:
                 count += 1
                 key = f"{root.name}/{rel.as_posix()}"
                 per_file[key] = per_file.get(key, 0) + 1
-                if len(samples) < limit:
+                want_filtered = file_filter is not None and file_filter in rel.as_posix()
+                if len(samples) < limit or want_filtered:
                     quote = text.index('"', off)
-                    samples.append(
-                        {
-                            "file": f"{root.name}/{rel.as_posix()}",
-                            "line": text.count("\n", 0, quote) + 1,
-                            "text": lit,
-                        }
-                    )
-    return {
+                    entry = {
+                        "file": key,
+                        "line": text.count("\n", 0, quote) + 1,
+                        "text": lit,
+                    }
+                    if len(samples) < limit:
+                        samples.append(entry)
+                    if want_filtered:
+                        filtered.append({**entry, "widget": m.group(1)})
+    result = {
         "hardcoded_ui_strings_count": count,
         "hardcoded_ui_strings_sample": samples,
         "hardcoded_ui_strings_by_file": [
@@ -165,6 +175,12 @@ def audit_hardcoded_ui_strings(ui_dir: Path, limit: int = 50) -> dict[str, Any]:
         ],
         "hardcoded_ui_widget_calls": list(UI_WIDGET_CALLS),
     }
+    if file_filter is not None:
+        result["hardcoded_ui_strings_filtered"] = [
+            {k: e[k] for k in ("file", "line", "widget", "text")}
+            for e in sorted(filtered, key=lambda e: (e["file"], e["line"]))
+        ]
+    return result
 
 
 def find_duplicate_keys(tsv_path: Path, limit: int = 50) -> tuple[int, list[dict[str, Any]]]:
@@ -292,6 +308,13 @@ def main() -> int:
         "hardcoded UI string count exceeds this value (default: no gate).",
     )
     parser.add_argument(
+        "--hardcoded-file-filter",
+        metavar="SUBSTRING",
+        default=None,
+        help="With --audit-hardcoded-ui-strings: also emit hardcoded_ui_strings_filtered (all hits "
+        "whose relative path contains SUBSTRING); global totals are unchanged.",
+    )
+    parser.add_argument(
         "--markdown",
         type=Path,
         default=None,
@@ -303,6 +326,9 @@ def main() -> int:
             parser.error("--max-hardcoded-ui-strings must be >= 0")
         if not args.audit_hardcoded_ui_strings:
             parser.error("--max-hardcoded-ui-strings requires --audit-hardcoded-ui-strings")
+
+    if args.hardcoded_file_filter is not None and not args.audit_hardcoded_ui_strings:
+        parser.error("--hardcoded-file-filter requires --audit-hardcoded-ui-strings")
 
     label_regexes = args.label_regex or list(DEFAULT_LABEL_REGEXES)
     for pattern in label_regexes:
@@ -328,7 +354,11 @@ def main() -> int:
         menu_regex,
     )
     if args.audit_hardcoded_ui_strings:
-        report.update(audit_hardcoded_ui_strings((args.ui_src_dir or args.audit_ui_dir)))
+        report.update(
+            audit_hardcoded_ui_strings(
+                (args.ui_src_dir or args.audit_ui_dir), file_filter=args.hardcoded_file_filter
+            )
+        )
     args.output_report.parent.mkdir(parents=True, exist_ok=True)
     args.output_report.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     if args.markdown is not None:
@@ -344,7 +374,7 @@ def main() -> int:
                 md.append(f"| {cell} | {e['count']} |")
         args.markdown.parent.mkdir(parents=True, exist_ok=True)
         args.markdown.write_text("\n".join(md) + "\n", encoding="utf-8")
-    skip = ("missing_keys_sample", "missing_by_file", "missing_ui_keys", "missing_command_labels", "missing_command_labels_by_file", "duplicate_keys", "hardcoded_ui_strings_sample", "hardcoded_ui_strings_by_file")
+    skip = ("missing_keys_sample", "missing_by_file", "missing_ui_keys", "missing_command_labels", "missing_command_labels_by_file", "duplicate_keys", "hardcoded_ui_strings_sample", "hardcoded_ui_strings_by_file", "hardcoded_ui_strings_filtered")
     print(json.dumps({k: v for k, v in report.items() if k not in skip}, indent=2, ensure_ascii=False))
     if args.fail_on_duplicates and report.get("duplicate_keys_count", 0) > 0:
         print(f"duplicate keys found: {report['duplicate_keys_count']}", file=sys.stderr)
