@@ -409,9 +409,10 @@ def main() -> int:
         finally:
             capture_mismatches = _print_capture_mismatches(capture_manifest)
         if args.a11y_from_live_capture:
+            a11y_batch_json = rep / f"{pre}a11y_batch.json"
             _run_step(toolkit_py, "a11y-tree-auditor", [
                 "--capture-manifest", str(capture_manifest),
-                "--out-json", str(rep / f"{pre}a11y_batch.json"),
+                "--out-json", str(a11y_batch_json),
                 "--out-md", str(rep / f"{pre}a11y_batch.md"),
             ])
 
@@ -419,6 +420,8 @@ def main() -> int:
         _run_codegen_steps(toolkit_py, args, rep)
 
     dash_args: list[str] = ["--app-name", args.app_name]
+    if args.a11y_from_live_capture and args.a11y_input_json is None:
+        dash_args += ["--a11y-report", str(a11y_batch_json)]
     if args.icon_target_dir is not None and args.icon_unpacked_dir is not None:
         icon_report = rep / "icon_parity_audit.json"
         icon_args = [
