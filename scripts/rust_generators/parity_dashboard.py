@@ -1344,6 +1344,7 @@ def build_dashboard(
     sections: Dict[str, Any] = {}
     regressions: List[str] = []
     control_style: Optional[Dict[str, Any]] = None
+    dialog_placeholders: Optional[Dict[str, Any]] = None
     if corpus_report is not None:
         d = _load_json_object(corpus_report, "corpus")
         sections["real_corpus"] = _extract_corpus(d)
@@ -1359,6 +1360,18 @@ def build_dashboard(
     if dialog_report is not None:
         d = _load_json_object(dialog_report, "dialog")
         sections["dialog_bindings"] = _extract_dialogs(d)
+        placeholder_audit = d.get("placeholder_audit")
+        if isinstance(placeholder_audit, dict):
+            count = placeholder_audit.get("count")
+            by_file = placeholder_audit.get("by_file")
+            if _is_count(count) and isinstance(by_file, dict):
+                dialog_placeholders = {
+                    "count": count,
+                    "by_file": {
+                        str(file): value for file, value in by_file.items()
+                        if _is_count(value)
+                    },
+                }
         regressions.extend(_collect_regressions(d, "dialog_bindings"))
         control_style = _extract_control_style(d) or control_style
     if full_ui_dialog_report is not None:
@@ -1425,7 +1438,16 @@ def build_dashboard(
             out["visual_interior_parity"] = interior
     if control_style is not None:
         out["control_style_consistency"] = control_style
+    if dialog_placeholders is not None:
+        out["dialog_placeholders"] = dialog_placeholders
     gate_checklist = _build_gate_checklist(sections, control_style)
+    if dialog_placeholders is not None:
+        n = dialog_placeholders["count"]
+        gate_checklist.append({
+            "gate": "UI placeholder notices 0",
+            "status": "PASS" if n == 0 else "GAP",
+            "detail": f"count={n}",
+        })
     if gate_checklist:
         out["gate_checklist"] = gate_checklist
         out["gate_pass_count"] = sum(1 for g in gate_checklist if g["status"] == "PASS")
@@ -2170,6 +2192,17 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
                     for _, nm, d in drift[:3]
                 )
             )
+    dialog_placeholders = dashboard.get("dialog_placeholders")
+    if isinstance(dialog_placeholders, dict):
+        by_file = dialog_placeholders.get("by_file")
+        files = sorted(str(file) for file, count in by_file.items() if _is_count(count)) if isinstance(by_file, dict) else []
+        file_summary = ", ".join(f"`{_escape_md_cell(file)}`" for file in files[:5])
+        if len(files) > 5:
+            file_summary += f", +{len(files) - 5} more"
+        action_lines.append(
+            f"- **Unfinished UI Placeholders**: {dialog_placeholders['count']}"
+            + (f" ({file_summary})" if file_summary else "")
+        )
     if action_lines:
         lines.extend(["", "## Action Plan", ""] + action_lines)
     vp_b = sec.get("visual_parity")
