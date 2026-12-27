@@ -368,8 +368,7 @@ def audit_unlabeled_drag_values(source_dir: Path, exclude_dirs: List[str] | None
             statement = cleaned[match.start():end + (end < len(cleaned))]
             if ACCESSIBLE_MARKER_RE.search(statement):
                 continue
-            line_start = cleaned.rfind("\n", 0, match.start()) + 1
-            prior = cleaned[max(0, line_start - 1200):match.start()]
+            prior = cleaned[max(0, match.start() - 1200):match.start()]
             prior = prior[prior.rfind(";") + 1:]
             bindings = list(BINDING_RE.finditer(prior))
             var = bindings[-1].group(1) if bindings else None
@@ -385,6 +384,57 @@ def audit_unlabeled_drag_values(source_dir: Path, exclude_dirs: List[str] | None
             locations.append({"file": rel, "line": line, "snippet": " ".join(statement.split())[:180]})
     locations.sort(key=lambda item: (item["file"], item["line"], item["snippet"]))
     return {"unlabeled_drag_values_count": len(locations), "unlabeled_drag_values": locations}
+
+
+def audit_unlabeled_sliders(source_dir: Path, exclude_dirs: List[str] | None = None) -> Dict[str, Any]:
+    """Find egui Slider builders without visible text or accessibility labels."""
+    locations: List[Dict[str, Any]] = []
+    slider_start = re.compile(r'\bSlider\s*::\s*new\s*\(')
+    text_call = re.compile(r'\.\s*text\s*\(')
+    for rust_file in iter_rust_files(source_dir, exclude_dirs):
+        try:
+            cleaned = _clean_source(rust_file.read_text(encoding="utf-8", errors="ignore"))
+        except OSError:
+            continue
+        rel = rust_file.name if source_dir.is_file() else rust_file.relative_to(source_dir).as_posix()
+        for match in slider_start.finditer(cleaned):
+            open_idx = cleaned.find("(", match.start(), match.end())
+            call_end = _find_matching_paren(cleaned, open_idx)
+            if call_end == -1:
+                continue
+            statement_end = _combo_statement_end(cleaned, call_end)
+            if statement_end == -1:
+                continue
+            statement = cleaned[match.start():statement_end + 1]
+            text_labeled = False
+            for text_match in text_call.finditer(statement):
+                text_open = statement.find("(", text_match.start(), text_match.end())
+                text_close = _find_matching_paren(statement, text_open)
+                if text_close == -1:
+                    continue
+                argument = statement[text_open + 1:text_close].strip()
+                if argument and argument not in {'""', "''"}:
+                    text_labeled = True
+                    break
+            if text_labeled or ACCESSIBLE_MARKER_RE.search(statement):
+                continue
+            line_start = cleaned.rfind("\n", 0, match.start()) + 1
+            prior = cleaned[max(0, line_start - 1200):match.start()]
+            prior = prior[prior.rfind(";") + 1:]
+            bindings = list(BINDING_RE.finditer(prior))
+            var = bindings[-1].group(1) if bindings else None
+            labeled = False
+            if var:
+                follow_start = statement_end + 1
+                labeled = direct_response_label(bounded_scope(cleaned, follow_start, var), var)
+                if not labeled:
+                    labeled = single_statement_builder_label(cleaned, match.start(), var)
+            if labeled:
+                continue
+            line = cleaned.count("\n", 0, match.start()) + 1
+            locations.append({"file": rel, "line": line, "snippet": " ".join(statement.split())[:180]})
+    locations.sort(key=lambda item: (item["file"], item["line"], item["snippet"]))
+    return {"unlabeled_sliders_count": len(locations), "unlabeled_sliders": locations}
 
 
 def _blank_preserving_newlines(text: str) -> str:
@@ -934,6 +984,12 @@ def render_markdown(report: Dict[str, Any]) -> str:
         for item in report.get("unlabeled_combos", []):
             lines.append(f"  - `{item['file']}:{item['line']}` — {item['snippet']}")
         lines.append("")
+    if "unlabeled_sliders_count" in report:
+        lines += ["## Unlabeled Slider controls", "",
+                  f"- Unlabeled controls: {report.get('unlabeled_sliders_count', 0)}"]
+        for item in report.get("unlabeled_sliders", []):
+            lines.append(f"  - `{item['file']}:{item['line']}` — {item['snippet']}")
+        lines.append("")
     return "\n".join(lines)
 
 
@@ -964,6 +1020,8 @@ def main(argv: List[str] | None = None) -> int:
     parser.add_argument("--fail-on-unlabeled-drag-values", action="store_true", help="With --audit-unlabeled-drag-values, exit 1 when unlabeled DragValue controls are found.")
     parser.add_argument("--audit-unlabeled-combos", action="store_true", help="Add ComboBox controls without accessible labels to the report.")
     parser.add_argument("--fail-on-unlabeled-combos", action="store_true", help="With --audit-unlabeled-combos, exit 1 when unlabeled ComboBox controls are found.")
+    parser.add_argument("--audit-unlabeled-sliders", action="store_true", help="Add egui Slider controls without visible text or accessible labels to the report.")
+    parser.add_argument("--fail-on-unlabeled-sliders", action="store_true", help="With --audit-unlabeled-sliders, exit 1 when unlabeled Slider controls are found.")
     parser.add_argument("--fail-on-placeholders", action="store_true", help="Exit 1 when placeholder notices are found (also enables the audit).")
     parser.add_argument("--audit-scroll-shrink", action="store_true", help="Audit vertical ScrollArea auto_shrink([false, true]) chains without min_scrolled_height.")
     parser.add_argument("--fail-on-scroll-shrink", action="store_true", help="With --audit-scroll-shrink, exit 1 when unbounded scroll shrink chains are found.")
@@ -983,6 +1041,9 @@ def main(argv: List[str] | None = None) -> int:
         return 2
     if args.fail_on_unlabeled_combos and not args.audit_unlabeled_combos:
         print("error: --fail-on-unlabeled-combos requires --audit-unlabeled-combos", file=sys.stderr)
+        return 2
+    if args.fail_on_unlabeled_sliders and not args.audit_unlabeled_sliders:
+        print("error: --fail-on-unlabeled-sliders requires --audit-unlabeled-sliders", file=sys.stderr)
         return 2
 
     res = scan_ui_dir(Path(args.source_dir), include_controls=args.include_controls, exclude_dirs=args.exclude_dirs, include_egui=args.include_egui)
@@ -1028,6 +1089,8 @@ def main(argv: List[str] | None = None) -> int:
         report.update(audit_unlabeled_drag_values(src_root, args.exclude_dirs))
     if args.audit_unlabeled_combos:
         report.update(audit_unlabeled_combos(src_root, args.exclude_dirs))
+    if args.audit_unlabeled_sliders:
+        report.update(audit_unlabeled_sliders(src_root, args.exclude_dirs))
     if args.audit_scroll_shrink:
         report.update(audit_scroll_shrink(src_root, args.exclude_dirs))
     def _item_rows(want_button: bool) -> List[Dict[str, Any]]:
@@ -1188,6 +1251,10 @@ def main(argv: List[str] | None = None) -> int:
     if args.fail_on_unlabeled_combos and report.get("unlabeled_combos_count", 0) > 0:
         count = report["unlabeled_combos_count"]
         print(f"unlabeled ComboBox controls found: {count}", file=sys.stderr)
+        return 1
+    if args.fail_on_unlabeled_sliders and report.get("unlabeled_sliders_count", 0) > 0:
+        count = report["unlabeled_sliders_count"]
+        print(f"unlabeled Slider controls found: {count}", file=sys.stderr)
         return 1
     if args.fail_on_missing_dialog_dispatch and report.get("missing_dialog_dispatches_count", 0) > 0:
         print(f'missing dialog dispatch: {", ".join(report["missing_dialog_dispatches"])}', file=sys.stderr)
