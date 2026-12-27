@@ -156,6 +156,16 @@ def window_state(hwnd: int) -> Dict[str, Any]:
             "restored": bool(alive and not minimized and not maximized)}
 
 
+def _restore_done(before: Dict[str, Any], state: Dict[str, Any]) -> bool:
+    """SC_RESTORE un-minimizes to the previous show state, which for a maximized window is
+    maximized (standard Win32); a maximized window restores to the normal size."""
+    if not state.get("exists"):
+        return False
+    if before.get("minimized"):
+        return not state.get("minimized")
+    return bool(state.get("restored"))
+
+
 def window_chrome_action(pid: int, op: str, hwnd: Optional[int] = None) -> Dict[str, Any]:
     """Post a WM_SYSCOMMAND (minimize/maximize/restore/close) to a window of `pid`.
 
@@ -198,12 +208,17 @@ def window_chrome_action(pid: int, op: str, hwnd: Optional[int] = None) -> Dict[
             state = window_state(hwnd)
             if (want and state.get(want)) or (op == "close" and not state["exists"]):
                 break
+            if op == "restore" and _restore_done(res["before"], state):
+                break
             if time.time() >= deadline:
                 break
             time.sleep(0.1)
         res["after"] = state
         res["ok"] = True
-        res["effective"] = bool(state.get(want)) if want else not state["exists"]
+        if op == "restore":
+            res["effective"] = _restore_done(res["before"], state)
+        else:
+            res["effective"] = bool(state.get(want)) if want else not state["exists"]
     except Exception as e:  # noqa: BLE001
         res["error"] = f"{type(e).__name__}: {e}"
     return res
