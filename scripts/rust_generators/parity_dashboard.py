@@ -1569,7 +1569,10 @@ def _build_gate_checklist(sections: Dict[str, Any], control_style: Optional[Dict
         if pct is None and isinstance(vp.get("resolution_matched"), bool):
             pct = 100.0 if vp["resolution_matched"] else 0.0
         if pct is not None:
-            add("Visual exact resolution match 100%", pct >= 100.0, f"match={pct:.1f}%")
+            matched, compared = vp.get("size_matched_count"), vp.get("screen_count")
+            counts = (f" ({matched}/{compared} matched)"
+                      if _is_count(matched) and _is_count(compared) else "")
+            add("Visual exact resolution match 100%", pct >= 100.0, f"match={pct:.1f}%{counts}")
         pk, pn = vp.get("primary_buttons_aligned_count"), vp.get("primary_buttons_total_count")
         if not (_is_count(pk) and _is_count(pn) and pn > 0 and pk <= pn):
             pk, pn = _primary_button_alignment_counts(vp.get("screens"))

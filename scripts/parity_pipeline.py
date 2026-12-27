@@ -330,6 +330,8 @@ def main() -> int:
                      help="Forward --probe-accent-rect to every visual-parity-auditor run (capture-manifest, batch-manifest, pairs-json, single PNG pair); adds primary_button_probe (accent-colour button rect delta_xywh).")
     six.add_argument("--visual-probe-layout-boxes", action="store_true", default=False,
                      help="Forward --probe-layout-boxes to every visual-parity-auditor run (capture-manifest, batch-manifest, pairs-json, single PNG pair); adds layout_box_probes.")
+    six.add_argument("--visual-fail-on-resolution-mismatch", action="store_true", default=False,
+                     help="Forward --fail-on-resolution-mismatch to visual-parity-auditor.")
     six.add_argument("--visual-inner-inset-px", type=int, default=0,
                      help="When > 0, forward --inner-inset-px N to visual-parity-auditor (capture-manifest / batch-manifest modes): adds interior-inset parity beside full-frame.")
     six.add_argument("--visual-baseline-report", type=Path, default=None,
@@ -619,6 +621,8 @@ def main() -> int:
         align_args = align_args + ["--probe-accent-rect"]
     if args.visual_probe_layout_boxes:
         align_args = align_args + ["--probe-layout-boxes"]
+    if args.visual_fail_on_resolution_mismatch:
+        align_args = align_args + ["--fail-on-resolution-mismatch"]
 
     if args.visual_inner_inset_px < 0:
         parser.error("--visual-inner-inset-px must be >= 0")
