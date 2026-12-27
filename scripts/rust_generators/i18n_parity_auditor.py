@@ -320,6 +320,12 @@ def main() -> int:
         default=None,
         help="Optional Markdown summary path; lists top files with hardcoded UI strings when present.",
     )
+    parser.add_argument(
+        "--min-coverage-pct",
+        type=float,
+        default=None,
+        help="Exit 2 (after writing the report) when coverage_pct is below this value (default: no gate).",
+    )
     args = parser.parse_args()
     if args.max_hardcoded_ui_strings is not None:
         if args.max_hardcoded_ui_strings < 0:
@@ -379,6 +385,14 @@ def main() -> int:
     if args.fail_on_duplicates and report.get("duplicate_keys_count", 0) > 0:
         print(f"duplicate keys found: {report['duplicate_keys_count']}", file=sys.stderr)
         return 1
+    if args.min_coverage_pct is not None:
+        cov = report.get("coverage_pct", 100.0)
+        if cov < args.min_coverage_pct:
+            print(
+                f"i18n coverage {cov}% is below min {args.min_coverage_pct}%",
+                file=sys.stderr,
+            )
+            return 2
     limit = args.max_hardcoded_ui_strings
     if args.audit_hardcoded_ui_strings and limit is not None:
         count = report.get("hardcoded_ui_strings_count", 0)

@@ -228,6 +228,8 @@ def main() -> int:
                      help="Forward --audit-hardcoded-ui-strings to i18n_parity_auditor (counts UI literals bypassing translation).")
     six.add_argument("--i18n-max-hardcoded-ui-strings", type=int, default=None,
                      help="Regression gate: with --i18n-audit-hardcoded-ui-strings, fail the i18n step (exit 2) when the hardcoded UI string count exceeds this.")
+    six.add_argument("--i18n-min-coverage-pct", type=float, default=None,
+                     help="Regression gate: fail the i18n step (exit 2) when i18n coverage_pct is below this.")
     six.add_argument("--i18n-report", type=Path, default=None,
                      help="7th dimension: pre-built i18n JSON report; skips running asset-i18n-sync.")
     six.add_argument("--full-ui-dialog-dir", type=Path, default=None,
@@ -422,7 +424,8 @@ def main() -> int:
         i18n_report = rep / f"{pre}i18n.json"
         extra_dirs = [d.strip() for raw in (args.i18n_extra_source_dirs or [])
                       for d in raw.split(",") if d.strip()]
-        if extra_dirs or args.i18n_fail_on_duplicates or args.i18n_audit_hardcoded_ui_strings:
+        if extra_dirs or args.i18n_fail_on_duplicates or args.i18n_audit_hardcoded_ui_strings \
+                or args.i18n_min_coverage_pct is not None:
             # Wave 120: backend command labels + duplicate-key check via i18n_parity_auditor.
             auditor = Path(__file__).resolve().parent / "rust_generators" / "i18n_parity_auditor.py"
             cmd = [sys.executable, str(auditor),
@@ -434,6 +437,8 @@ def main() -> int:
                 cmd += ["--extra-source-dirs", str(Path(d).resolve(strict=True))]
             if args.i18n_fail_on_duplicates:
                 cmd.append("--fail-on-duplicates")
+            if args.i18n_min_coverage_pct is not None:
+                cmd += ["--min-coverage-pct", str(args.i18n_min_coverage_pct)]
             if args.i18n_audit_hardcoded_ui_strings:
                 cmd.append("--audit-hardcoded-ui-strings")
                 if args.i18n_max_hardcoded_ui_strings is not None:
