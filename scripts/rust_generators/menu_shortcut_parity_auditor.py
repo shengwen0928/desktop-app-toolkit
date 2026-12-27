@@ -513,7 +513,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--sysvar-report", default="", help="Optional sysvar audit JSON report.")
     p.add_argument("--accelerator-xml", default="", help="Optional reference AcceleratorRoot.cui XML.")
     p.add_argument("--output-json", required=True)
-    p.add_argument("--output-md", default="")
+    p.add_argument("--output-md", "--markdown", dest="output_md", default=None, metavar="PATH",
+                   help="Optional Markdown summary path (resolved/unresolved commands, shortcut conflicts, no-op placeholders).")
     p.add_argument("--sample-limit", type=int, default=50)
     p.add_argument("--fail-on-unresolved", action="store_true", help="Exit 1 when any menu command is unresolved.")
     a = p.parse_args(argv)

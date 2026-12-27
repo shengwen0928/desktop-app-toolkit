@@ -548,7 +548,8 @@ def main() -> int:
         menu_args = (
             ["--menu-files"] + [str(x.resolve(strict=True)) for x in args.menu_files]
             + ["--engine-cmd-dir", str(engine_dir.resolve(strict=True)),
-               "--output-json", str(menu_report)]
+               "--output-json", str(menu_report),
+               "--markdown", str(rep / f"{pre}menu_parity.md")]
         )
         if args.accelerator_xml is not None:
             menu_args += ["--accelerator-xml", str(args.accelerator_xml.resolve(strict=True))]
