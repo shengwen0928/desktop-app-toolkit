@@ -263,25 +263,28 @@ def batch_markdown(rep: Dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def load_capture_screens(path: Path) -> List[Dict[str, Any]]:
+def load_capture_screens(path: Path) -> Tuple[List[Dict[str, Any]], List[str]]:
     """Collect existing accessibility captures from a live UI capture manifest."""
     data = json.loads(path.read_text(encoding="utf-8-sig"))
     steps = data.get("steps") if isinstance(data, dict) else None
     if not isinstance(steps, list):
         raise ValueError("capture manifest needs a 'steps' list")
     screens = []
+    missing = []
     for step in steps:
         if not isinstance(step, dict) or not step.get("out_a11y_json"):
             continue
         src = Path(step["out_a11y_json"])
         if not src.is_file():
+            name = str(step.get("name") or f"screen{len(screens) + len(missing) + 1}")
+            missing.append(f"{name}: accessibility capture file not found: {src}")
             continue
         screens.append({"name": str(step.get("name") or f"screen{len(screens) + 1}"),
                         "input": src.name, "path": src})
-    return screens
+    return screens, missing
 
 
-def audit_capture_manifest(screens: List[Dict[str, Any]]) -> Dict[str, Any]:
+def audit_capture_manifest(screens: List[Dict[str, Any]], missing: Optional[List[str]] = None) -> Dict[str, Any]:
     per_screen = []
     for screen in screens:
         elements = find_elements(json.loads(screen["path"].read_text(encoding="utf-8-sig")))
@@ -289,13 +292,16 @@ def audit_capture_manifest(screens: List[Dict[str, Any]]) -> Dict[str, Any]:
         rep["name"] = screen["name"]
         rep["input"] = screen["input"]
         per_screen.append(rep)
-    return {
+    report = {
         "mode": "capture_manifest",
         "screens_audited": len(per_screen),
         "total_elements": sum(r["summary"]["total_elements"] for r in per_screen),
         "total_issues": sum(r["summary"]["unlabeled_interactive"] for r in per_screen),
         "screens": per_screen,
     }
+    if missing:
+        report["missing_a11y_files"] = missing
+    return report
 
 
 def capture_manifest_markdown(rep: Dict[str, Any]) -> str:
@@ -330,7 +336,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(f"error: capture manifest not found: {man}", file=sys.stderr)
             return 2
         try:
-            rep = audit_capture_manifest(load_capture_screens(man))
+            screens, missing = load_capture_screens(man)
+            rep = audit_capture_manifest(screens, missing)
         except (json.JSONDecodeError, ValueError, OSError) as e:
             print(f"error: {e}", file=sys.stderr)
             return 2

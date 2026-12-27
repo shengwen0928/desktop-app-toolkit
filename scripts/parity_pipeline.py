@@ -357,6 +357,8 @@ def main() -> int:
                      help="Forward --inherit-from-baseline to parity-dashboard (needs --baseline-dashboard): dimensions not refreshed this run inherit the baseline's report paths.")
     six.add_argument("--live-capture-plan", type=Path, default=None,
                      help="live-ui-capture plan JSON; run FIRST (before visual/a11y auditors), writing <reports-dir>/<prefix>_live_capture_manifest.json.")
+    six.add_argument("--a11y-from-live-capture", action="store_true", default=False,
+                     help="Run a11y-tree-auditor on the live capture manifest immediately after capture (needs --live-capture-plan).")
     six.add_argument("--capture-fail-on-size-mismatch", action="store_true",
                      help="Forward --fail-on-size-mismatch to live-ui-capture (needs --live-capture-plan): the capture step exits 2 when any step has size_match false; mismatches are still printed.")
     six.add_argument("--live-fail-on-overflow", action="store_true",
@@ -366,6 +368,8 @@ def main() -> int:
         parser.error("--capture-fail-on-size-mismatch requires --live-capture-plan")
     if args.live_fail_on_overflow and args.live_capture_plan is None:
         parser.error("--live-fail-on-overflow requires --live-capture-plan")
+    if args.a11y_from_live_capture and args.live_capture_plan is None:
+        parser.error("--a11y-from-live-capture requires --live-capture-plan")
     if args.fail_on_regression and args.baseline_dashboard is None:
         parser.error("--fail-on-regression requires --baseline-dashboard")
     if args.inherit_from_baseline and args.baseline_dashboard is None:
@@ -404,6 +408,12 @@ def main() -> int:
             _run_step(toolkit_py, "live-ui-capture", capture_args)
         finally:
             capture_mismatches = _print_capture_mismatches(capture_manifest)
+        if args.a11y_from_live_capture:
+            _run_step(toolkit_py, "a11y-tree-auditor", [
+                "--capture-manifest", str(capture_manifest),
+                "--out-json", str(rep / f"{pre}a11y_batch.json"),
+                "--out-md", str(rep / f"{pre}a11y_batch.md"),
+            ])
 
     if run_codegen:
         _run_codegen_steps(toolkit_py, args, rep)
