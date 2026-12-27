@@ -1981,3 +1981,9 @@ Wave 263：`i18n_parity_auditor.py --audit-cmd-labels-dir DIR` 遞迴檢查 Rust
 - Python 端寫入 `"<seq>\t" + prefix + command + "\n"`（每行帶單調遞增整數 seq，worker 回 `<seq>\tOK` 或 `<seq>\tERR:<msg>`，`read_status()` 忽略 seq 不符的過時回覆）後立即返回（非阻塞），輪詢對話框、截圖、關閉（解除 `SendCommand` 阻塞），再經讀取執行緒＋佇列以 3 秒逾時讀回一行狀態，絕不永久阻塞；逾時或 worker 意外結束時標記 dirty，下一步乾淨重啟；`main()` 的 `finally` 關閉 stdin 並 terminate／wait。結果新增 `com_status`。
 - 新增 `--com-prefix TEXT`（預設空；支援反斜線跳脫，如 `\x03\x03` 先取消待處理指令）與 `--post-close-ms MS`（預設 500）：關閉對話框後暫停並再執行一次 `close_new_windows`，清掉遲到的子彈窗。
 - commands JSON 新增選填 `expected_title_regex`：新偵測到的對話框標題若不符合 `re.search(regex, title, re.I)` 則關閉並忽略（記入 `ignored_titles`），不會錯記在下一個步驟的鍵名下。全程不含任何特定應用程式字串。
+
+## Wave 284
+
+- `interactive_click_parity_auditor.py` 的 `run_case()` 在記錄 `baseline` 與觸發前先做「乾淨起點重置」：呼叫 `self.rpc(close_cmd)`（預設 `ui.dialog.close`，可由案例 `close_command` 覆寫）與 `self.rpc("cmdline.key", {"key": "escape"})`（目標應用未實作時忽略錯誤），再 sleep 0.1 秒，避免前一案例殘留的對話框或指令提示污染後續案例。
+- `trigger()` 回傳 `ok` 為真、但 `result` 是帶 `error` 的 dict 時，立即記錄 `trigger returned error: <error>`，不再等到誤導性的 timeout。
+- spec 案例支援 `skip_reason`（例如會阻塞 GUI 執行緒的 OS 原生檔案選擇器 `rfd`）：該案例標記 `skipped: true`、`ok: true` 並保留 `skip_reason`；報告新增 `skipped_cases`（`passed_cases` 與 `failed_cases` 皆不含跳過者，`pass_rate_pct` 以非跳過案例為分母），Markdown 報告也列出，跳過不會讓 `--fail-on-mismatch` 失敗。

@@ -415,7 +415,19 @@ class Auditor:
                                "ok": False, "failures": []}
         fails: List[str] = rec["failures"]
         t0 = time.time()
+        if case.get("skip_reason"):
+            rec.update({"skipped": True, "ok": True, "skip_reason": case["skip_reason"]})
+            return rec
         try:
+            # Wave 284: clean-slate reset so a leftover dialog/command prompt from the
+            # previous case cannot poison this one. Errors are ignored (method may be absent).
+            for method, params in ((case.get("close_command", DEFAULT_CLOSE), {}),
+                                   ("cmdline.key", {"key": "escape"})):
+                try:
+                    self.rpc(method, params)
+                except Exception:  # noqa: BLE001
+                    pass
+            time.sleep(0.1)
             base_els = self.elements()
             if base_els is None:
                 fails.append("a11y query failed before trigger")
@@ -426,6 +438,10 @@ class Auditor:
             reply = self.trigger(case)
             if not reply.get("ok"):
                 fails.append(f"trigger failed: {reply.get('error')}")
+                return rec
+            res = reply.get("result")
+            if isinstance(res, dict) and res.get("error"):
+                fails.append(f"trigger returned error: {res['error']}")
                 return rec
             new, opened = self.wait_for(baseline, True)
             rec["opened"] = opened
@@ -710,6 +726,7 @@ def render_markdown(report: Dict[str, Any]) -> str:
         "",
         f"- total_cases: {report['total_cases']}",
         f"- passed_cases: {report['passed_cases']}",
+        f"- skipped_cases: {report.get('skipped_cases', 0)}",
         f"- failed_cases: {report['failed_cases']}",
         f"- pass_rate_pct: {report['pass_rate_pct']}",
         "",
@@ -726,7 +743,8 @@ def render_markdown(report: Dict[str, Any]) -> str:
             len(r.get("unlabeled_buttons") or []),
             len(r.get("clipped_widgets") or []),
             r.get("closed", "-"),
-            "PASS" if r.get("ok") else "FAIL: " + "; ".join(r.get("failures", [])).replace("|", "/"),
+            "SKIP: " + str(r.get("skip_reason") or "").replace("|", "/") if r.get("skipped")
+            else ("PASS" if r.get("ok") else "FAIL: " + "; ".join(r.get("failures", [])).replace("|", "/")),
         ))
     return "\n".join(lines) + "\n"
 
@@ -1116,13 +1134,15 @@ def main(argv: Optional[List[str]] = None) -> int:
             "shots": shots,
             "screen_inventory": [{"name": s["name"], "out_png": s["path"]} for s in shots]})
 
-    passed = sum(1 for r in results if r["ok"])
+    skipped = sum(1 for r in results if r.get("skipped"))
+    passed = sum(1 for r in results if r["ok"] and not r.get("skipped"))
     total = len(results)
     report = {
         "total_cases": total,
         "passed_cases": passed,
-        "failed_cases": total - passed,
-        "pass_rate_pct": round(100.0 * passed / total, 2) if total else 0.0,
+        "skipped_cases": skipped,
+        "failed_cases": total - passed - skipped,
+        "pass_rate_pct": round(100.0 * passed / (total - skipped), 2) if total - skipped else 0.0,
         "results": results,
     }
     write_json(args.output_json, report)
@@ -1134,8 +1154,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         wo = Path(args.emit_fix_workorders_md)
         wo.parent.mkdir(parents=True, exist_ok=True)
         wo.write_text(render_fix_workorders(report, args.size_tol_px), encoding="utf-8")
-    print(json.dumps({k: report[k] for k in ("total_cases", "passed_cases", "failed_cases",
-                                             "pass_rate_pct")}, indent=2))
+    print(json.dumps({k: report[k] for k in ("total_cases", "passed_cases", "skipped_cases",
+                                             "failed_cases", "pass_rate_pct")}, indent=2))
     if args.fail_on_mismatch and report["failed_cases"]:
         for r in results:
             if not r["ok"]:
