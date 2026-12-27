@@ -210,6 +210,41 @@ def _clean_source(raw: str) -> str:
     return _strip_cfg_test_blocks(_strip_rust_comments(raw))
 
 
+def audit_scroll_shrink(source_dir: Path, exclude_dirs: List[str] | None = None) -> Dict[str, Any]:
+    """Find vertical scroll areas that shrink without a minimum scrolled height."""
+    locations: List[Dict[str, Any]] = []
+    if not source_dir.exists():
+        return {"unbounded_scroll_shrink_count": 0, "unbounded_scroll_shrink": locations}
+    scroll_start = re.compile(r'\bScrollArea\s*::\s*vertical\s*\(\s*\)')
+    for rust_file in iter_rust_files(source_dir, exclude_dirs):
+        try:
+            cleaned = _clean_source(rust_file.read_text(encoding="utf-8", errors="ignore"))
+        except OSError:
+            continue
+        rel = rust_file.name if source_dir.is_file() else rust_file.relative_to(source_dir).as_posix()
+        for match in scroll_start.finditer(cleaned):
+            # Bound the chain at the first `.show(` or statement terminator so nearby
+            # scroll areas cannot satisfy one another's checks.
+            show = re.search(r'\.\s*show\s*\(', cleaned[match.end():])
+            if not show:
+                continue
+            end = match.end() + show.end()
+            chain = cleaned[match.start():end]
+            if not re.search(r'\.\s*auto_shrink\s*\(\s*\[\s*false\s*,\s*true\s*\]\s*\)', chain):
+                continue
+            if re.search(r'\.\s*min_scrolled_height\s*\(', chain):
+                continue
+            line = cleaned.count("\n", 0, match.start()) + 1
+            line_start = cleaned.rfind("\n", 0, match.start()) + 1
+            line_end = cleaned.find("\n", end)
+            if line_end == -1:
+                line_end = len(cleaned)
+            snippet = " ".join(cleaned[line_start:line_end].split())[:180]
+            locations.append({"file": rel, "line": line, "snippet": snippet})
+    locations.sort(key=lambda item: (item["file"], item["line"], item["snippet"]))
+    return {"unbounded_scroll_shrink_count": len(locations), "unbounded_scroll_shrink": locations}
+
+
 # ---- Standard `egui::Ui` control auditing (opt-in via --include-egui) ----
 EGUI_CALL_RE = re.compile(
     r'\b([A-Za-z_][A-Za-z0-9_]*)\s*\.\s*'
@@ -661,10 +696,15 @@ def main(argv: List[str] | None = None) -> int:
     parser.add_argument("--markdown", default=None, help="Optional Markdown summary output path (unwired counts, control style consistency, menu dispatch status).")
     parser.add_argument("--audit-placeholders", action="store_true", help="Add unfinished UI string-literal notices to the report.")
     parser.add_argument("--fail-on-placeholders", action="store_true", help="Exit 1 when placeholder notices are found (also enables the audit).")
+    parser.add_argument("--audit-scroll-shrink", action="store_true", help="Audit vertical ScrollArea auto_shrink([false, true]) chains without min_scrolled_height.")
+    parser.add_argument("--fail-on-scroll-shrink", action="store_true", help="With --audit-scroll-shrink, exit 1 when unbounded scroll shrink chains are found.")
     args = parser.parse_args(argv)
 
     if args.fail_on_regression and not args.baseline:
         print("error: --fail-on-regression requires --baseline", file=sys.stderr)
+        return 2
+    if args.fail_on_scroll_shrink and not args.audit_scroll_shrink:
+        print("error: --fail-on-scroll-shrink requires --audit-scroll-shrink", file=sys.stderr)
         return 2
 
     res = scan_ui_dir(Path(args.source_dir), include_controls=args.include_controls, exclude_dirs=args.exclude_dirs, include_egui=args.include_egui)
@@ -704,6 +744,8 @@ def main(argv: List[str] | None = None) -> int:
     }
     if args.audit_placeholders or args.fail_on_placeholders:
         report["placeholder_audit"] = audit_placeholders(src_root, args.exclude_dirs)
+    if args.audit_scroll_shrink:
+        report.update(audit_scroll_shrink(src_root, args.exclude_dirs))
     def _item_rows(want_button: bool) -> List[Dict[str, Any]]:
         rows = [
             {
@@ -846,6 +888,10 @@ def main(argv: List[str] | None = None) -> int:
     if args.fail_on_placeholders and report.get("placeholder_audit", {}).get("count", 0) > 0:
         count = report["placeholder_audit"]["count"]
         print(f"unfinished UI placeholders found: {count}", file=sys.stderr)
+        return 1
+    if args.fail_on_scroll_shrink and report.get("unbounded_scroll_shrink_count", 0) > 0:
+        count = report["unbounded_scroll_shrink_count"]
+        print(f"unbounded vertical scroll shrink chains found: {count}", file=sys.stderr)
         return 1
     if args.fail_on_missing_dialog_dispatch and report.get("missing_dialog_dispatches_count", 0) > 0:
         print(f'missing dialog dispatch: {", ".join(report["missing_dialog_dispatches"])}', file=sys.stderr)
