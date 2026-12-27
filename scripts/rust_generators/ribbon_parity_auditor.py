@@ -526,6 +526,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--max-noop-commands", type=int, default=None,
                     help="Regression gate: exit 2 (after writing reports) when the count of "
                          "`noop` placeholder ribbon bindings exceeds this bound.")
+    ap.add_argument("--fail-on-unresolved", action="store_true", default=False,
+                    help="Exit 2 (after writing reports) when any ribbon command is unresolved.")
     ap.add_argument("--ribbon-dispatch-rs", help="File whose `fn known` lists extra dispatch literals.")
     ap.add_argument("--sysvar-report")
     ap.add_argument("--cuix-ribbon-xml", nargs="+",
@@ -567,6 +569,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         Path(a.output_md).write_text(render_md(report), encoding="utf-8")
     print(json.dumps(report["summary"], indent=2, ensure_ascii=False))
     rc = 0
+    unresolved = report["unresolved_commands"]
+    if a.fail_on_unresolved and report["summary"].get("commands_unresolved_count", 0) > 0:
+        print(f"error: {len(unresolved)} unresolved ribbon commands (--fail-on-unresolved)",
+              file=sys.stderr)
+        for u in unresolved[:10]:
+            print(f"  {u['cmd']} [{', '.join(u['labels'][:3])}]", file=sys.stderr)
+        if len(unresolved) > 10:
+            print(f"  ... {len(unresolved) - 10} more (see report)", file=sys.stderr)
+        rc = 2
     if a.max_noop_commands is not None and noop["count"] > a.max_noop_commands:
         n = noop["count"]
         print(f"error: {n} ribbon noop placeholder commands exceed --max-noop-commands "
