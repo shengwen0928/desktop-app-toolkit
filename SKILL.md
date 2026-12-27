@@ -1946,3 +1946,11 @@ Wave 263：`i18n_parity_auditor.py --audit-cmd-labels-dir DIR` 遞迴檢查 Rust
 - `wait_ready` 改為：每次輪詢使用至少 10 秒的單次逾時（`Auditor.rpc` 新增 `timeout` 參數）、記錄並於逾時訊息附上 `last error`、並在每輪先檢查 `proc.poll()`，子程序已結束即以 `wait-ready aborted: launched app exited with code N` 立即中止。`is_visible` 另容忍字串或數字形式的 `visible`。
 - 新增 `--dismiss-startup-label TEXT`（可重複）：在第一個案例前點擊含該文字的可見按鈕，用於關閉遮蔽後續對話框的啟動期強制回應視窗（例如自動儲存復原提示的「稍後」）。
 - 實測限制：`units`、`dsettings` 於 `ui.inspect` 顯示 `dialog` 已開啟，但 `ui.elements` 不回報其控制項（截圖亦未見視窗），屬應用程式端缺口，稽核器會如實回報「dialog did not open」；`about` 可正常開啟並關閉。
+
+## Wave 279
+
+- 實測 Wave 278 對真實 `aiwcad.exe` 的 68 個對話框稽核，發現 `interactive_click_parity_auditor.py` 兩個通用缺陷：`clipped_widgets` 在 egui 對話框上大量誤報，以及對話框無法可靠關閉、原生視窗被誤判為 `failed_to_open`。
+- 修正誤報：原本以「最大單一新元素」當對話框外框，egui 沒有外層 `role=="dialog"` 元素時會把按鈕或標籤當外框，使其餘控制項全被判為被裁切。現改為優先採用 `role` 為 `dialog`／`window`／`pane` 且面積達新元素聯集 80% 以上的容器，否則以所有新可見元素的聯集外框為框；裁切改對照視窗邊界（`ui.inspect` 的 `window`），並檢查 `x<-2`、`y<-2`、超出右／下邊界與零尺寸（`w<=0` 或 `h<=0`）矩形，每筆附 `why`，報告新增 `frame_kind`。
+- 可靠關閉：`close` 每一步（`ui.dialog.close`、`ui.key Escape`、`cmdline.key Escape`）後都驗證對話框是否真的消失；Escape 無效時自動在新出現的按鈕中尋找 `Close`、`Cancel`、`OK`、`關閉`、`取消`、`確定`、`×` 並以 `ui.click` 點擊，再次驗證。
+- 原生視窗偵測：控制項未出現於 `ui.elements` 時，改查 `ui.inspect` 的 `dialog` 欄位（`result.ui.dialog`）；若相較觸發前已改變，記錄 `opened_as_native_viewport: true` 與 `dialog`，關閉後確認 `dialog` 清空，不再誤報 `failed_to_open`。
+- `trigger_command` 以 `ui.` 開頭時，依 `crates/ui-egui/src/control.rs` 改用 `ui.menu.invoke`（`{command}`，會呼叫 `menus::activate` 派送 UI-only 指令）觸發；新增 `--ui-command-method` 可覆寫。

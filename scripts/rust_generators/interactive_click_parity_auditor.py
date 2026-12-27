@@ -151,30 +151,72 @@ def union_box(els: List[Dict[str, Any]]) -> Optional[List[float]]:
     return box
 
 
-def analyse_popup(new_els: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """Size, button count, unlabeled buttons and clipped widgets of the newly appeared elements."""
+FRAME_ROLES = {"dialog", "window", "pane"}
+CLOSE_LABELS = ("close", "cancel", "ok", "關閉", "取消", "確定", "×", "✕")
+
+
+def raw_rect(el: Dict[str, Any]) -> Optional[Tuple[float, float, float, float]]:
+    """Like element_rect but keeps zero/negative sizes so degenerate rects can be reported."""
+    for key in ("rect", "bounds", "bbox"):
+        r = el.get(key)
+        try:
+            if isinstance(r, (list, tuple)) and len(r) >= 4:
+                return tuple(float(v) for v in r[:4])  # type: ignore[return-value]
+            if isinstance(r, dict):
+                return tuple(float(r[k]) for k in ("x", "y", "w", "h"))  # type: ignore[return-value]
+        except (KeyError, TypeError, ValueError):
+            continue
+    return None
+
+
+def pick_frame(visible: List[Dict[str, Any]], box: Optional[List[float]]) -> Tuple[Optional[Tuple[float, float, float, float]], str]:
+    """Explicit dialog/window/pane container covering >= 80% of the union, else the union box."""
+    if not box:
+        return None, "none"
+    union_area = max(1e-9, (box[2] - box[0]) * (box[3] - box[1]))
+    best, best_area = None, 0.0
+    for e in visible:
+        if str(e.get("role", "")).casefold() not in FRAME_ROLES:
+            continue
+        r = element_rect(e)
+        if r and r[2] * r[3] >= 0.8 * union_area and r[2] * r[3] > best_area:
+            best, best_area = r, r[2] * r[3]
+    if best:
+        return best, "container"
+    return (box[0], box[1], box[2] - box[0], box[3] - box[1]), "union"
+
+
+def analyse_popup(new_els: List[Dict[str, Any]],
+                  viewport: Optional[Tuple[float, float]] = None) -> Dict[str, Any]:
+    """Size, button count, unlabeled buttons and clipped widgets of the newly appeared elements.
+
+    Clipping never compares against the largest child: it is checked against the viewport edges,
+    degenerate (zero-size) rects and, only for an explicit container, that container's bounds."""
     visible = [e for e in new_els if is_visible(e)]
     box = union_box(visible)
     buttons = [e for e in visible if is_button(e)]
     unlabeled = [element_key(e) for e in buttons if not label_of(e)]
     unlabeled = [k if isinstance(k, str) else list(k) for k in unlabeled]
-    # The popup frame is the largest new element; widgets poking out of it are clipped.
-    frame = None
-    best = 0.0
-    for e in visible:
-        r = element_rect(e)
-        if r and r[2] * r[3] > best:
-            best, frame = r[2] * r[3], r
+    frame, frame_kind = pick_frame(visible, box)
     clipped: List[Dict[str, Any]] = []
-    if frame and box:
-        fx0, fy0, fx1, fy1 = frame[0], frame[1], frame[0] + frame[2], frame[1] + frame[3]
-        for e in visible:
-            r = element_rect(e)
-            if r is None:
-                continue
-            x, y, w, h = r
-            if x < fx0 - 1 or y < fy0 - 1 or x + w > fx1 + 1 or y + h > fy1 + 1:
-                clipped.append({"label": label_of(e), "role": e.get("role"), "rect": [x, y, w, h]})
+    for e in visible:
+        r = raw_rect(e)
+        if r is None:
+            continue
+        x, y, w, h = r
+        why = None
+        if w <= 0 or h <= 0:
+            why = "degenerate"
+        elif x < -2 or y < -2:
+            why = "outside-viewport"
+        elif viewport and (x + w > viewport[0] + 2 or y + h > viewport[1] + 2):
+            why = "outside-viewport"
+        elif frame_kind == "container" and frame and (
+                x < frame[0] - 1 or y < frame[1] - 1
+                or x + w > frame[0] + frame[2] + 1 or y + h > frame[1] + frame[3] + 1):
+            why = "outside-frame"
+        if why:
+            clipped.append({"label": label_of(e), "role": e.get("role"), "rect": [x, y, w, h], "why": why})
     return {
         "element_count": len(visible),
         "button_count": len(buttons),
@@ -184,7 +226,29 @@ def analyse_popup(new_els: List[Dict[str, Any]]) -> Dict[str, Any]:
         "bounds": box,
         "size": [round(box[2] - box[0]), round(box[3] - box[1])] if box else None,
         "frame_size": [round(frame[2]), round(frame[3])] if frame else None,
+        "frame_kind": frame_kind,
     }
+
+
+def state_dialog(reply: Dict[str, Any]) -> str:
+    """Open dialog id reported by ui.inspect (`result.ui.dialog` or `result.dialog`), else ''."""
+    res = reply.get("result") if isinstance(reply, dict) else None
+    if not isinstance(res, dict):
+        return ""
+    ui = res.get("ui")
+    v = ui.get("dialog") if isinstance(ui, dict) and "dialog" in ui else res.get("dialog")
+    return str(v) if v not in (None, "", False) else ""
+
+
+def state_viewport(reply: Dict[str, Any]) -> Optional[Tuple[float, float]]:
+    res = reply.get("result") if isinstance(reply, dict) else None
+    w = res.get("window") if isinstance(res, dict) else None
+    try:
+        if isinstance(w, (list, tuple)) and len(w) >= 2 and float(w[0]) > 0 and float(w[1]) > 0:
+            return float(w[0]), float(w[1])
+    except (TypeError, ValueError):
+        pass
+    return None
 
 
 # --------------------------------------------------------------------------- audit
@@ -220,27 +284,51 @@ class Auditor:
     def trigger(self, case: Dict[str, Any]) -> Dict[str, Any]:
         cmd = str(case["trigger_command"])
         method = case.get("trigger_method") or self.args.trigger_method
+        if cmd.startswith("ui.") and not case.get("trigger_method"):
+            # ui.* ids are UI-only commands (UI_COMMANDS); only ui.menu.invoke dispatches them.
+            return self.rpc(self.args.ui_command_method, {"command": cmd})
         if method == "cmdline.input":
             params: Dict[str, Any] = {"text": self.args.trigger_prefix + cmd}
         else:
             params = {"command": cmd, "params": case.get("trigger_params", {})}
         return self.rpc(method, params)
 
-    def close(self, case: Dict[str, Any]) -> Tuple[bool, str]:
+    def close(self, case: Dict[str, Any], baseline: Optional[set] = None) -> Tuple[bool, str]:
+        """Close via close command, Escape, then a visible Close/Cancel/OK button; verify each step."""
         close_cmd = case.get("close_command", DEFAULT_CLOSE)
         errors: List[str] = []
+        short = min(self.timeout, 1.0)
         for method, params in ((close_cmd, {}),
                                (self.args.key_method, {"key": "escape"}),
                                ("cmdline.key", {"key": "escape"})):
             reply = self.rpc(method, params)
-            if reply.get("ok"):
+            ok = bool(reply.get("ok"))
+            if not ok:
+                errors.append(f"{method}: {reply.get('error')}")
+            if baseline is None:
+                if ok:
+                    return True, method
+            elif self.wait_for(baseline, False, short if ok else 0.15)[1]:
                 return True, method
-            errors.append(f"{method}: {reply.get('error')}")
+            elif ok:
+                errors.append(f"{method}: dialog still open")
+        if baseline is not None:
+            new, _ = self.wait_for(baseline, False, 0.1)
+            cands = [e for e in new if is_button(e) and element_rect(e)]
+            for needle in CLOSE_LABELS:
+                for e in cands:
+                    if needle in label_of(e).casefold():
+                        x, y, w, h = element_rect(e)  # type: ignore[misc]
+                        self.rpc(self.args.click_method, {"x": x + w / 2, "y": y + h / 2, "button": "left"})
+                        if self.wait_for(baseline, False, short)[1]:
+                            return True, f"click:{label_of(e)}"
+                        errors.append(f"click:{label_of(e)}: dialog still open")
         return False, "; ".join(errors)
 
-    def wait_for(self, baseline: set, want_open: bool) -> Tuple[List[Dict[str, Any]], bool]:
+    def wait_for(self, baseline: set, want_open: bool,
+                 timeout: Optional[float] = None) -> Tuple[List[Dict[str, Any]], bool]:
         """Poll until new elements appear (want_open) or vanish (not want_open)."""
-        deadline = time.time() + self.timeout
+        deadline = time.time() + (self.timeout if timeout is None else timeout)
         new: List[Dict[str, Any]] = []
         while True:
             els = self.elements()
@@ -263,18 +351,35 @@ class Auditor:
                 fails.append("a11y query failed before trigger")
                 return rec
             baseline = {element_key(e) for e in base_els}
+            base_state = self.rpc(self.args.state_method)
+            base_dialog = state_dialog(base_state)
             reply = self.trigger(case)
             if not reply.get("ok"):
                 fails.append(f"trigger failed: {reply.get('error')}")
                 return rec
             new, opened = self.wait_for(baseline, True)
             rec["opened"] = opened
-            if not opened:
-                fails.append("dialog did not open within timeout")
-                return rec
             state = self.rpc(self.args.state_method)
             rec["state_ok"] = bool(state.get("ok"))
-            info = analyse_popup(new)
+            if not opened:
+                dlg = state_dialog(state)
+                if dlg and dlg != base_dialog:
+                    # Separate native OS viewport: invisible to the main viewport's ui.elements.
+                    rec["opened"] = True
+                    rec["opened_as_native_viewport"] = True
+                    rec["dialog"] = dlg
+                    closed_ok, how = self.close(case)
+                    rec["close_via"] = how
+                    deadline = time.time() + self.timeout
+                    while state_dialog(self.rpc(self.args.state_method)) and time.time() < deadline:
+                        time.sleep(0.1)
+                    rec["closed"] = not state_dialog(self.rpc(self.args.state_method))
+                    if not rec["closed"]:
+                        fails.append("native-viewport dialog did not close")
+                    return rec
+                fails.append("dialog did not open within timeout")
+                return rec
+            info = analyse_popup(new, state_viewport(state))
             rec.update(info)
             exp = case.get("expected_size")
             if isinstance(exp, (list, tuple)) and len(exp) == 2:
@@ -294,7 +399,7 @@ class Auditor:
             rec["clicks"] = []
             for wanted in case.get("click_buttons") or []:
                 rec["clicks"].append(self.click(str(wanted), new, fails))
-            closed_ok, how = self.close(case)
+            closed_ok, how = self.close(case, baseline)
             rec["close_via"] = how
             if not closed_ok:
                 fails.append(f"close failed: {how}")
@@ -592,6 +697,9 @@ def build_parser() -> argparse.ArgumentParser:
                     help="RPC method that opens a dialog (default cmdline.input)")
     ap.add_argument("--trigger-prefix", default="",
                     help="text prepended to trigger_command for cmdline.input (e.g. a command verb)")
+    ap.add_argument("--ui-command-method", default="ui.menu.invoke",
+                    help="RPC that runs a ui.* trigger_command such as ui.dialog.units "
+                         "(default ui.menu.invoke, which dispatches UI-only commands)")
     ap.add_argument("--state-method", default="ui.inspect", help="UI state RPC (default ui.inspect)")
     ap.add_argument("--a11y-method", default="ui.elements",
                     help="accessibility tree RPC (default ui.elements)")
