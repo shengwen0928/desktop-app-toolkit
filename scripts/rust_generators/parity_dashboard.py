@@ -1435,7 +1435,13 @@ def _build_gate_checklist(sections: Dict[str, Any]) -> List[Dict[str, str]]:
         n = rp.get("ribbon_silent_noop_risk_count")
         if _is_count(n):
             add("Ribbon silent-noop risks 0", n == 0, f"risks={n}")
-    ms = sections.get("menu_shortcut_parity")
+        n = next((rp[k] for k in ("ribbon_noop_commands_count", "noop_commands_count", "ribbon_noop_count")
+                  if _is_count(rp.get(k))), None)
+        if n is not None:
+            w = rp.get("ribbon_wired_pct", rp.get("wired_commands_pct"))
+            w_s = f"{float(w):.2f}" if isinstance(w, (int, float)) and not isinstance(w, bool) else "n/a"
+            add("Ribbon 100% wired (0 no-ops)", n == 0, f"{w_s}% wired ({n} no-op(s))")
+    ms =sections.get("menu_shortcut_parity")
     if isinstance(ms, dict) and _is_count(ms.get("noop_invocations_count")):
         n = ms["noop_invocations_count"]
         add("Menu/UI no-op placeholders 0", n == 0, f"noop={n}")
