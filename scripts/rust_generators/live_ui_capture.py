@@ -329,8 +329,11 @@ def apply_new_elements_crop(step: Dict[str, Any], rec: Dict[str, Any], a11y_res:
         rec["auto_trimmed"] = False
         if auto_trim:
             base_png = (state or {}).get("png_paths", {}).get(base_name)
+            min_cov = min(1.0, max(0.0, float(step.get("auto_trim_min_coverage", 0.0))))
             tb = trim_box_by_baseline(img, base_png, (x0, y0, x1, y1),
-                                      int(step.get("trim_diff_threshold", 8)))
+                                      int(step.get("trim_diff_threshold", 8)), min_cov)
+            if min_cov > 0:
+                rec["auto_trim_min_coverage"] = min_cov
             if tb is not None:
                 x0, y0, x1, y1 = tb
                 rec["auto_trimmed"] = True
@@ -352,9 +355,12 @@ def apply_new_elements_crop(step: Dict[str, Any], rec: Dict[str, Any], a11y_res:
 
 
 def trim_box_by_baseline(img: Any, base_png: Optional[str], region: tuple,
-                         threshold: int) -> Optional[tuple]:
+                         threshold: int, min_coverage: float = 0.0) -> Optional[tuple]:
     """Exact bbox (x0, y0, x1, y1; max exclusive) of pixels inside `region` that differ from the
-    baseline PNG by more than `threshold`; None if baseline is unusable, size differs or no diff."""
+    baseline PNG by more than `threshold`; None if baseline is unusable, size differs or no diff.
+
+    min_coverage > 0: a row/column only counts when at least that fraction of its pixels differ,
+    so 1px lines (e.g. canvas grid) outside the dialog cannot stop the trim."""
     if not base_png or not Path(base_png).is_file():
         return None
     try:
@@ -370,6 +376,14 @@ def trim_box_by_baseline(img: Any, base_png: Optional[str], region: tuple,
             mx = ImageChops.lighter(ImageChops.lighter(r, g), bl)
             mask = mx.point(lambda v: 255 if v > threshold else 0)
             bb = mask.getbbox()
+            if bb is not None and min_coverage > 0:
+                w, h = mask.size
+                need = min_coverage * 255.0 - 0.5  # BOX mean of 0/255 pixels = fraction * 255
+                rows = list(mask.resize((1, h), Image.BOX).getdata())
+                cols = list(mask.resize((w, 1), Image.BOX).getdata())
+                ry = [i for i, v in enumerate(rows) if v >= need]
+                cx = [i for i, v in enumerate(cols) if v >= need]
+                bb = (cx[0], ry[0], cx[-1] + 1, ry[-1] + 1) if ry and cx else None
     except Exception:  # noqa: BLE001 - any failure falls back to the a11y crop
         return None
     if bb is None:
