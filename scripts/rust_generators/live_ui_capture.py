@@ -403,8 +403,10 @@ def _png_size(path: Path) -> Optional[List[int]]:
     return [int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")]
 
 
-def _find_os_window(user32: Any, pattern: str, strict_regex: bool = False) -> Optional[tuple]:
-    """First visible top-level window whose title matches pattern.
+def _find_os_window(user32: Any, pattern: str, strict_regex: bool = False,
+                    target_pid: Optional[int] = None,
+                    same_pid: bool = False) -> Optional[tuple]:
+    """Find a visible matching window, preferring (or requiring) target_pid.
 
     strict_regex=True treats pattern as a regular expression only (re.error propagates);
     otherwise it is a regex when valid, else a case-insensitive substring.
@@ -427,10 +429,18 @@ def _find_os_window(user32: Any, pattern: str, strict_regex: bool = False) -> Op
                 buf = ctypes.create_unicode_buffer(n + 1)
                 user32.GetWindowTextW(hwnd, buf, n + 1)
                 if rx.search(buf.value):
-                    found.append((int(hwnd), buf.value))
+                    pid = wintypes.DWORD()
+                    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                    found.append((int(hwnd), buf.value, int(pid.value)))
         return True
 
     user32.EnumWindows(enum_proc(_cb), 0)
+    if target_pid is not None:
+        matching = [item for item in found if item[2] == target_pid]
+        if same_pid:
+            found = matching
+        else:
+            found.sort(key=lambda item: item[2] != target_pid)
     return found[0] if found else None
 
 
@@ -515,7 +525,8 @@ def _grab_window(user32: Any, hwnd: int, client_only: bool) -> tuple:
     return ImageGrab.grab(bbox=bbox, all_screens=True).convert("RGB"), bbox, "ImageGrab"
 
 
-def capture_os_window(step: Dict[str, Any], out_dir: Optional[Path]) -> Dict[str, Any]:
+def capture_os_window(step: Dict[str, Any], out_dir: Optional[Path],
+                      proc: Optional[subprocess.Popen] = None) -> Dict[str, Any]:
     """Capture a visible top-level OS window by title pattern into a PNG (Windows only)."""
     rec: Dict[str, Any] = {"action": "capture_os_window"}
     if sys.platform != "win32":
@@ -554,7 +565,10 @@ def capture_os_window(step: Dict[str, Any], out_dir: Optional[Path]) -> Dict[str
     deadline = time.time() + float(step.get("timeout_s", 5.0))
     hit = None
     while True:
-        hit = _find_os_window(user32, str(pattern), strict_regex=bool(title_regex))
+        target_pid = proc.pid if proc is not None else None
+        same_pid = bool(step.get("same_pid", proc is not None))
+        hit = _find_os_window(user32, str(pattern), strict_regex=bool(title_regex),
+                              target_pid=target_pid, same_pid=same_pid)
         if hit or time.time() >= deadline:
             break
         time.sleep(0.1)
@@ -563,7 +577,7 @@ def capture_os_window(step: Dict[str, Any], out_dir: Optional[Path]) -> Dict[str
                     "error": f"no visible window matched {pattern!r}",
                     "visible_titles": _visible_window_titles(user32, 15)})
         return rec
-    hwnd, title = hit
+    hwnd, title, _win_pid = hit
     if step.get("bring_to_front", True):
         user32.ShowWindow(ctypes.c_void_p(hwnd), 9)  # SW_RESTORE
         user32.SetForegroundWindow(ctypes.c_void_p(hwnd))
@@ -588,13 +602,14 @@ def capture_os_window(step: Dict[str, Any], out_dir: Optional[Path]) -> Dict[str
 
 def run_step(ch: Optional[Channel], step: Dict[str, Any], port: int,
              out_dir: Optional[Path] = None,
-             state: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+             state: Optional[Dict[str, Any]] = None,
+             proc: Optional[subprocess.Popen] = None) -> Dict[str, Any]:
     action = step.get("action")
     rec: Dict[str, Any] = {"action": action}
     t0 = time.time()
     try:
         if action == "capture_os_window":
-            rec = capture_os_window(step, out_dir)
+            rec = capture_os_window(step, out_dir, proc)
         elif ch is None and action not in ("sleep",):
             rec["ok"] = False
             rec["error"] = f"action {action!r} requires a control channel"
@@ -889,7 +904,7 @@ def execute(plan: Dict[str, Any], out_dir: Optional[Path] = None) -> Dict[str, A
         summary["startup_sec"] = round(time.time() - t_start, 3)
         step_state: Dict[str, Any] = {}
         for step in plan.get("steps", []):
-            rec = run_step(ch, step, port, out_dir, step_state)
+            rec = run_step(ch, step, port, out_dir, step_state, proc)
             summary["steps"].append(rec)
             if not rec.get("ok", True) and step.get("optional"):
                 rec["skipped_optional"] = True  # optional step failed: not an error
