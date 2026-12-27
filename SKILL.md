@@ -1862,3 +1862,7 @@ Wave 263：`i18n_parity_auditor.py --audit-cmd-labels-dir DIR` 遞迴檢查 Rust
 ## Wave 264
 
 `dialog_binding_auditor.py` 新增 `--audit-unwired-status-notes`、`--max-unwired-status-notes INT`、`--fail-on-unwired-status-notes`，掃描非測試 Rust 字串中的 `not yet wired`、`not yet implemented`、`coming soon` 執行時狀態提示；`parity_pipeline.py` 對應轉發 `--dialog-audit-unwired-status-notes`、`--dialog-max-unwired-status-notes`、`--dialog-fail-on-unwired-status-notes`。Dashboard 有計數欄位時新增零迴歸閘門 `UI unwired runtime notes 0`。
+
+## Wave 265
+
+`i18n_parity_auditor.py` 新增可重複的 `--extra-tsv PATH`，單次稽核可同步檢查多個語系 TSV 的重複鍵、UI 鍵覆蓋率，以及搭配 `--audit-cmd-labels-dir` 時的引擎指令／選單標籤缺漏，並輸出 `extra_tsvs`、`extra_tsvs_total_duplicates` 與 `extra_tsvs_total_missing_cmd_labels`；`parity_pipeline.py` 對應新增可重複的 `--i18n-extra-tsv PATH` 轉發至 `--extra-tsv`。

@@ -326,6 +326,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--audit-ui-dir", type=Path, required=True)
     parser.add_argument("--tsv", type=Path, required=True)
+    parser.add_argument("--extra-tsv", type=Path, action="append", default=[],
+                        help="Also audit another locale TSV for UI key coverage; repeatable.")
     parser.add_argument("--audit-cmd-labels-dir", type=Path, default=None,
                         help="Recursively audit CommandSpec display labels and .menu path segments in Rust files.")
     parser.add_argument("--fail-on-missing-cmd-labels", action="store_true",
@@ -443,6 +445,33 @@ def main() -> int:
         label_regexes,
         menu_regex,
     )
+    if args.extra_tsv:
+        ui_keys = set(collect_ui_keys(args.audit_ui_dir.resolve(strict=True)))
+        extra_reports = []
+        total_extra_duplicates = 0
+        total_extra_missing_cmd_labels = 0
+        for extra_tsv in args.extra_tsv:
+            extra_tsv = extra_tsv.resolve(strict=True)
+            have = load_tsv_keys(extra_tsv)
+            missing = sorted(ui_keys - have)
+            duplicate_count, _ = find_duplicate_keys(extra_tsv)
+            entry = {
+                "tsv": str(extra_tsv),
+                "duplicate_keys_count": duplicate_count,
+                "missing_keys_count": len(missing),
+                "coverage_pct": round(100.0 * (len(ui_keys) - len(missing)) / len(ui_keys), 2)
+                if ui_keys else 100.0,
+            }
+            total_extra_duplicates += duplicate_count
+            if args.audit_cmd_labels_dir is not None:
+                cmd_report = audit_cmd_labels(args.audit_cmd_labels_dir, extra_tsv)
+                entry["cmd_labels_missing_count"] = cmd_report["cmd_labels_missing_count"]
+                entry["cmd_labels_missing"] = cmd_report["cmd_labels_missing"]
+                total_extra_missing_cmd_labels += cmd_report["cmd_labels_missing_count"]
+            extra_reports.append(entry)
+        report["extra_tsvs"] = extra_reports
+        report["extra_tsvs_total_duplicates"] = total_extra_duplicates
+        report["extra_tsvs_total_missing_cmd_labels"] = total_extra_missing_cmd_labels
     if args.audit_hardcoded_ui_strings:
         report.update(
             audit_hardcoded_ui_strings(
@@ -473,6 +502,9 @@ def main() -> int:
     if args.fail_on_duplicates and report.get("duplicate_keys_count", 0) > 0:
         print(f"duplicate keys found: {report['duplicate_keys_count']}", file=sys.stderr)
         return 1
+    if args.fail_on_duplicates and report.get("extra_tsvs_total_duplicates", 0) > 0:
+        print(f"duplicate keys found in extra TSVs: {report['extra_tsvs_total_duplicates']}", file=sys.stderr)
+        return 1
     if args.min_coverage_pct is not None:
         cov = report.get("coverage_pct", 100.0)
         if cov < args.min_coverage_pct:
@@ -486,6 +518,9 @@ def main() -> int:
         return 2
     if args.fail_on_missing_cmd_labels and report.get("cmd_labels_missing_count", 0) > 0:
         print(f"engine command/menu labels missing from TSV: {report['cmd_labels_missing_count']}", file=sys.stderr)
+        return 2
+    if args.fail_on_missing_cmd_labels and report.get("extra_tsvs_total_missing_cmd_labels", 0) > 0:
+        print(f"engine command/menu labels missing from extra TSVs: {report['extra_tsvs_total_missing_cmd_labels']}", file=sys.stderr)
         return 2
     limit = args.max_hardcoded_ui_strings
     if args.audit_hardcoded_ui_strings and limit is not None:

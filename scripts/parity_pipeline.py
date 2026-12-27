@@ -227,6 +227,8 @@ def main() -> int:
                      help="7th dimension: UI source dir scanned by asset-i18n-sync --audit-ui-dir (needs --i18n-tsv).")
     six.add_argument("--i18n-tsv", type=Path, default=None,
                      help="7th dimension: target-locale TSV translation file (needs --i18n-ui-dir).")
+    six.add_argument("--i18n-extra-tsv", type=Path, action="append", default=[],
+                     help="Additional locale TSV to audit; repeatable.")
     six.add_argument("--i18n-extra-source-dirs", action="append", default=None,
                      help="Extra engine/command source dirs for i18n_parity_auditor; repeatable or comma-separated.")
     six.add_argument("--i18n-audit-cmd-labels-dir", type=Path, default=None,
@@ -536,7 +538,7 @@ def main() -> int:
         i18n_report = rep / f"{pre}i18n.json"
         extra_dirs = [d.strip() for raw in (args.i18n_extra_source_dirs or [])
                       for d in raw.split(",") if d.strip()]
-        if extra_dirs or args.i18n_fail_on_duplicates or args.i18n_audit_hardcoded_ui_strings \
+        if extra_dirs or args.i18n_extra_tsv or args.i18n_fail_on_duplicates or args.i18n_audit_hardcoded_ui_strings \
                 or args.i18n_min_coverage_pct is not None or args.i18n_audit_t_calls \
                 or args.i18n_audit_cmd_labels_dir is not None or args.i18n_fail_on_missing_cmd_labels:
             # Wave 120: backend command labels + duplicate-key check via i18n_parity_auditor.
@@ -548,6 +550,8 @@ def main() -> int:
                    "--markdown", str(rep / f"{pre}i18n_parity.md")]
             for d in extra_dirs:
                 cmd += ["--extra-source-dirs", str(Path(d).resolve(strict=True))]
+            for tsv in args.i18n_extra_tsv:
+                cmd += ["--extra-tsv", str(tsv.resolve(strict=True))]
             if args.i18n_audit_cmd_labels_dir is not None:
                 cmd += ["--audit-cmd-labels-dir", str(args.i18n_audit_cmd_labels_dir.resolve(strict=True))]
             if args.i18n_fail_on_missing_cmd_labels:
