@@ -1398,6 +1398,9 @@ def build_dashboard(
     }
     if control_style is not None:
         out["control_style_consistency"] = control_style
+    gate_checklist = _build_gate_checklist(sections)
+    if gate_checklist:
+        out["gate_checklist"] = gate_checklist
     if baseline_dashboard is not None:
         base = _load_json_object(baseline_dashboard, "baseline dashboard")
         regressions.extend(_compare_to_baseline(sections, base))
@@ -1409,6 +1412,58 @@ def build_dashboard(
 
 
 _ZERO_SHIFT_RE = re.compile(r"dx=[+-]?0(?![\d.])\s*,\s*dy=[+-]?0(?![\d.])")
+
+
+def _is_count(v: Any) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _build_gate_checklist(sections: Dict[str, Any]) -> List[Dict[str, str]]:
+    """Zero-regression gates (PASS/GAP) for the supplied reports only; absent reports yield no gate."""
+    gates: List[Dict[str, str]] = []
+
+    def add(gate: str, ok: bool, detail: str) -> None:
+        gates.append({"gate": gate, "status": "PASS" if ok else "GAP", "detail": detail})
+
+    rp = sections.get("ribbon_parity")
+    if isinstance(rp, dict):
+        n = rp.get("commands_unresolved_count")
+        if _is_count(n):
+            add("Ribbon command resolution 100%", n == 0, f"unresolved={n}")
+        n = rp.get("ribbon_silent_noop_risk_count")
+        if _is_count(n):
+            add("Ribbon silent-noop risks 0", n == 0, f"risks={n}")
+    ms = sections.get("menu_shortcut_parity")
+    if isinstance(ms, dict) and _is_count(ms.get("noop_invocations_count")):
+        n = ms["noop_invocations_count"]
+        add("Menu/UI no-op placeholders 0", n == 0, f"noop={n}")
+    dlg = [sections[k] for k in ("dialog_bindings", "full_ui_dialog_bindings")
+           if isinstance(sections.get(k), dict) and _is_count(sections[k].get("missing_dialog_dispatches_count"))]
+    if dlg:
+        n = sum(d["missing_dialog_dispatches_count"] for d in dlg)
+        add("Dialog missing dispatches 0", n == 0, f"missing={n}")
+    i18 = sections.get("i18n_parity")
+    if isinstance(i18, dict) and isinstance(i18.get("coverage_pct"), (int, float)):
+        dups = i18.get("duplicate_keys_count")
+        dups = dups if _is_count(dups) else 0
+        add("i18n coverage 100% & 0 duplicates", i18["coverage_pct"] >= 100.0 and dups == 0,
+            f"coverage={i18['coverage_pct']:.2f}%, duplicates={dups}")
+    vp = sections.get("visual_parity")
+    if isinstance(vp, dict):
+        pct = next((float(vp[k]) for k in ("exact_resolution_match_pct", "resolution_match_rate_pct")
+                    if isinstance(vp.get(k), (int, float)) and not isinstance(vp.get(k), bool)), None)
+        if pct is None and _is_count(vp.get("size_matched_count")) and _is_count(vp.get("screen_count")) and vp["screen_count"] > 0:
+            pct = 100.0 * vp["size_matched_count"] / vp["screen_count"]
+        if pct is None and isinstance(vp.get("resolution_matched"), bool):
+            pct = 100.0 if vp["resolution_matched"] else 0.0
+        if pct is not None:
+            add("Visual exact resolution match 100%", pct >= 100.0, f"match={pct:.1f}%")
+        pk, pn = vp.get("primary_buttons_aligned_count"), vp.get("primary_buttons_total_count")
+        if not (_is_count(pk) and _is_count(pn) and pn > 0 and pk <= pn):
+            pk, pn = _primary_button_alignment_counts(vp.get("screens"))
+        if pn > 0:
+            add("Dialog primary buttons aligned 100%", pk == pn, f"aligned={pk}/{pn}")
+    return gates
 
 
 def _zero_shift_counts(screens: Any) -> Tuple[int, int]:
@@ -1543,6 +1598,12 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
                 lines.append(f"| {_escape_md_cell(g['dimension'])} | {g['score_pct']:.2f} | {_escape_md_cell(g['gap_summary'])} |")
         else:
             lines.append("All measured dimensions are at 100%.")
+        lines.append("")
+    gates = dashboard.get("gate_checklist")
+    if isinstance(gates, list) and gates:
+        lines.extend(["## Zero-Regression Gate Checklist", "", "| Gate | Status | Detail |", "|---|---|---|"])
+        for g in gates:
+            lines.append(f"| {_escape_md_cell(g['gate'])} | {g['status']} | {_escape_md_cell(g['detail'])} |")
         lines.append("")
     if dashboard.get("regressions"):
         lines.append("> **REGRESSION DETECTED**: " + "; ".join(_escape_md_cell(r) for r in dashboard["regressions"]))
