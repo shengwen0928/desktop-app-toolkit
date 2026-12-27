@@ -138,42 +138,73 @@ def audit_placeholders(source_dir: Path, exclude_dirs: List[str] | None = None) 
     return {"count": len(locations), "by_file": dict(sorted(by_file.items())), "locations": locations}
 
 
+ACCESSIBLE_MARKER_RE = re.compile(r'\.\s*(?:labelled_by|accessible_name|widget_info)\s*\(')
+BINDING_RE = re.compile(r'\blet\s+([A-Za-z_]\w*)\s*=')
+
+
+def bounded_scope(text: str, start: int, var: str) -> str:
+    """Return text through the first enclosing-block exit or variable rebind."""
+    limit = min(len(text), start + 800)
+    rebinding_re = re.compile(rf'\blet\s+(?:mut\s+)?{re.escape(var)}\b')
+    depth = 0
+    i = start
+    while i < limit:
+        rebind = rebinding_re.match(text, i)
+        if rebind:
+            return text[start:i]
+        ch = text[i]
+        if ch == '{':
+            depth += 1
+        elif ch == '}':
+            depth -= 1
+            if depth < 0:
+                return text[start:i]
+        i += 1
+    rebind = rebinding_re.search(text, start, limit)
+    if rebind:
+        return text[start:rebind.start()]
+    return text[start:limit]
+
+
+def direct_response_label(scope: str, var: str) -> bool:
+    direct_re = re.compile(
+        rf'\b{re.escape(var)}(?:\.response)*\s*(?:\.\s*clone\s*\(\s*\))?'
+        r'\s*\.\s*(?:labelled_by|accessible_name|widget_info)\s*\('
+    )
+    return bool(direct_re.search(scope))
+
+
+def single_statement_builder_label(text: str, start: int, var: str) -> bool:
+    """Check a builder only within one UI add statement and its response scope."""
+    scope = bounded_scope(text, start, var)
+    call = re.search(
+        rf'\bui\s*\.\s*(?:add|add_sized|add_enabled|put)\s*\([^;]*?\b{re.escape(var)}\b',
+        scope, re.S,
+    )
+    if not call:
+        return False
+    statement_end = scope.find(';', call.end())
+    if statement_end == -1:
+        statement_end = len(scope)
+    call_statement = scope[call.start():statement_end]
+    if ACCESSIBLE_MARKER_RE.search(call_statement):
+        return True
+    response_binding = re.search(
+        r'\blet\s+(?:mut\s+)?([A-Za-z_]\w*)\s*=\s*$',
+        scope[max(0, call.start() - 120):call.start()],
+    )
+    if not response_binding:
+        return False
+    response_var = response_binding.group(1)
+    response_start = start + min(len(scope), statement_end + 1)
+    return direct_response_label(bounded_scope(text, response_start, response_var), response_var)
+
+
 def audit_unlabeled_text_inputs(source_dir: Path, exclude_dirs: List[str] | None = None) -> Dict[str, Any]:
     """Find TextEdit statements without an accessible label or widget info."""
     locations: List[Dict[str, Any]] = []
     text_edit_start = re.compile(r'\bTextEdit\s*::\s*(?:singleline|multiline)\s*\(')
-    accessible_marker = re.compile(r'\.\s*(?:labelled_by|accessible_name|widget_info)\s*\(')
-    binding_re = re.compile(r'\blet\s+([A-Za-z_]\w*)\s*=')
-
-    def bounded_scope(text: str, start: int, var: str) -> str:
-        """Return text through the first enclosing-block exit or variable rebind."""
-        limit = min(len(text), start + 800)
-        rebinding_re = re.compile(rf'\blet\s+(?:mut\s+)?{re.escape(var)}\b')
-        depth = 0
-        i = start
-        while i < limit:
-            rebind = rebinding_re.match(text, i)
-            if rebind:
-                return text[start:i]
-            ch = text[i]
-            if ch == '{':
-                depth += 1
-            elif ch == '}':
-                depth -= 1
-                if depth < 0:
-                    return text[start:i]
-            i += 1
-        rebind = rebinding_re.search(text, start, limit)
-        if rebind:
-            return text[start:rebind.start()]
-        return text[start:limit]
-
-    def direct_response_label(scope: str, var: str) -> bool:
-        direct_re = re.compile(
-            rf'\b{re.escape(var)}(?:\.response)*\s*(?:\.\s*clone\s*\(\s*\))?'
-            r'\s*\.\s*(?:labelled_by|accessible_name|widget_info)\s*\('
-        )
-        return bool(direct_re.search(scope))
+    binding_re = BINDING_RE
 
     for rust_file in iter_rust_files(source_dir, exclude_dirs):
         try:
@@ -186,7 +217,7 @@ def audit_unlabeled_text_inputs(source_dir: Path, exclude_dirs: List[str] | None
             if end == -1:
                 end = len(cleaned)
             statement = cleaned[match.start():end + (end < len(cleaned))]
-            if accessible_marker.search(statement):
+            if ACCESSIBLE_MARKER_RE.search(statement):
                 continue
             line_start = cleaned.rfind("\n", 0, match.start()) + 1
             prior_start = max(0, line_start - 1200)
@@ -201,30 +232,7 @@ def audit_unlabeled_text_inputs(source_dir: Path, exclude_dirs: List[str] | None
                 response_scope = bounded_scope(cleaned, follow_start, var)
                 labeled = direct_response_label(response_scope, var)
                 if not labeled:
-                    builder_scope = bounded_scope(cleaned, follow_start, var)
-                    call = re.search(
-                        rf'\bui\s*\.\s*(?:add|add_enabled|put)\s*\([^;]*?\b{re.escape(var)}\b',
-                        builder_scope, re.S,
-                    )
-                    if call:
-                        statement_end = builder_scope.find(';', call.end())
-                        if statement_end == -1:
-                            statement_end = len(builder_scope)
-                        call_statement = builder_scope[call.start():statement_end]
-                        labeled = bool(accessible_marker.search(call_statement))
-                        if not labeled:
-                            response_binding = re.search(
-                                r'\blet\s+(?:mut\s+)?([A-Za-z_]\w*)\s*=\s*$',
-                                builder_scope[max(0, call.start() - 120):call.start()],
-                            )
-                            if response_binding:
-                                response_var = response_binding.group(1)
-                                response_scope = bounded_scope(
-                                    cleaned,
-                                    follow_start + min(len(builder_scope), statement_end + 1),
-                                    response_var,
-                                )
-                                labeled = direct_response_label(response_scope, response_var)
+                    labeled = single_statement_builder_label(cleaned, follow_start, var)
             if labeled:
                 continue
             line = cleaned.count("\n", 0, match.start()) + 1
@@ -232,6 +240,42 @@ def audit_unlabeled_text_inputs(source_dir: Path, exclude_dirs: List[str] | None
             locations.append({"file": rel, "line": line, "snippet": snippet})
     locations.sort(key=lambda item: (item["file"], item["line"], item["snippet"]))
     return {"unlabeled_text_inputs_count": len(locations), "unlabeled_text_inputs": locations}
+
+
+def audit_unlabeled_drag_values(source_dir: Path, exclude_dirs: List[str] | None = None) -> Dict[str, Any]:
+    """Find egui DragValue statements without accessible labels or widget info."""
+    locations: List[Dict[str, Any]] = []
+    drag_value_start = re.compile(r'\bDragValue\s*::\s*new\s*\(')
+    for rust_file in iter_rust_files(source_dir, exclude_dirs):
+        try:
+            cleaned = _clean_source(rust_file.read_text(encoding="utf-8", errors="ignore"))
+        except OSError:
+            continue
+        rel = rust_file.name if source_dir.is_file() else rust_file.relative_to(source_dir).as_posix()
+        for match in drag_value_start.finditer(cleaned):
+            end = cleaned.find(';', match.end())
+            if end == -1:
+                end = len(cleaned)
+            statement = cleaned[match.start():end + (end < len(cleaned))]
+            if ACCESSIBLE_MARKER_RE.search(statement):
+                continue
+            line_start = cleaned.rfind("\n", 0, match.start()) + 1
+            prior = cleaned[max(0, line_start - 1200):match.start()]
+            prior = prior[prior.rfind(";") + 1:]
+            bindings = list(BINDING_RE.finditer(prior))
+            var = bindings[-1].group(1) if bindings else None
+            follow_start = end + (end < len(cleaned))
+            labeled = False
+            if var:
+                labeled = direct_response_label(bounded_scope(cleaned, follow_start, var), var)
+                if not labeled:
+                    labeled = single_statement_builder_label(cleaned, follow_start, var)
+            if labeled:
+                continue
+            line = cleaned.count("\n", 0, match.start()) + 1
+            locations.append({"file": rel, "line": line, "snippet": " ".join(statement.split())[:180]})
+    locations.sort(key=lambda item: (item["file"], item["line"], item["snippet"]))
+    return {"unlabeled_drag_values_count": len(locations), "unlabeled_drag_values": locations}
 
 
 def _blank_preserving_newlines(text: str) -> str:
@@ -769,6 +813,12 @@ def render_markdown(report: Dict[str, Any]) -> str:
         for item in placeholders.get("locations", []):
             lines.append(f"  - `{item['file']}:{item['line']}` — {item['snippet']}")
         lines.append("")
+    if "unlabeled_drag_values_count" in report:
+        lines += ["## Unlabeled DragValue controls", "",
+                  f"- Unlabeled controls: {report.get('unlabeled_drag_values_count', 0)}"]
+        for item in report.get("unlabeled_drag_values", []):
+            lines.append(f"  - `{item['file']}:{item['line']}` — {item['snippet']}")
+        lines.append("")
     return "\n".join(lines)
 
 
@@ -795,6 +845,8 @@ def main(argv: List[str] | None = None) -> int:
     parser.add_argument("--audit-placeholders", action="store_true", help="Add unfinished UI string-literal notices to the report.")
     parser.add_argument("--audit-unlabeled-inputs", action="store_true", help="Add TextEdit singleline/multiline statements without accessibility labels to the report.")
     parser.add_argument("--fail-on-unlabeled-inputs", action="store_true", help="With --audit-unlabeled-inputs, exit 1 when unlabeled text inputs are found.")
+    parser.add_argument("--audit-unlabeled-drag-values", action="store_true", help="Add egui DragValue controls without accessible labels to the report.")
+    parser.add_argument("--fail-on-unlabeled-drag-values", action="store_true", help="With --audit-unlabeled-drag-values, exit 1 when unlabeled DragValue controls are found.")
     parser.add_argument("--fail-on-placeholders", action="store_true", help="Exit 1 when placeholder notices are found (also enables the audit).")
     parser.add_argument("--audit-scroll-shrink", action="store_true", help="Audit vertical ScrollArea auto_shrink([false, true]) chains without min_scrolled_height.")
     parser.add_argument("--fail-on-scroll-shrink", action="store_true", help="With --audit-scroll-shrink, exit 1 when unbounded scroll shrink chains are found.")
@@ -808,6 +860,9 @@ def main(argv: List[str] | None = None) -> int:
         return 2
     if args.fail_on_unlabeled_inputs and not args.audit_unlabeled_inputs:
         print("error: --fail-on-unlabeled-inputs requires --audit-unlabeled-inputs", file=sys.stderr)
+        return 2
+    if args.fail_on_unlabeled_drag_values and not args.audit_unlabeled_drag_values:
+        print("error: --fail-on-unlabeled-drag-values requires --audit-unlabeled-drag-values", file=sys.stderr)
         return 2
 
     res = scan_ui_dir(Path(args.source_dir), include_controls=args.include_controls, exclude_dirs=args.exclude_dirs, include_egui=args.include_egui)
@@ -849,6 +904,8 @@ def main(argv: List[str] | None = None) -> int:
         report["placeholder_audit"] = audit_placeholders(src_root, args.exclude_dirs)
     if args.audit_unlabeled_inputs:
         report.update(audit_unlabeled_text_inputs(src_root, args.exclude_dirs))
+    if args.audit_unlabeled_drag_values:
+        report.update(audit_unlabeled_drag_values(src_root, args.exclude_dirs))
     if args.audit_scroll_shrink:
         report.update(audit_scroll_shrink(src_root, args.exclude_dirs))
     def _item_rows(want_button: bool) -> List[Dict[str, Any]]:
@@ -1001,6 +1058,10 @@ def main(argv: List[str] | None = None) -> int:
     if args.fail_on_unlabeled_inputs and report.get("unlabeled_text_inputs_count", 0) > 0:
         count = report["unlabeled_text_inputs_count"]
         print(f"unlabeled TextEdit inputs found: {count}", file=sys.stderr)
+        return 1
+    if args.fail_on_unlabeled_drag_values and report.get("unlabeled_drag_values_count", 0) > 0:
+        count = report["unlabeled_drag_values_count"]
+        print(f"unlabeled DragValue controls found: {count}", file=sys.stderr)
         return 1
     if args.fail_on_missing_dialog_dispatch and report.get("missing_dialog_dispatches_count", 0) > 0:
         print(f'missing dialog dispatch: {", ".join(report["missing_dialog_dispatches"])}', file=sys.stderr)
