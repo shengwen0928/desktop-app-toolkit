@@ -515,6 +515,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--max-silent-noop-risks", type=int, default=None,
                     help="Regression gate: exit 2 (after writing reports) when silent-noop risks "
                          "exceed this bound. Needs --engine-cmd-dir and --ui-src-dir.")
+    ap.add_argument("--max-noop-commands", type=int, default=None,
+                    help="Regression gate: exit 2 (after writing reports) when the count of "
+                         "`noop` placeholder ribbon bindings exceeds this bound.")
     ap.add_argument("--ribbon-dispatch-rs", help="File whose `fn known` lists extra dispatch literals.")
     ap.add_argument("--sysvar-report")
     ap.add_argument("--cuix-ribbon-xml", nargs="+",
@@ -555,6 +558,16 @@ def main(argv: Optional[List[str]] = None) -> int:
         Path(a.output_md).parent.mkdir(parents=True, exist_ok=True)
         Path(a.output_md).write_text(render_md(report), encoding="utf-8")
     print(json.dumps(report["summary"], indent=2, ensure_ascii=False))
+    rc = 0
+    if a.max_noop_commands is not None and noop["count"] > a.max_noop_commands:
+        n = noop["count"]
+        print(f"error: {n} ribbon noop placeholder commands exceed --max-noop-commands "
+              f"{a.max_noop_commands}", file=sys.stderr)
+        for it in noop["items"]:
+            print(f"  line {it['line']}: {it['cmd']} [{it['label']}]", file=sys.stderr)
+        if n > len(noop["items"]):
+            print(f"  ... {n - len(noop['items'])} more (see report)", file=sys.stderr)
+        rc = 2
     if a.max_silent_noop_risks is not None and silent is not None:
         n = silent["count"]
         if n > a.max_silent_noop_risks:
@@ -565,8 +578,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                 print(f"  line {it['line']}: {it['cmd']}{alias} [{it['label']}]", file=sys.stderr)
             if n > len(silent["items"]):
                 print(f"  ... {n - len(silent['items'])} more (see report)", file=sys.stderr)
-            return 2
-    return 0
+            rc = 2
+    return rc
 
 
 if __name__ == "__main__":

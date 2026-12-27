@@ -265,6 +265,9 @@ def main() -> int:
     six.add_argument("--ribbon-max-silent-noop-risks", type=int, default=None,
                      help="Optional regression gate forwarded to ribbon-parity-auditor "
                           "--max-silent-noop-risks (fails when silent-noop ribbon risks exceed it).")
+    six.add_argument("--ribbon-max-noop-commands", type=int, default=None,
+                     help="Optional regression gate forwarded to ribbon-parity-auditor "
+                          "--max-noop-commands (fails when ui.noop placeholder bindings exceed it).")
     six.add_argument("--ribbon-report", type=Path, default=None,
                      help="Pre-built ribbon-parity-auditor JSON report (used when --ribbon-rs is not given).")
     six.add_argument("--menu-files", type=Path, nargs="+", default=None,
@@ -499,6 +502,8 @@ def main() -> int:
                 ribbon_args += ["--ui-src-dir", str(ui_src.resolve(strict=True))]
         if args.ribbon_max_silent_noop_risks is not None:
             ribbon_args += ["--max-silent-noop-risks", str(args.ribbon_max_silent_noop_risks)]
+        if args.ribbon_max_noop_commands is not None:
+            ribbon_args += ["--max-noop-commands", str(args.ribbon_max_noop_commands)]
         _run_step(toolkit_py, "ribbon-parity-auditor", ribbon_args)
         dash_args += ["--ribbon-report", str(ribbon_report)]
     elif args.ribbon_report is not None:
