@@ -1269,10 +1269,27 @@ def main(argv: List[str] | None = None) -> int:
     parser.add_argument("--fail-on-unlabeled-checkboxes", action="store_true", help="With --audit-unlabeled-checkboxes, exit 1 when unlabeled checkboxes are found.")
     parser.add_argument("--audit-unlabeled-radios", action="store_true", help="Add empty-label radio calls without accessibility labels to the report.")
     parser.add_argument("--fail-on-unlabeled-radios", action="store_true", help="With --audit-unlabeled-radios, exit 1 when unlabeled radios are found.")
+    parser.add_argument("--audit-all-static-a11y", action="store_true", help="Audit unlabeled TextEdit, DragValue, ComboBox, Slider, Checkbox, and Radio controls.")
+    parser.add_argument("--fail-on-all-static-a11y", action="store_true", help="Audit all six static accessibility control types and exit 1 when any unlabeled controls are found.")
     parser.add_argument("--fail-on-placeholders", action="store_true", help="Exit 1 when placeholder notices are found (also enables the audit).")
     parser.add_argument("--audit-scroll-shrink", action="store_true", help="Audit vertical ScrollArea auto_shrink([false, true]) chains without min_scrolled_height.")
     parser.add_argument("--fail-on-scroll-shrink", action="store_true", help="With --audit-scroll-shrink, exit 1 when unbounded scroll shrink chains are found.")
     args = parser.parse_args(argv)
+
+    if args.audit_all_static_a11y or args.fail_on_all_static_a11y:
+        args.audit_unlabeled_inputs = True
+        args.audit_unlabeled_drag_values = True
+        args.audit_unlabeled_combos = True
+        args.audit_unlabeled_sliders = True
+        args.audit_unlabeled_checkboxes = True
+        args.audit_unlabeled_radios = True
+    if args.fail_on_all_static_a11y:
+        args.fail_on_unlabeled_inputs = True
+        args.fail_on_unlabeled_drag_values = True
+        args.fail_on_unlabeled_combos = True
+        args.fail_on_unlabeled_sliders = True
+        args.fail_on_unlabeled_checkboxes = True
+        args.fail_on_unlabeled_radios = True
 
     if args.fail_on_regression and not args.baseline:
         print("error: --fail-on-regression requires --baseline", file=sys.stderr)

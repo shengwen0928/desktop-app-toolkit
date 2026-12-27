@@ -291,6 +291,10 @@ def main() -> int:
                      help="Pass --audit-unlabeled-radios to the full-UI dialog-binding-auditor step.")
     six.add_argument("--dialog-fail-on-unlabeled-radios", action="store_true", default=False,
                      help="Pass --fail-on-unlabeled-radios to the full-UI dialog-binding-auditor step (also enables the audit).")
+    six.add_argument("--dialog-audit-all-static-a11y", action="store_true",
+                     help="Pass --audit-all-static-a11y to audit all six static accessibility control types.")
+    six.add_argument("--dialog-fail-on-all-static-a11y", action="store_true",
+                     help="Pass --fail-on-all-static-a11y to audit all six static accessibility control types and fail when any are unlabeled.")
     six.add_argument("--full-ui-dialog-report", type=Path, default=None,
                      help="Pre-built whole-UI dialog-binding-auditor JSON report (used when --full-ui-dialog-dir is not given).")
     six.add_argument("--layout-source-dir", type=Path, default=None,
@@ -576,6 +580,10 @@ def main() -> int:
             dialog_args.append("--audit-unlabeled-radios")
         if args.dialog_fail_on_unlabeled_radios:
             dialog_args.append("--fail-on-unlabeled-radios")
+        if args.dialog_audit_all_static_a11y:
+            dialog_args.append("--audit-all-static-a11y")
+        if args.dialog_fail_on_all_static_a11y:
+            dialog_args.append("--fail-on-all-static-a11y")
         if args.dialog_audit_control_style:
             dialog_args.append("--audit-control-style")
             if args.dialog_only_styled_files:
