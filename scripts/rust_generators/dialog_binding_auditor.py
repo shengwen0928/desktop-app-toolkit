@@ -740,6 +740,36 @@ def _clean_source(raw: str) -> str:
     return _strip_cfg_test_blocks(_strip_rust_comments(raw))
 
 
+def audit_deprecated_egui(source_dir: Path, exclude_dirs: List[str] | None = None) -> Dict[str, Any]:
+    """Find deprecated egui APIs in non-test Rust source files."""
+    patterns = (
+        ("egui::Id::new", re.compile(r'\begui\s*::\s*Id\s*::\s*new\s*\(')),
+        ("ui.id()", re.compile(r'\b(?:ui|self\s*\.\s*ui)\s*\.\s*id\s*\(\s*\)')),
+        ("vertical_align", re.compile(r'\.\s*vertical_align\s*\(')),
+        ("state.offset()", re.compile(r'\.\s*state\s*\.\s*offset\s*\(\s*\)')),
+    )
+    locations: List[Dict[str, Any]] = []
+    if not source_dir.exists():
+        return {"deprecated_egui_count": 0, "deprecated_egui": locations}
+    for rust_file in iter_rust_files(source_dir, exclude_dirs):
+        try:
+            cleaned = _clean_source(rust_file.read_text(encoding="utf-8", errors="ignore"))
+        except OSError:
+            continue
+        rel = rust_file.name if source_dir.is_file() else rust_file.relative_to(source_dir).as_posix()
+        for api, pattern in patterns:
+            for match in pattern.finditer(cleaned):
+                line = cleaned.count("\n", 0, match.start()) + 1
+                line_start = cleaned.rfind("\n", 0, match.start()) + 1
+                line_end = cleaned.find("\n", match.start())
+                if line_end == -1:
+                    line_end = len(cleaned)
+                snippet = " ".join(cleaned[line_start:line_end].split())[:180]
+                locations.append({"file": rel, "line": line, "api": api, "snippet": snippet})
+    locations.sort(key=lambda item: (item["file"], item["line"], item["api"]))
+    return {"deprecated_egui_count": len(locations), "deprecated_egui": locations}
+
+
 def audit_scroll_shrink(source_dir: Path, exclude_dirs: List[str] | None = None) -> Dict[str, Any]:
     """Find vertical scroll areas that shrink without a minimum scrolled height."""
     locations: List[Dict[str, Any]] = []
@@ -1233,6 +1263,12 @@ def render_markdown(report: Dict[str, Any]) -> str:
         for item in report.get("unlabeled_radios", []):
             lines.append(f"  - `{item['file']}:{item['line']}` — {item['snippet']}")
         lines.append("")
+    if "deprecated_egui_count" in report:
+        lines += ["## Deprecated egui APIs", "",
+                  f"- Deprecated API calls: {report.get('deprecated_egui_count', 0)}"]
+        for item in report.get("deprecated_egui", []):
+            lines.append(f"  - `{item['file']}:{item['line']}` — `{item['api']}` — {item['snippet']}")
+        lines.append("")
     return "\n".join(lines)
 
 
@@ -1274,6 +1310,8 @@ def main(argv: List[str] | None = None) -> int:
     parser.add_argument("--fail-on-placeholders", action="store_true", help="Exit 1 when placeholder notices are found (also enables the audit).")
     parser.add_argument("--audit-scroll-shrink", action="store_true", help="Audit vertical ScrollArea auto_shrink([false, true]) chains without min_scrolled_height.")
     parser.add_argument("--fail-on-scroll-shrink", action="store_true", help="With --audit-scroll-shrink, exit 1 when unbounded scroll shrink chains are found.")
+    parser.add_argument("--audit-deprecated-egui", action="store_true", help="Find deprecated egui APIs in non-test Rust source files.")
+    parser.add_argument("--fail-on-deprecated-egui", action="store_true", help="With --audit-deprecated-egui, exit 1 when deprecated egui APIs are found.")
     args = parser.parse_args(argv)
 
     if args.audit_all_static_a11y or args.fail_on_all_static_a11y:
@@ -1296,6 +1334,9 @@ def main(argv: List[str] | None = None) -> int:
         return 2
     if args.fail_on_scroll_shrink and not args.audit_scroll_shrink:
         print("error: --fail-on-scroll-shrink requires --audit-scroll-shrink", file=sys.stderr)
+        return 2
+    if args.fail_on_deprecated_egui and not args.audit_deprecated_egui:
+        print("error: --fail-on-deprecated-egui requires --audit-deprecated-egui", file=sys.stderr)
         return 2
     if args.fail_on_unlabeled_inputs and not args.audit_unlabeled_inputs:
         print("error: --fail-on-unlabeled-inputs requires --audit-unlabeled-inputs", file=sys.stderr)
@@ -1367,6 +1408,8 @@ def main(argv: List[str] | None = None) -> int:
         report.update(audit_unlabeled_radios(src_root, args.exclude_dirs))
     if args.audit_scroll_shrink:
         report.update(audit_scroll_shrink(src_root, args.exclude_dirs))
+    if args.audit_deprecated_egui:
+        report.update(audit_deprecated_egui(src_root, args.exclude_dirs))
     def _item_rows(want_button: bool) -> List[Dict[str, Any]]:
         rows = [
             {
@@ -1513,6 +1556,10 @@ def main(argv: List[str] | None = None) -> int:
     if args.fail_on_scroll_shrink and report.get("unbounded_scroll_shrink_count", 0) > 0:
         count = report["unbounded_scroll_shrink_count"]
         print(f"unbounded vertical scroll shrink chains found: {count}", file=sys.stderr)
+        return 1
+    if args.fail_on_deprecated_egui and report.get("deprecated_egui_count", 0) > 0:
+        count = report["deprecated_egui_count"]
+        print(f"deprecated egui API calls found: {count}", file=sys.stderr)
         return 1
     if args.fail_on_unlabeled_inputs and report.get("unlabeled_text_inputs_count", 0) > 0:
         count = report["unlabeled_text_inputs_count"]

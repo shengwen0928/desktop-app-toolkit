@@ -256,6 +256,9 @@ def _extract_dialogs(data: Dict[str, Any]) -> Dict[str, Any]:
     scroll_shrink_count = data.get("unbounded_scroll_shrink_count")
     if _is_count(scroll_shrink_count):
         out["unbounded_scroll_shrink_count"] = scroll_shrink_count
+    deprecated_egui_count = data.get("deprecated_egui_count")
+    if _is_count(deprecated_egui_count):
+        out["deprecated_egui_count"] = deprecated_egui_count
     unlabeled_text_inputs_count = data.get("unlabeled_text_inputs_count")
     if _is_count(unlabeled_text_inputs_count):
         out["unlabeled_text_inputs_count"] = unlabeled_text_inputs_count
@@ -359,6 +362,9 @@ def _extract_full_ui_dialogs(data: Dict[str, Any]) -> Dict[str, Any]:
     unlabeled_text_inputs_count = data.get("unlabeled_text_inputs_count")
     if _is_count(unlabeled_text_inputs_count):
         out["unlabeled_text_inputs_count"] = unlabeled_text_inputs_count
+    deprecated_egui_count = data.get("deprecated_egui_count")
+    if _is_count(deprecated_egui_count):
+        out["deprecated_egui_count"] = deprecated_egui_count
     unlabeled_drag_values_count = data.get("unlabeled_drag_values_count")
     if _is_count(unlabeled_drag_values_count):
         out["unlabeled_drag_values_count"] = unlabeled_drag_values_count
@@ -1629,6 +1635,14 @@ def _build_gate_checklist(sections: Dict[str, Any], control_style: Optional[Dict
         if _is_count(n):
             add("UI ComboBox inputs labeled 100%", n == 0, f"{n} unlabeled ComboBox(es)")
             break
+    deprecated_egui_counts = [
+        report.get("deprecated_egui_count")
+        for report in (sections.get("dialog_bindings"), sections.get("full_ui_dialog_bindings"))
+        if isinstance(report, dict) and _is_count(report.get("deprecated_egui_count"))
+    ]
+    if deprecated_egui_counts:
+        n = max(deprecated_egui_counts)
+        add("UI deprecated egui APIs 0", n == 0, f"{n} deprecated egui API call(s)")
     ms = sections.get("menu_shortcut_parity")
     if isinstance(ms, dict) and _is_count(ms.get("duplicate_shortcuts_count")):
         n = ms["duplicate_shortcuts_count"]

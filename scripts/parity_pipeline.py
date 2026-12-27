@@ -267,6 +267,10 @@ def main() -> int:
                      help="Pass --audit-scroll-shrink to the full-UI dialog-binding-auditor step.")
     six.add_argument("--dialog-fail-on-scroll-shrink", action="store_true",
                      help="Pass --fail-on-scroll-shrink to the full-UI dialog-binding-auditor step (also enables the audit).")
+    six.add_argument("--dialog-audit-deprecated-egui", action="store_true",
+                     help="Pass --audit-deprecated-egui to the full-UI dialog-binding-auditor step.")
+    six.add_argument("--dialog-fail-on-deprecated-egui", action="store_true",
+                     help="Pass --fail-on-deprecated-egui to the full-UI dialog-binding-auditor step (also enables the audit).")
     six.add_argument("--dialog-audit-unlabeled-inputs", action="store_true", default=False,
                      help="Pass --audit-unlabeled-inputs to the full-UI dialog-binding-auditor step.")
     six.add_argument("--dialog-fail-on-unlabeled-inputs", action="store_true", default=False,
@@ -556,6 +560,10 @@ def main() -> int:
             dialog_args.append("--audit-scroll-shrink")
         if args.dialog_fail_on_scroll_shrink:
             dialog_args.append("--fail-on-scroll-shrink")
+        if args.dialog_audit_deprecated_egui or args.dialog_fail_on_deprecated_egui:
+            dialog_args.append("--audit-deprecated-egui")
+        if args.dialog_fail_on_deprecated_egui:
+            dialog_args.append("--fail-on-deprecated-egui")
         if args.dialog_audit_unlabeled_inputs or args.dialog_fail_on_unlabeled_inputs:
             dialog_args.append("--audit-unlabeled-inputs")
         if args.dialog_fail_on_unlabeled_inputs:
