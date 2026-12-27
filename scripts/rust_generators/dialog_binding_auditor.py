@@ -571,6 +571,36 @@ def audit_menu_dialog_dispatch(menus_rs: Path, dispatch_sources: List[Path]) -> 
     }
 
 
+def render_markdown(report: Dict[str, Any]) -> str:
+    """Concise Markdown summary of the audit report."""
+    lines = [
+        "# Dialog binding audit", "",
+        "## Unwired controls", "",
+        f"- Controls: {report.get('total_unwired_controls', 0)}",
+        f"- Buttons: {report.get('total_unwired_buttons', 0)}",
+        f"- Combos: {report.get('total_unwired_combos', 0)}", "",
+    ]
+    style = report.get("control_style_consistency")
+    if style:
+        styled, legacy = style.get("styled_count", 0), style.get("legacy_count", 0)
+        lines += ["## Control style consistency", "",
+                  f"- Styled: {styled} / {styled + legacy} ({style.get('consistency_pct')}%)", ""]
+        locs = style.get("unmigrated_locations") or []
+        if locs:
+            lines += ["| file | line | widget |", "| --- | --- | --- |"]
+            lines += [f"| {r['file']} | {r['line']} | {r['widget']} |" for r in locs]
+            lines.append("")
+    if "menus_dialog_ids_count" in report:
+        missing = report.get("missing_dialog_dispatches") or []
+        lines += ["## Menu-to-dialog dispatch", "",
+                  f"- Menu dialog ids: {report['menus_dialog_ids_count']}",
+                  f"- Dispatched prefixes: {', '.join(report.get('dispatched_prefixes') or []) or 'none'}",
+                  f"- Missing dispatches: {report.get('missing_dialog_dispatches_count', len(missing))}"]
+        lines += [f"  - {m}" for m in missing]
+        lines.append("")
+    return "\n".join(lines)
+
+
 def main(argv: List[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Audit unwired/dead UI button calls in Rust UI code.")
     parser.add_argument("--audit-control-style", action="store_true", help="Add control_style_consistency to the report: legacy ui.checkbox/radio calls vs --styled-prefix wrappers under --source-dir.")
@@ -590,6 +620,7 @@ def main(argv: List[str] | None = None) -> int:
     parser.add_argument("--menus-rs", default=None, help="Optional menus source file: cross-check string dialog ids it opens (`.dialog = Some(\"id\".to_string())`) against `\"id\" =>` dispatch arms; adds menus_dialog_ids_count / missing_dialog_dispatches(_count) to the report.")
     parser.add_argument("--dialogs-rs", default=None, help="With --menus-rs, dispatch source file (default: every dialogs.rs under --source-dir, else all scanned files).")
     parser.add_argument("--fail-on-missing-dialog-dispatch", action="store_true", help="With --menus-rs, exit 2 when missing_dialog_dispatches_count > 0.")
+    parser.add_argument("--markdown", default=None, help="Optional Markdown summary output path (unwired counts, control style consistency, menu dispatch status).")
     args = parser.parse_args(argv)
 
     if args.fail_on_regression and not args.baseline:
@@ -763,6 +794,10 @@ def main(argv: List[str] | None = None) -> int:
         out = Path(args.output_report)
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(text + "\n", encoding="utf-8")
+    if args.markdown:
+        md_path = Path(args.markdown)
+        md_path.parent.mkdir(parents=True, exist_ok=True)
+        md_path.write_text(render_markdown(report), encoding="utf-8")
     print(text)
     if args.fail_on_regression and regressions:
         return 1

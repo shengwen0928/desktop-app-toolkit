@@ -468,6 +468,7 @@ def main() -> int:
             "--source-dir", str(args.full_ui_dialog_dir.resolve(strict=True)),
             "--include-controls", "--include-egui",
             "--output-report", str(full_ui_report),
+            "--markdown", str(rep / f"{pre}dialog_bindings.md"),
         ]
         if args.dialog_audit_control_style:
             dialog_args.append("--audit-control-style")
