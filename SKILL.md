@@ -1910,3 +1910,11 @@ Wave 263：`i18n_parity_auditor.py --audit-cmd-labels-dir DIR` 遞迴檢查 Rust
 - 以 `--process-name NAME`（如 `acad.exe`、`aiwcad.exe`）或 `--pid INT` 指定程序，`--title-regex REGEX` 可再過濾特定對話框；`--list` 逐行輸出 `{hwnd, pid, process_name, title, class_name, rect: [x,y,w,h], client_size: [cw,ch]}`。
 - `--record-key KEY --reference-sizes-json PATH` 將符合視窗的 `[w, h]` 合併寫入 `{dialog_key: [w, h]}` 對照表（保留其他鍵、原子取代），可直接交給 `interactive_click_parity_auditor.py --reference-sizes-json` 驗證 1:1 尺寸一致；`--size-source client` 可改記錄 client 尺寸（預設為視窗外框）。
 - `--screenshot-png PATH` 以 PrintWindow 擷取符合視窗存成 PNG（純 stdlib 編碼）；`--output-json PATH` 輸出完整 JSON 報告（`count`、`windows`、`selected`、`recorded`）。無符合視窗而要求記錄或截圖時 exit 1。
+
+## Wave 274
+
+- 新增 `scripts/rust_generators/reference_app_batch_harvester.py`（`toolkit.py reference-app-batch-harvester`）：純 stdlib + Win32 ctypes，重用 `os_window_probe.py` 的視窗列舉、尺寸合併與截圖函式；非 Windows 主機以 exit 2 明確告知。
+- 以 `--process-name NAME`（如 `acad.exe`）與 `--commands-json PATH`（`{name, command, wait_ms?, close_keys?}` 清單，或 `["UNITS", "PLOT", ...]` 純字串清單）自動驅動任一執行中的參考應用程式：每個指令先送兩次 Escape 回到閒置狀態，以 `SetForegroundWindow`（失敗時以 Alt 輕點後備）聚焦主視窗，再以 `SendInput` 的 `KEYEVENTF_UNICODE` 送出指令文字與 Enter（不受鍵盤配置／IME 影響）。
+- 等待 `wait_ms`（預設 `--wait-ms 800`）期間輪詢偵測新出現的可見視窗（HWND 不在基準快照內，優先 `#32770` 對話框類別，否則取 `w >= 120 and h >= 80` 的非主視窗），將其 `[w, h]` 原子合併寫入 `--reference-sizes-json`，並以 `os_window_probe.screenshot_window` 將 PNG 存為 `--out-dir/<name>.png`；`--reference-map-json` 同步寫出 `{name: 絕對 PNG 路徑}`，可直接交給 `visual_screenshot_parity_auditor.py --reference-map`。
+- 每個指令於 `try ... finally` 內送出 Escape（或 `close_keys`）並等待 250ms 關閉對話框，單一指令失敗不中斷後續批次；`--output-json` 輸出 `{total, harvested, failed, results: [...]}`，任一指令失敗時 exit 1。
+- `--dry-run` 只驗證計畫並列出目標程序的視窗，不送出任何鍵盤輸入。
