@@ -267,6 +267,12 @@ def main() -> int:
                      help="Pass --audit-placeholders to the full-UI dialog-binding-auditor step.")
     six.add_argument("--dialog-fail-on-placeholders", action="store_true",
                      help="Pass --fail-on-placeholders to the full-UI dialog-binding-auditor step (also enables the audit).")
+    six.add_argument("--dialog-audit-unwired-status-notes", action="store_true",
+                     help="Pass --audit-unwired-status-notes to the full-UI dialog-binding-auditor step.")
+    six.add_argument("--dialog-max-unwired-status-notes", type=int, default=None,
+                     help="Pass --max-unwired-status-notes to the full-UI dialog-binding-auditor step.")
+    six.add_argument("--dialog-fail-on-unwired-status-notes", action="store_true",
+                     help="Pass --fail-on-unwired-status-notes to the full-UI dialog-binding-auditor step (also enables the audit).")
     six.add_argument("--dialog-audit-scroll-shrink", action="store_true",
                      help="Pass --audit-scroll-shrink to the full-UI dialog-binding-auditor step.")
     six.add_argument("--dialog-fail-on-scroll-shrink", action="store_true",
@@ -583,6 +589,12 @@ def main() -> int:
             dialog_args.append("--audit-placeholders")
         if args.dialog_fail_on_placeholders:
             dialog_args.append("--fail-on-placeholders")
+        if args.dialog_audit_unwired_status_notes:
+            dialog_args.append("--audit-unwired-status-notes")
+        if args.dialog_max_unwired_status_notes is not None:
+            dialog_args += ["--max-unwired-status-notes", str(args.dialog_max_unwired_status_notes)]
+        if args.dialog_fail_on_unwired_status_notes:
+            dialog_args.append("--fail-on-unwired-status-notes")
         if args.dialog_audit_scroll_shrink or args.dialog_fail_on_scroll_shrink:
             dialog_args.append("--audit-scroll-shrink")
         if args.dialog_fail_on_scroll_shrink:
@@ -839,6 +851,8 @@ def main() -> int:
     if args.dialog_audit_placeholders or args.dialog_fail_on_placeholders:
         mode = "fail-on-placeholders" if args.dialog_fail_on_placeholders else "audit-placeholders"
         print(f"[parity-pipeline] dialog_placeholder_audit: active ({mode})", flush=True)
+    if args.dialog_audit_unwired_status_notes or args.dialog_max_unwired_status_notes is not None or args.dialog_fail_on_unwired_status_notes:
+        print("[parity-pipeline] dialog_unwired_status_notes_audit: active", flush=True)
     if args.visual_inner_inset_px > 0:
         print(f"[parity-pipeline] visual_inner_inset_px: {args.visual_inner_inset_px}", flush=True)
     if args.visual_baseline_report is not None:

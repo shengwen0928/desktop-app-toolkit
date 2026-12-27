@@ -268,6 +268,9 @@ def _extract_dialogs(data: Dict[str, Any]) -> Dict[str, Any]:
     unlabeled_text_inputs_count = data.get("unlabeled_text_inputs_count")
     if _is_count(unlabeled_text_inputs_count):
         out["unlabeled_text_inputs_count"] = unlabeled_text_inputs_count
+    unwired_status_notes_count = data.get("unwired_status_notes_count")
+    if _is_count(unwired_status_notes_count):
+        out["unwired_status_notes_count"] = unwired_status_notes_count
     unlabeled_drag_values_count = data.get("unlabeled_drag_values_count")
     if _is_count(unlabeled_drag_values_count):
         out["unlabeled_drag_values_count"] = unlabeled_drag_values_count
@@ -1172,6 +1175,7 @@ _BASELINE_RULES = (
     ("dialog_bindings", "unwired_controls", "up_bad"),
     ("dialog_bindings", "unwired_combos", "up_bad"),
     ("full_ui_dialog_bindings", "unwired_controls", "up_bad"),
+    ("full_ui_dialog_bindings", "unwired_status_notes_count", "up_bad"),
     ("engine_stubs", "total_stubs", "up_bad"),
     ("engine_stubs", "local_implementable_stubs_count", "up_bad"),
     ("icon_parity", "missing_referenced_count", "up_bad"),
@@ -1494,6 +1498,8 @@ def build_dashboard(
     if dialog_report is not None:
         d = _load_json_object(dialog_report, "dialog")
         sections["dialog_bindings"] = _extract_dialogs(d)
+        if _is_count(d.get("unwired_status_notes_count")):
+            sections["full_ui_dialog_bindings"] = {"unwired_status_notes_count": d["unwired_status_notes_count"]}
         placeholder_audit = d.get("placeholder_audit")
         if isinstance(placeholder_audit, dict):
             count = placeholder_audit.get("count")
@@ -1507,11 +1513,18 @@ def build_dashboard(
                     },
                 }
         regressions.extend(_collect_regressions(d, "dialog_bindings"))
+        if _is_count(d.get("unwired_status_notes_count")):
+            regressions.extend(_collect_regressions(d, "full_ui_dialog_bindings"))
         control_style = _extract_control_style(d) or control_style
     if full_ui_dialog_report is not None:
         d = _load_json_object(full_ui_dialog_report, "full_ui_dialog")
         control_style = _extract_control_style(d) or control_style
-        sections["full_ui_dialog_bindings"] = _extract_full_ui_dialogs(d)
+        full_ui_dialogs = _extract_full_ui_dialogs(d)
+        if "unwired_status_notes_count" not in full_ui_dialogs:
+            dialog_status_count = sections.get("full_ui_dialog_bindings", {}).get("unwired_status_notes_count")
+            if _is_count(dialog_status_count):
+                full_ui_dialogs["unwired_status_notes_count"] = dialog_status_count
+        sections["full_ui_dialog_bindings"] = full_ui_dialogs
         regressions.extend(_collect_regressions(d, "full_ui_dialog_bindings"))
     if stub_report is not None:
         d = _load_json_object(stub_report, "stub")
@@ -1575,6 +1588,18 @@ def build_dashboard(
     if dialog_placeholders is not None:
         out["dialog_placeholders"] = dialog_placeholders
     gate_checklist = _build_gate_checklist(sections, control_style)
+    unwired_status_counts = [
+        report.get("unwired_status_notes_count")
+        for report in (sections.get("dialog_bindings"), sections.get("full_ui_dialog_bindings"))
+        if isinstance(report, dict) and _is_count(report.get("unwired_status_notes_count"))
+    ]
+    if unwired_status_counts:
+        n = max(unwired_status_counts)
+        gate_checklist.append({
+            "gate": "UI unwired runtime notes 0",
+            "status": "PASS" if n == 0 else "FAIL",
+            "detail": f"count={n}",
+        })
     if dialog_placeholders is not None:
         n = dialog_placeholders["count"]
         gate_checklist.append({

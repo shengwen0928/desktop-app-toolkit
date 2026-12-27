@@ -114,6 +114,32 @@ PLACEHOLDER_RE = re.compile(
     re.IGNORECASE,
 )
 RUST_STRING_RE = re.compile(r'"(?:\\.|[^"\\])*"|r(#+)?"[\s\S]*?"\1')
+UNWIRED_STATUS_RE = re.compile(r"not\s+yet\s+wired|not\s+yet\s+implemented|coming\s+soon", re.IGNORECASE)
+
+
+def audit_unwired_status_notes(source_dir: Path, exclude_dirs: List[str] | None = None) -> Dict[str, Any]:
+    """Find partial/unwired runtime notices in non-test Rust string literals."""
+    locations: List[Dict[str, Any]] = []
+    if source_dir.is_file() and _is_test_file(source_dir):
+        return {"unwired_status_notes_count": 0, "unwired_status_notes": []}
+    for rust_file in iter_rust_files(source_dir, exclude_dirs):
+        try:
+            cleaned = _clean_source(rust_file.read_text(encoding="utf-8", errors="ignore"))
+        except OSError:
+            continue
+        rel = rust_file.name if source_dir.is_file() else rust_file.relative_to(source_dir).as_posix()
+        for literal in RUST_STRING_RE.finditer(cleaned):
+            value = literal.group(0)
+            for match in UNWIRED_STATUS_RE.finditer(value):
+                line = cleaned.count("\n", 0, literal.start() + match.start()) + 1
+                line_start = cleaned.rfind("\n", 0, literal.start() + match.start()) + 1
+                line_end = cleaned.find("\n", literal.start() + match.end())
+                if line_end == -1:
+                    line_end = len(cleaned)
+                snippet = " ".join(cleaned[line_start:line_end].split())[:180]
+                locations.append({"file": rel, "line": line, "snippet": snippet})
+    locations.sort(key=lambda item: (item["file"], item["line"], item["snippet"]))
+    return {"unwired_status_notes_count": len(locations), "unwired_status_notes": locations}
 
 
 def audit_placeholders(source_dir: Path, exclude_dirs: List[str] | None = None) -> Dict[str, Any]:
@@ -1393,6 +1419,9 @@ def main(argv: List[str] | None = None) -> int:
     parser.add_argument("--audit-all-rust-safety", action="store_true", help="Audit deprecated egui APIs, panic-safety calls, unsafe code, and unbounded scroll shrink chains.")
     parser.add_argument("--fail-on-all-rust-safety", action="store_true", help="Audit all four Rust static code-quality/safety checks and exit 1 when any violations are found.")
     parser.add_argument("--fail-on-placeholders", action="store_true", help="Exit 1 when placeholder notices are found (also enables the audit).")
+    parser.add_argument("--audit-unwired-status-notes", action="store_true", help="Add partial/unwired runtime status string notices to the report.")
+    parser.add_argument("--max-unwired-status-notes", type=int, default=None, help="Exit 1 when the unwired runtime status note count exceeds this value; also enables the audit.")
+    parser.add_argument("--fail-on-unwired-status-notes", action="store_true", help="Exit 1 when any unwired runtime status notes are found (equivalent to --max-unwired-status-notes 0).")
     parser.add_argument("--audit-scroll-shrink", action="store_true", help="Audit vertical ScrollArea auto_shrink([false, true]) chains without min_scrolled_height.")
     parser.add_argument("--fail-on-scroll-shrink", action="store_true", help="With --audit-scroll-shrink, exit 1 when unbounded scroll shrink chains are found.")
     parser.add_argument("--audit-deprecated-egui", action="store_true", help="Find deprecated egui APIs in non-test Rust source files.")
@@ -1402,6 +1431,9 @@ def main(argv: List[str] | None = None) -> int:
     parser.add_argument("--audit-unsafe-code", action="store_true", help="Find unsafe blocks, functions, impls/traits, and unsafe_code allowances in non-test Rust source files.")
     parser.add_argument("--fail-on-unsafe-code", action="store_true", help="With --audit-unsafe-code, exit 1 when unsafe-code violations are found.")
     args = parser.parse_args(argv)
+
+    if args.max_unwired_status_notes is not None and args.max_unwired_status_notes < 0:
+        parser.error("--max-unwired-status-notes must be non-negative")
 
     if args.audit_all_static_a11y or args.fail_on_all_static_a11y:
         args.audit_unlabeled_inputs = True
@@ -1500,6 +1532,8 @@ def main(argv: List[str] | None = None) -> int:
     }
     if args.audit_placeholders or args.fail_on_placeholders:
         report["placeholder_audit"] = audit_placeholders(src_root, args.exclude_dirs)
+    if args.audit_unwired_status_notes or args.fail_on_unwired_status_notes or args.max_unwired_status_notes is not None:
+        report.update(audit_unwired_status_notes(src_root, args.exclude_dirs))
     if args.audit_unlabeled_inputs:
         report.update(audit_unlabeled_text_inputs(src_root, args.exclude_dirs))
     if args.audit_unlabeled_drag_values:
@@ -1662,6 +1696,13 @@ def main(argv: List[str] | None = None) -> int:
     if args.fail_on_placeholders and report.get("placeholder_audit", {}).get("count", 0) > 0:
         count = report["placeholder_audit"]["count"]
         print(f"unfinished UI placeholders found: {count}", file=sys.stderr)
+        return 1
+    unwired_status_count = report.get("unwired_status_notes_count", 0)
+    if args.fail_on_unwired_status_notes and unwired_status_count > 0:
+        print(f"unwired runtime status notes found: {unwired_status_count}", file=sys.stderr)
+        return 1
+    if args.max_unwired_status_notes is not None and unwired_status_count > args.max_unwired_status_notes:
+        print(f"unwired runtime status notes {unwired_status_count} exceed maximum {args.max_unwired_status_notes}", file=sys.stderr)
         return 1
     if args.fail_on_scroll_shrink and report.get("unbounded_scroll_shrink_count", 0) > 0:
         count = report["unbounded_scroll_shrink_count"]

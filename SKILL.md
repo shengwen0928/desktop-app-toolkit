@@ -1858,3 +1858,7 @@ Wave 263：`i18n_parity_auditor.py --audit-cmd-labels-dir DIR` 遞迴檢查 Rust
 ## Wave 262
 
 `menu_shortcut_parity_auditor.py` 新增 `--audit-unbound-shortcuts`／`--fail-on-unbound-shortcuts`（搭配可重複之 `--exclude-unbound-shortcut "KEY:ID"`），驗證所有 engine `CommandSpec` 與 `UI_COMMANDS` 顯示的快捷鍵皆已於 `builtin_shortcuts()` 綁定；`parity_pipeline.py` 轉發 `--menu-audit-unbound-shortcuts`／`--menu-fail-on-unbound-shortcuts`／`--menu-exclude-unbound-shortcut`；`parity_dashboard.py` 新增第 18 道零迴歸閘門 `Menu shown shortcuts 100% bound`。
+
+## Wave 264
+
+`dialog_binding_auditor.py` 新增 `--audit-unwired-status-notes`、`--max-unwired-status-notes INT`、`--fail-on-unwired-status-notes`，掃描非測試 Rust 字串中的 `not yet wired`、`not yet implemented`、`coming soon` 執行時狀態提示；`parity_pipeline.py` 對應轉發 `--dialog-audit-unwired-status-notes`、`--dialog-max-unwired-status-notes`、`--dialog-fail-on-unwired-status-notes`。Dashboard 有計數欄位時新增零迴歸閘門 `UI unwired runtime notes 0`。
