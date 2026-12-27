@@ -263,16 +263,88 @@ def batch_markdown(rep: Dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def load_capture_screens(path: Path) -> List[Dict[str, Any]]:
+    """Collect existing accessibility captures from a live UI capture manifest."""
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    steps = data.get("steps") if isinstance(data, dict) else None
+    if not isinstance(steps, list):
+        raise ValueError("capture manifest needs a 'steps' list")
+    screens = []
+    for step in steps:
+        if not isinstance(step, dict) or not step.get("out_a11y_json"):
+            continue
+        src = Path(step["out_a11y_json"])
+        if not src.is_file():
+            continue
+        screens.append({"name": str(step.get("name") or f"screen{len(screens) + 1}"),
+                        "input": src.name, "path": src})
+    return screens
+
+
+def audit_capture_manifest(screens: List[Dict[str, Any]]) -> Dict[str, Any]:
+    per_screen = []
+    for screen in screens:
+        elements = find_elements(json.loads(screen["path"].read_text(encoding="utf-8-sig")))
+        rep = audit(elements, None)
+        rep["name"] = screen["name"]
+        rep["input"] = screen["input"]
+        per_screen.append(rep)
+    return {
+        "mode": "capture_manifest",
+        "screens_audited": len(per_screen),
+        "total_elements": sum(r["summary"]["total_elements"] for r in per_screen),
+        "total_issues": sum(r["summary"]["unlabeled_interactive"] for r in per_screen),
+        "screens": per_screen,
+    }
+
+
+def capture_manifest_markdown(rep: Dict[str, Any]) -> str:
+    lines = ["# Accessibility Capture Manifest Audit", "",
+             "| Screens audited | Total elements | Unnamed interactive controls |",
+             "|---:|---:|---:|",
+             f"| {rep['screens_audited']} | {rep['total_elements']} | {rep['total_issues']} |",
+             "", "## Per-screen", "",
+             "| Screen | Elements | Unnamed interactive controls |",
+             "|---|---:|---:|"]
+    for screen in rep["screens"]:
+        summary = screen["summary"]
+        lines.append(f"| {screen['name']} | {summary['total_elements']} | {summary['unlabeled_interactive']} |")
+    return "\n".join(lines) + "\n"
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(description="Generic accessibility tree parity auditor.")
     grp = p.add_mutually_exclusive_group(required=True)
     grp.add_argument("--input-json", help="Accessibility tree / ui.elements JSON")
     grp.add_argument("--inputs-json", help="Batch manifest: [{name,input_json,viewport}] or {screens:[...]}")
+    grp.add_argument("--capture-manifest", help="live_ui_capture.py manifest JSON")
     p.add_argument("--viewport", type=parse_viewport, default=None, help="WxH for out-of-bounds checks")
     p.add_argument("--out-json", default=None)
     p.add_argument("--out-md", default=None)
     p.add_argument("--fail-on-issues", action="store_true", help="Exit 1 if critical a11y defects > 0")
     a = p.parse_args(argv)
+
+    if a.capture_manifest:
+        man = Path(a.capture_manifest)
+        if not man.is_file():
+            print(f"error: capture manifest not found: {man}", file=sys.stderr)
+            return 2
+        try:
+            rep = audit_capture_manifest(load_capture_screens(man))
+        except (json.JSONDecodeError, ValueError, OSError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+        rep["input"] = man.name
+        if a.out_json:
+            o = Path(a.out_json)
+            o.parent.mkdir(parents=True, exist_ok=True)
+            o.write_text(json.dumps(rep, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        if a.out_md:
+            o = Path(a.out_md)
+            o.parent.mkdir(parents=True, exist_ok=True)
+            o.write_text(capture_manifest_markdown(rep), encoding="utf-8")
+        print(json.dumps({k: v for k, v in rep.items() if k != "screens"}, indent=2, ensure_ascii=False))
+        return 1 if a.fail_on_issues and rep["total_issues"] > 0 else 0
 
     if a.inputs_json:
         man = Path(a.inputs_json)
