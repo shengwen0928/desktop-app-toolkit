@@ -1871,3 +1871,9 @@ Wave 263：`i18n_parity_auditor.py --audit-cmd-labels-dir DIR` 遞迴檢查 Rust
 ## Wave 266
 
 `portability_audit.py` 新增 `--audit-encoding`，掃描 `.py`、`.md`、`.rs`、`.tsv`、`.json`、`.toml` 的無效 UTF-8、U+FFFD 與連續四個以上問號；`--fail-on-encoding-corruption` 會啟用稽核，並在發現損壞時回報失敗。編輯文字檔請使用 Python `pathlib.Path.write_text(..., encoding='utf-8')` 寫入，避免 Windows PowerShell ANSI 寫入導致文字損壞。
+
+## Wave 267
+
+`dialog_binding_auditor.py` 新增通用的「全對話框視覺覆蓋」稽核，確保與參考應用 1:1 對齊時不漏任何對話框：`--audit-dialog-visual-coverage` 以與 `--menus-rs` 相同的 `"<id>" =>` 分派抽取器，自 `--dialogs-rs`（未給時為掃描目錄下的 `dialogs.rs`）取出所有已註冊對話框 ID，並與 `--visual-report`（`visual_screenshot_parity_auditor.py` 批次報告）中的畫面名稱比對（不分大小寫，可省略 `_dialog` 後綴，例如 `units_dialog` 涵蓋 `units`）。報告新增 `dialog_visual_coverage`：`total_registered_dialogs`、`visually_audited_count`、`missing_visual_audit_count`、`coverage_pct`、`audited_dialogs`、`missing_visual_audit_dialogs`。`--emit-missing-capture-plan PATH` 會為每個尚未覆蓋的對話框輸出一個 `live_ui_capture.py` 可直接執行的步驟（`name`、`command`、`wait_ms: 400`）；`live_ui_capture.py` 的 `screenshot` 步驟因此新增選用欄位 `command`（先經 `cmdline.input` 開啟對話框，等待 `wait_ms` 後再截圖）。
+
+`parity_pipeline.py` 對應新增 `--dialog-audit-visual-coverage`、`--dialog-emit-missing-capture-plan PATH`、`--dialog-dialogs-rs PATH`，並自動帶入管線的 `--visual-report`（或既有的 `<prefix>visual_*.json`）。`parity_dashboard.py` 在 `dialog_visual_coverage` 存在時，於摘要與 Markdown 報告顯示 `dialog_visual_coverage_pct` 與 `missing_visual_audit_count`。

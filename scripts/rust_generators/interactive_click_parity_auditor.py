@@ -1,0 +1,546 @@
+#!/usr/bin/env python3
+"""Generic live interactive button-click & dialog-popup parity auditor.
+
+Drives any desktop app that exposes a newline-delimited JSON-RPC control channel over loopback
+TCP (request ``{"id", "method", "params"}``, reply ``{"ok", "result" | "error"}``).  For every
+case in a spec file it triggers a dialog, waits for it to open, reads the live UI state and
+accessibility tree, verifies size / labels / clipping, optionally clicks buttons, closes the
+dialog and confirms it closed.  Python stdlib only.
+
+Method names default to the AIWCAD-style protocol (``cmdline.input``, ``ui.inspect``,
+``ui.elements``, ``ui.click``, ``ui.key``) and can be remapped with ``--*-method`` flags so
+other apps (``command.run``, ``ui.state``, ``ui.a11y`` ...) work unchanged.
+
+``--emit-default-spec-from-dialogs FILE`` scans a Rust dialog dispatcher for every registered
+dialog id (string match arms) and writes a ready-to-run spec so no dialog is missed.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import socket
+import sys
+import time
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+BUTTON_ROLES = {"button", "pushbutton", "push_button", "toggle_button", "togglebutton"}
+DEFAULT_CLOSE = "ui.dialog.close"
+
+
+# --------------------------------------------------------------------------- client
+
+class Channel:
+    """Newline-delimited JSON-RPC client (same wire protocol as live_ui_capture.Channel)."""
+
+    def __init__(self, host: str, port: int, token: Optional[str], timeout: float):
+        self.token = token
+        self.next_id = 1
+        self.default_timeout = timeout
+        self.sock = socket.create_connection((host, port), timeout=timeout)
+        self.sock.settimeout(timeout)
+        self.buf = b""
+
+    def call(self, method: str, params: Optional[Dict[str, Any]] = None,
+             timeout: Optional[float] = None) -> Dict[str, Any]:
+        req_id = self.next_id
+        req: Dict[str, Any] = {"id": req_id, "method": method, "params": params or {}}
+        if self.token:
+            req["token"] = self.token
+        self.next_id += 1
+        budget = self.default_timeout if timeout is None else timeout
+        deadline = time.monotonic() + budget
+        self.sock.sendall(json.dumps(req).encode("utf-8") + b"\n")
+        while True:
+            # Read until a full line is buffered, honouring the overall deadline.
+            while b"\n" not in self.buf:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise socket.timeout(f"no reply to {method!r} (id {req_id}) within {budget:.2f}s")
+                self.sock.settimeout(remaining)
+                chunk = self.sock.recv(65536)
+                if not chunk:
+                    raise ConnectionError("control channel closed")
+                self.buf += chunk
+            line, self.buf = self.buf.split(b"\n", 1)
+            if not line.strip():
+                continue
+            reply = json.loads(line.decode("utf-8"))
+            if not isinstance(reply, dict):
+                raise ValueError(f"non-object JSON-RPC reply to id {req_id}: {reply!r}")
+            # A reply without an id (some servers omit it) is accepted; a different id is a stale
+            # reply from an earlier timed-out call, so discard it and keep reading.
+            if reply.get("id") == req_id:
+                return reply
+
+    def close(self) -> None:
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+
+# --------------------------------------------------------------------------- a11y helpers
+
+def element_list(result: Any, _depth: int = 0) -> List[Dict[str, Any]]:
+    """Element list from a bare list, {"elements": [...]} or a {"result": ...} wrapper."""
+    if isinstance(result, list):
+        return [e for e in result if isinstance(e, dict)]
+    if isinstance(result, dict) and _depth < 4:
+        for key in ("elements", "items", "nodes"):
+            if isinstance(result.get(key), list):
+                return [e for e in result[key] if isinstance(e, dict)]
+        if "result" in result:
+            return element_list(result["result"], _depth + 1)
+    return []
+
+
+def element_rect(el: Dict[str, Any]) -> Optional[Tuple[float, float, float, float]]:
+    """(x, y, w, h) from a [x, y, w, h] list or {x, y, w, h} dict, else None."""
+    for key in ("rect", "bounds", "bbox"):
+        r = el.get(key)
+        try:
+            if isinstance(r, (list, tuple)) and len(r) >= 4:
+                x, y, w, h = (float(v) for v in r[:4])
+            elif isinstance(r, dict):
+                x, y, w, h = (float(r[k]) for k in ("x", "y", "w", "h"))
+            else:
+                continue
+        except (KeyError, TypeError, ValueError):
+            continue
+        if w > 0 and h > 0:
+            return x, y, w, h
+    return None
+
+
+def element_key(el: Dict[str, Any]) -> Any:
+    for k in ("id", "element_id", "node_id", "automation_id"):
+        if el.get(k) not in (None, ""):
+            return str(el[k])
+    return (str(el.get("role", "")), str(el.get("label", el.get("name", ""))), element_rect(el))
+
+
+def is_visible(el: Dict[str, Any]) -> bool:
+    return el.get("visible", True) is not False
+
+
+def label_of(el: Dict[str, Any]) -> str:
+    return str(el.get("label", el.get("name", "")) or "").strip()
+
+
+def is_button(el: Dict[str, Any]) -> bool:
+    return str(el.get("role", "")).casefold().replace(" ", "_") in BUTTON_ROLES
+
+
+def union_box(els: List[Dict[str, Any]]) -> Optional[List[float]]:
+    box: Optional[List[float]] = None
+    for el in els:
+        r = element_rect(el)
+        if r is None:
+            continue
+        x, y, w, h = r
+        box = ([x, y, x + w, y + h] if box is None else
+               [min(box[0], x), min(box[1], y), max(box[2], x + w), max(box[3], y + h)])
+    return box
+
+
+def analyse_popup(new_els: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Size, button count, unlabeled buttons and clipped widgets of the newly appeared elements."""
+    visible = [e for e in new_els if is_visible(e)]
+    box = union_box(visible)
+    buttons = [e for e in visible if is_button(e)]
+    unlabeled = [element_key(e) for e in buttons if not label_of(e)]
+    unlabeled = [k if isinstance(k, str) else list(k) for k in unlabeled]
+    # The popup frame is the largest new element; widgets poking out of it are clipped.
+    frame = None
+    best = 0.0
+    for e in visible:
+        r = element_rect(e)
+        if r and r[2] * r[3] > best:
+            best, frame = r[2] * r[3], r
+    clipped: List[Dict[str, Any]] = []
+    if frame and box:
+        fx0, fy0, fx1, fy1 = frame[0], frame[1], frame[0] + frame[2], frame[1] + frame[3]
+        for e in visible:
+            r = element_rect(e)
+            if r is None:
+                continue
+            x, y, w, h = r
+            if x < fx0 - 1 or y < fy0 - 1 or x + w > fx1 + 1 or y + h > fy1 + 1:
+                clipped.append({"label": label_of(e), "role": e.get("role"), "rect": [x, y, w, h]})
+    return {
+        "element_count": len(visible),
+        "button_count": len(buttons),
+        "buttons": [label_of(e) for e in buttons],
+        "unlabeled_buttons": unlabeled,
+        "clipped_widgets": clipped,
+        "bounds": box,
+        "size": [round(box[2] - box[0]), round(box[3] - box[1])] if box else None,
+        "frame_size": [round(frame[2]), round(frame[3])] if frame else None,
+    }
+
+
+# --------------------------------------------------------------------------- audit
+
+class Auditor:
+    def __init__(self, ch: Channel, args: argparse.Namespace):
+        self.ch = ch
+        self.args = args
+        self.timeout = max(0.05, args.timeout_ms / 1000.0)
+
+    def rpc(self, method: str, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        try:
+            return self.ch.call(method, params or {}, timeout=self.timeout)
+        except (OSError, ValueError) as e:
+            return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+    def elements(self) -> Optional[List[Dict[str, Any]]]:
+        reply = self.rpc(self.args.a11y_method)
+        if not reply.get("ok"):
+            return None
+        return element_list(reply.get("result"))
+
+    def trigger(self, case: Dict[str, Any]) -> Dict[str, Any]:
+        cmd = str(case["trigger_command"])
+        method = case.get("trigger_method") or self.args.trigger_method
+        if method == "cmdline.input":
+            params: Dict[str, Any] = {"text": self.args.trigger_prefix + cmd}
+        else:
+            params = {"command": cmd, "params": case.get("trigger_params", {})}
+        return self.rpc(method, params)
+
+    def close(self, case: Dict[str, Any]) -> Tuple[bool, str]:
+        close_cmd = case.get("close_command", DEFAULT_CLOSE)
+        errors: List[str] = []
+        for method, params in ((close_cmd, {}),
+                               (self.args.key_method, {"key": "escape"}),
+                               ("cmdline.key", {"key": "escape"})):
+            reply = self.rpc(method, params)
+            if reply.get("ok"):
+                return True, method
+            errors.append(f"{method}: {reply.get('error')}")
+        return False, "; ".join(errors)
+
+    def wait_for(self, baseline: set, want_open: bool) -> Tuple[List[Dict[str, Any]], bool]:
+        """Poll until new elements appear (want_open) or vanish (not want_open)."""
+        deadline = time.time() + self.timeout
+        new: List[Dict[str, Any]] = []
+        while True:
+            els = self.elements()
+            if els is not None:
+                new = [e for e in els if element_key(e) not in baseline and is_visible(e)]
+                if bool(new) == want_open:
+                    return new, True
+            if time.time() >= deadline:
+                return new, False
+            time.sleep(0.1)
+
+    def run_case(self, case: Dict[str, Any]) -> Dict[str, Any]:
+        rec: Dict[str, Any] = {"name": case.get("name"), "trigger_command": case.get("trigger_command"),
+                               "ok": False, "failures": []}
+        fails: List[str] = rec["failures"]
+        t0 = time.time()
+        try:
+            base_els = self.elements()
+            if base_els is None:
+                fails.append("a11y query failed before trigger")
+                return rec
+            baseline = {element_key(e) for e in base_els}
+            reply = self.trigger(case)
+            if not reply.get("ok"):
+                fails.append(f"trigger failed: {reply.get('error')}")
+                return rec
+            new, opened = self.wait_for(baseline, True)
+            rec["opened"] = opened
+            if not opened:
+                fails.append("dialog did not open within timeout")
+                return rec
+            state = self.rpc(self.args.state_method)
+            rec["state_ok"] = bool(state.get("ok"))
+            info = analyse_popup(new)
+            rec.update(info)
+            exp = case.get("expected_size")
+            if isinstance(exp, (list, tuple)) and len(exp) == 2:
+                actual = info.get("frame_size") or info.get("size")
+                rec["expected_size"] = [int(exp[0]), int(exp[1])]
+                if actual is None:
+                    fails.append("no bounds to compare with expected_size")
+                else:
+                    delta = [actual[0] - int(exp[0]), actual[1] - int(exp[1])]
+                    rec["size_delta_px"] = delta
+                    if max(abs(delta[0]), abs(delta[1])) > self.args.size_tol_px:
+                        fails.append(f"size mismatch: actual={actual} expected={list(exp)}")
+            if info["clipped_widgets"]:
+                fails.append(f"{len(info['clipped_widgets'])} overflow/clipped widget(s)")
+            if info["unlabeled_buttons"]:
+                fails.append(f"{len(info['unlabeled_buttons'])} unlabeled button(s)")
+            rec["clicks"] = []
+            for wanted in case.get("click_buttons") or []:
+                rec["clicks"].append(self.click(str(wanted), new, fails))
+            closed_ok, how = self.close(case)
+            rec["close_via"] = how
+            if not closed_ok:
+                fails.append(f"close failed: {how}")
+            _, still_open = self.wait_for(baseline, False)
+            rec["closed"] = still_open
+            if not still_open:
+                fails.append("dialog did not close cleanly")
+        except Exception as e:  # noqa: BLE001 - record and continue with the next case
+            fails.append(f"{type(e).__name__}: {e}")
+        finally:
+            rec["elapsed_sec"] = round(time.time() - t0, 3)
+            rec["ok"] = not fails
+        return rec
+
+    def click(self, wanted: str, new: List[Dict[str, Any]], fails: List[str]) -> Dict[str, Any]:
+        needle = wanted.casefold()
+        for e in new:
+            r = element_rect(e)
+            if r and is_visible(e) and needle in label_of(e).casefold():
+                x, y, w, h = r
+                reply = self.rpc(self.args.click_method, {"x": x + w / 2, "y": y + h / 2,
+                                                          "button": "left"})
+                ok = bool(reply.get("ok"))
+                if not ok:
+                    fails.append(f"click {wanted!r} failed: {reply.get('error')}")
+                return {"button": wanted, "ok": ok}
+        fails.append(f"button {wanted!r} not found")
+        return {"button": wanted, "ok": False}
+
+
+# --------------------------------------------------------------------------- spec generation
+
+_STR = r'"(?:[^"\\\n]|\\.)*"'
+_CONST = r'(?:[A-Za-z_][A-Za-z0-9_]*::)*[A-Z][A-Z0-9_]*'
+_ALT = rf'(?:{_STR}|{_CONST})'
+# One match arm head: optional leading `|`, one or more string/const alternatives joined by `|`,
+# optional `if` guard, then `=>`.  Not anchored to line start, so inline arms are found too.
+ARM_RE = re.compile(
+    rf'(?<![\w"\\:])(?:\|\s*)?({_ALT}(?:\s*\|\s*{_ALT})*)\s*(?:\bif\b[^=;{{}}]*?)?=>')
+ALT_RE = re.compile(rf'({_STR})|({_CONST})')
+ID_RE = re.compile(r'^[A-Za-z0-9_:\-\.]+$')
+PREFIX_RE = re.compile(r'starts_with\("([A-Za-z0-9_:\-\.]+)"\)')
+CONST_DEF_RE = (r"\b(?:pub(?:\([^)]*\))?\s+)?(?:const|static)\s+{name}\s*:\s*&(?:'static\s+)?str"
+                r'\s*=\s*"((?:[^"\\]|\\.)*)"')
+
+
+def _find_const(text: str, name: str) -> Optional[str]:
+    m = re.search(CONST_DEF_RE.format(name=re.escape(name)), text)
+    return m.group(1) if m else None
+
+
+def resolve_const(path: Path, qualified: str, own_text: str = "") -> Optional[str]:
+    """Resolve `NAME` (same file) or `module::NAME` (inline `mod`, sibling `<module>.rs`,
+    `<module>/mod.rs`, or `<this-file-stem>/<module>.rs`)."""
+    parts = qualified.split("::")
+    name = parts[-1]
+    if len(parts) == 1:
+        return _find_const(own_text, name)
+    mod = parts[-2]
+    stem_dir = path.parent / path.stem
+    for cand in (path.parent / f"{mod}.rs", path.parent / mod / "mod.rs",
+                 stem_dir / f"{mod}.rs", stem_dir / mod / "mod.rs"):
+        if cand.is_file():
+            val = _find_const(cand.read_text(encoding="utf-8-sig", errors="replace"), name)
+            if val is not None:
+                return val
+    # Inline `mod module { const NAME ... }` in the same file.
+    m = re.search(rf'\bmod\s+{re.escape(mod)}\s*\{{', own_text)
+    if m:
+        return _find_const(own_text[m.end():], name)
+    return None
+
+
+def extract_dialogs(path: Path) -> Dict[str, Any]:
+    """Collect dialog ids from match arms.
+
+    * string arms, including multi-arm (`"a" | "b" =>`), leading `|`, guards and inline arms;
+    * const arms (`NAME =>`, `module::NAME =>`) resolved in this file and sibling modules;
+    * ``prefix_families``: `starts_with("x.")` dispatch prefixes (open-ended families that cannot
+      be enumerated statically); ``prefix_members`` lists the literal ids found under each prefix.
+    """
+    text = path.read_text(encoding="utf-8-sig", errors="replace")
+    ids: List[str] = []
+    unresolved: List[str] = []
+    for m in ARM_RE.finditer(text):
+        for sm in ALT_RE.finditer(m.group(1)):
+            if sm.group(1) is not None:
+                val: Optional[str] = sm.group(1)[1:-1]
+                if not val or not ID_RE.match(val):
+                    continue
+            else:
+                val = resolve_const(path, sm.group(2), text)
+                if val is None:
+                    if sm.group(2) not in unresolved:
+                        unresolved.append(sm.group(2))
+                    continue
+            if val not in ids:
+                ids.append(val)
+    prefixes = sorted(set(PREFIX_RE.findall(text)))
+    members = {p: [i for i in ids if i.startswith(p)] for p in prefixes}
+    return {"ids": ids, "prefix_families": prefixes, "prefix_members": members,
+            "unresolved_constants": unresolved}
+
+
+def emit_spec(dialogs_path: Path) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    found = extract_dialogs(dialogs_path)
+    spec = [{"name": d, "trigger_command": d, "close_command": DEFAULT_CLOSE}
+            for d in found["ids"]]
+    return spec, found
+
+
+# --------------------------------------------------------------------------- reporting
+
+def render_markdown(report: Dict[str, Any]) -> str:
+    lines = [
+        "# Interactive Click & Dialog Parity",
+        "",
+        f"- total_cases: {report['total_cases']}",
+        f"- passed_cases: {report['passed_cases']}",
+        f"- failed_cases: {report['failed_cases']}",
+        f"- pass_rate_pct: {report['pass_rate_pct']}",
+        "",
+        "| case | opened | size | buttons | unlabeled | clipped | closed | status |",
+        "| --- | --- | --- | --- | ---: | ---: | --- | --- |",
+    ]
+    for r in report["results"]:
+        size = r.get("size")
+        lines.append("| {} | {} | {} | {} | {} | {} | {} | {} |".format(
+            r.get("name") or "-",
+            r.get("opened", "-"),
+            "x".join(str(v) for v in size) if size else "-",
+            r.get("button_count", "-"),
+            len(r.get("unlabeled_buttons") or []),
+            len(r.get("clipped_widgets") or []),
+            r.get("closed", "-"),
+            "PASS" if r.get("ok") else "FAIL: " + "; ".join(r.get("failures", [])).replace("|", "/"),
+        ))
+    return "\n".join(lines) + "\n"
+
+
+def write_json(path: str, data: Any) -> None:
+    out = Path(path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(
+        prog="interactive-click-parity-auditor",
+        description="Audit live dialog popups and button clicks over a JSON-RPC control channel.")
+    ap.add_argument("--port", type=int, help="live app control channel port (127.0.0.1)")
+    ap.add_argument("--host", default="127.0.0.1", help="control channel host (default 127.0.0.1)")
+    ap.add_argument("--token", default=None, help="optional control channel auth token")
+    ap.add_argument("--spec-json", help="JSON list of interactive test cases")
+    ap.add_argument("--output-json", required=True, help="report JSON (or generated spec) to write")
+    ap.add_argument("--output-md", default=None, help="optional Markdown report to write")
+    ap.add_argument("--fail-on-mismatch", action="store_true",
+                    help="exit 1 on open/close failure, size mismatch, clipping or unlabeled buttons")
+    ap.add_argument("--size-tol-px", type=int, default=2, help="size tolerance in px (default 2)")
+    ap.add_argument("--timeout-ms", type=int, default=3000, help="open/close wait (default 3000)")
+    ap.add_argument("--emit-default-spec-from-dialogs", metavar="PATH", default=None,
+                    help="scan a Rust dialogs.rs and write a spec covering every registered dialog")
+    ap.add_argument("--trigger-method", default="cmdline.input",
+                    help="RPC method that opens a dialog (default cmdline.input)")
+    ap.add_argument("--trigger-prefix", default="",
+                    help="text prepended to trigger_command for cmdline.input (e.g. a command verb)")
+    ap.add_argument("--state-method", default="ui.inspect", help="UI state RPC (default ui.inspect)")
+    ap.add_argument("--a11y-method", default="ui.elements",
+                    help="accessibility tree RPC (default ui.elements)")
+    ap.add_argument("--click-method", default="ui.click", help="click RPC (default ui.click)")
+    ap.add_argument("--key-method", default="ui.key", help="key RPC used as close fallback")
+    ap.add_argument("--dry-run-plan", action="store_true",
+                    help="load and validate --spec-json without connecting; no --port needed")
+    return ap
+
+
+def load_spec(path: str) -> List[Dict[str, Any]]:
+    data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    if isinstance(data, dict):
+        data = data.get("cases") or data.get("spec") or []
+    if not isinstance(data, list):
+        raise ValueError("spec must be a JSON list of cases")
+    cases = []
+    for i, c in enumerate(data):
+        if not isinstance(c, dict) or not c.get("trigger_command"):
+            raise ValueError(f"case #{i} needs an object with trigger_command")
+        c.setdefault("name", str(c["trigger_command"]))
+        cases.append(c)
+    return cases
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    args = build_parser().parse_args(argv)
+
+    if args.emit_default_spec_from_dialogs:
+        src = Path(args.emit_default_spec_from_dialogs)
+        if not src.is_file():
+            print(f"error: dialogs file not found: {src}", file=sys.stderr)
+            return 2
+        spec, found = emit_spec(src)
+        if not spec:
+            print("error: no registered dialogs found", file=sys.stderr)
+            return 2
+        write_json(args.output_json, spec)
+        print(json.dumps({"ok": True, "dialogs": len(spec),
+                          "prefix_families": found["prefix_families"],
+                          "prefix_members": {k: len(v) for k, v in found["prefix_members"].items()},
+                          "unresolved_constants": found["unresolved_constants"],
+                          "output_json": args.output_json}, indent=2))
+        return 0
+
+    if not args.spec_json:
+        print("error: --spec-json is required", file=sys.stderr)
+        return 2
+    try:
+        cases = load_spec(args.spec_json)
+    except (OSError, ValueError) as e:
+        print(f"error: cannot read --spec-json: {e}", file=sys.stderr)
+        return 2
+    if args.dry_run_plan:
+        write_json(args.output_json, {"dry_run": True, "total_cases": len(cases),
+                                      "cases": [c["name"] for c in cases]})
+        print(json.dumps({"ok": True, "dry_run": True, "total_cases": len(cases)}))
+        return 0
+    if args.port is None:
+        print("error: --port is required unless --dry-run-plan is given", file=sys.stderr)
+        return 2
+
+    try:
+        ch = Channel(args.host, args.port, args.token, timeout=max(0.05, args.timeout_ms / 1000.0))
+    except OSError as e:
+        print(f"error: cannot connect to {args.host}:{args.port}: {e}", file=sys.stderr)
+        return 2
+    try:
+        auditor = Auditor(ch, args)
+        results = [auditor.run_case(c) for c in cases]
+    finally:
+        ch.close()
+
+    passed = sum(1 for r in results if r["ok"])
+    total = len(results)
+    report = {
+        "total_cases": total,
+        "passed_cases": passed,
+        "failed_cases": total - passed,
+        "pass_rate_pct": round(100.0 * passed / total, 2) if total else 0.0,
+        "results": results,
+    }
+    write_json(args.output_json, report)
+    if args.output_md:
+        md = Path(args.output_md)
+        md.parent.mkdir(parents=True, exist_ok=True)
+        md.write_text(render_markdown(report), encoding="utf-8")
+    print(json.dumps({k: report[k] for k in ("total_cases", "passed_cases", "failed_cases",
+                                             "pass_rate_pct")}, indent=2))
+    if args.fail_on_mismatch and report["failed_cases"]:
+        for r in results:
+            if not r["ok"]:
+                print(f"  FAIL {r['name']}: {'; '.join(r['failures'])}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

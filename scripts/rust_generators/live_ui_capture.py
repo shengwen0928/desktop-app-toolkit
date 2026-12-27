@@ -692,6 +692,16 @@ def run_step(ch: Optional[Channel], step: Dict[str, Any], port: int,
                                 + (f" (last error: {last_err})" if last_err else ""))
         elif action == "screenshot":
             rec["name"] = step.get("name")
+            if step.get("command"):  # open a dialog/command first, then let it settle
+                cmd_reply = ch.call(step.get("command_method", "cmdline.input"),
+                                    {"text": str(step["command"])},
+                                    timeout=float(step.get("timeout_sec", 60)))
+                rec["command"] = step["command"]
+                if not cmd_reply.get("ok"):
+                    rec["ok"] = False
+                    rec["error"] = f"command {step['command']!r} failed: {cmd_reply.get('error')}"
+                    return rec
+                time.sleep(max(0, int(step.get("wait_ms", 300))) / 1000.0)
             params: Dict[str, Any] = dict(step.get("params", {}))
             if step.get("out_png") and "path" not in params and step.get("pass_path"):
                 params["path"] = expand(step["out_png"], port)

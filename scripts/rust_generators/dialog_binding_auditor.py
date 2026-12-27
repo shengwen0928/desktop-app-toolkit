@@ -1295,6 +1295,62 @@ def audit_menu_dialog_dispatch(menus_rs: Path, dispatch_sources: List[Path]) -> 
     }
 
 
+def _normalize_dialog_id(name: str) -> str:
+    """Case-insensitive screen/dialog key with an optional ``_dialog`` suffix removed."""
+    key = str(name).strip().lower()
+    return key[: -len("_dialog")] if key.endswith("_dialog") else key
+
+
+def _screen_names_from_visual_report(data: Any) -> List[str]:
+    """Screen names from a batch visual report (``per_screen`` / ``screens``, ``screen_id`` or ``name``)."""
+    names: List[str] = []
+    if not isinstance(data, dict):
+        return names
+    for key in ("per_screen", "screens"):
+        items = data.get(key)
+        if isinstance(items, list):
+            for it in items:
+                if isinstance(it, dict):
+                    nm = it.get("screen_id") or it.get("name")
+                    if isinstance(nm, str) and nm:
+                        names.append(nm)
+    return names
+
+
+def audit_dialog_visual_coverage(dialog_sources: List[Path], visual_report: Path) -> Dict[str, Any]:
+    """Compare registered dialog ids (``"<id>" =>`` dispatch arms) against visually audited screens."""
+    registered: set[str] = set()
+    for src in dialog_sources:
+        if not src.is_file():
+            continue
+        text = _clean_source(src.read_text(encoding="utf-8", errors="ignore"))
+        for m in DISPATCH_ARM_RE.finditer(text):
+            registered.update(STRING_LIT_RE.findall(m.group(1)))
+    covered = {_normalize_dialog_id(n) for n in _screen_names_from_visual_report(
+        json.loads(visual_report.read_text(encoding="utf-8-sig")))}
+    audited = sorted(i for i in registered if _normalize_dialog_id(i) in covered)
+    missing = sorted(registered - set(audited))
+    total = len(registered)
+    return {
+        "total_registered_dialogs": total,
+        "visually_audited_count": len(audited),
+        "missing_visual_audit_count": len(missing),
+        "coverage_pct": round(len(audited) / total * 100.0, 2) if total else 100.0,
+        "audited_dialogs": audited,
+        "missing_visual_audit_dialogs": missing,
+    }
+
+
+def build_missing_capture_plan(missing: List[str], wait_ms: int = 400) -> Dict[str, Any]:
+    """``live_ui_capture.py`` plan with one command+screenshot step per dialog lacking a visual audit."""
+    steps = []
+    for dlg in missing:
+        safe = re.sub(r"[^0-9A-Za-z]+", "_", dlg).strip("_") or "dialog"
+        steps.append({"action": "screenshot", "name": f"{safe}_dialog", "command": dlg,
+                      "wait_ms": wait_ms, "out_png": f"{safe}_dialog.png"})
+    return {"host": "127.0.0.1", "port": 0, "steps": steps}
+
+
 def render_markdown(report: Dict[str, Any]) -> str:
     """Concise Markdown summary of the audit report."""
     lines = [
@@ -1399,6 +1455,9 @@ def main(argv: List[str] | None = None) -> int:
     parser.add_argument("--exclude-dirs", nargs="*", default=list(DEFAULT_EXCLUDE_DIRS), help="Directory names to skip while scanning (default: tests). Test files (tests.rs, *_tests.rs) and #[cfg(test)] blocks are always skipped.")
     parser.add_argument("--menus-rs", default=None, help="Optional menus source file: cross-check string dialog ids it opens (`.dialog = Some(\"id\".to_string())`) against `\"id\" =>` dispatch arms; adds menus_dialog_ids_count / missing_dialog_dispatches(_count) to the report.")
     parser.add_argument("--dialogs-rs", default=None, help="With --menus-rs, dispatch source file (default: every dialogs.rs under --source-dir, else all scanned files).")
+    parser.add_argument("--audit-dialog-visual-coverage", action="store_true", help="Add dialog_visual_coverage: registered dialog ids (--dialogs-rs dispatch arms) vs screens in --visual-report.")
+    parser.add_argument("--visual-report", default=None, help="Batch JSON from visual_screenshot_parity_auditor.py (required by --audit-dialog-visual-coverage).")
+    parser.add_argument("--emit-missing-capture-plan", default=None, metavar="PATH", help="With --audit-dialog-visual-coverage, write a live_ui_capture.py plan JSON with one step per dialog lacking a visual audit.")
     parser.add_argument("--fail-on-missing-dialog-dispatch", action="store_true", help="With --menus-rs, exit 2 when missing_dialog_dispatches_count > 0.")
     parser.add_argument("--markdown", default=None, help="Optional Markdown summary output path (unwired counts, control style consistency, menu dispatch status).")
     parser.add_argument("--audit-placeholders", action="store_true", help="Add unfinished UI string-literal notices to the report.")
@@ -1680,6 +1739,26 @@ def main(argv: List[str] | None = None) -> int:
     elif args.fail_on_missing_dialog_dispatch:
         print("error: --fail-on-missing-dialog-dispatch requires --menus-rs", file=sys.stderr)
         return 2
+
+    if args.audit_dialog_visual_coverage or args.emit_missing_capture_plan:
+        if not args.visual_report:
+            print("error: --audit-dialog-visual-coverage requires --visual-report", file=sys.stderr)
+            return 2
+        if args.dialogs_rs:
+            cov_sources = [Path(args.dialogs_rs)]
+        else:
+            cov_sources = [f for f in rs_files if f.name == "dialogs.rs"] or list(rs_files)
+        try:
+            cov = audit_dialog_visual_coverage(cov_sources, Path(args.visual_report))
+        except (OSError, ValueError) as e:
+            print(f"error: cannot read --visual-report: {e}", file=sys.stderr)
+            return 2
+        report["dialog_visual_coverage"] = cov
+        if args.emit_missing_capture_plan:
+            plan_path = Path(args.emit_missing_capture_plan)
+            plan_path.parent.mkdir(parents=True, exist_ok=True)
+            plan_path.write_text(json.dumps(build_missing_capture_plan(cov["missing_visual_audit_dialogs"]),
+                                            ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     text = json.dumps(report, ensure_ascii=False, indent=2)
     if args.output_report:

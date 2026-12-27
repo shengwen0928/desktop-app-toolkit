@@ -265,6 +265,12 @@ def main() -> int:
                      help="Menus source file forwarded to dialog-binding-auditor as --menus-rs (dialog dispatch cross-check).")
     six.add_argument("--dialog-fail-on-missing-dispatch", action="store_true",
                      help="With --ui-menus-rs, pass --fail-on-missing-dialog-dispatch (auditor exits 2 on missing dispatch arms).")
+    six.add_argument("--dialog-audit-visual-coverage", action="store_true",
+                     help="Pass --audit-dialog-visual-coverage to the full-UI dialog-binding-auditor step; the pipeline's visual report (--visual-report, else an existing <prefix>visual_*.json) is passed as --visual-report.")
+    six.add_argument("--dialog-emit-missing-capture-plan", type=Path, default=None,
+                     help="With --dialog-audit-visual-coverage, pass --emit-missing-capture-plan PATH (live_ui_capture plan for dialogs lacking a visual audit).")
+    six.add_argument("--dialog-dialogs-rs", type=Path, default=None,
+                     help="Dialog dispatch source forwarded to dialog-binding-auditor as --dialogs-rs (default: dialogs.rs under the scanned dir).")
     six.add_argument("--dialog-audit-placeholders", action="store_true",
                      help="Pass --audit-placeholders to the full-UI dialog-binding-auditor step.")
     six.add_argument("--dialog-fail-on-placeholders", action="store_true",
@@ -581,6 +587,94 @@ def main() -> int:
             ])
         dash_args += ["--i18n-report", str(i18n_report)]
 
+    if (args.visual_capture_manifest is None) != (args.visual_reference_map is None):
+        parser.error("--visual-capture-manifest and --visual-reference-map must be given together")
+    if args.visual_capture_manifest is not None and (
+            args.visual_batch_manifest is not None or args.visual_pairs_json is not None
+            or args.visual_ref_png is not None or args.visual_cand_png is not None):
+        parser.error("--visual-capture-manifest is mutually exclusive with "
+                     "--visual-batch-manifest/--visual-pairs-json/--visual-ref-png/--visual-cand-png")
+
+    if args.visual_emit_diff_dir is not None and (
+            args.visual_batch_manifest is None and args.visual_capture_manifest is None):
+        parser.error("--visual-emit-diff-dir requires --visual-batch-manifest "
+                     "or --visual-capture-manifest + --visual-reference-map")
+    diff_dir_args = (["--emit-diff-dir", str(args.visual_emit_diff_dir.resolve())]
+                     if args.visual_emit_diff_dir is not None else [])
+    if args.visual_align_max_shift is not None and args.visual_align_max_shift <= 0:
+        parser.error("--visual-align-max-shift must be a positive integer")
+    align_args = (["--align-max-shift", str(args.visual_align_max_shift)]
+                  if args.visual_align_max_shift is not None else [])
+    if args.visual_detect_global_shift:
+        align_args = align_args + ["--detect-global-shift"]
+    if args.visual_probe_accent_rect:
+        align_args = align_args + ["--probe-accent-rect"]
+    if args.visual_probe_layout_boxes:
+        align_args = align_args + ["--probe-layout-boxes"]
+    if args.visual_fail_on_resolution_mismatch:
+        align_args = align_args + ["--fail-on-resolution-mismatch"]
+
+    if args.visual_inner_inset_px < 0:
+        parser.error("--visual-inner-inset-px must be >= 0")
+    batch_extra_args = []
+    if args.visual_inner_inset_px > 0:
+        batch_extra_args += ["--inner-inset-px", str(args.visual_inner_inset_px)]
+    if args.visual_baseline_report is not None:
+        batch_extra_args += ["--baseline-report",
+                             str(args.visual_baseline_report.resolve(strict=True))]
+    diff_dir_args = diff_dir_args + batch_extra_args
+    generated_visual_report: Optional[Path] = None
+
+    if args.visual_capture_manifest is not None and args.visual_report is None:
+        visual_report = rep / f"{pre}visual_capture_parity.json"
+        _run_step(toolkit_py, "visual-parity-auditor", [
+            "--capture-manifest", str(args.visual_capture_manifest.resolve(strict=True)),
+            "--reference-map", str(args.visual_reference_map.resolve(strict=True)),
+            "--output-json", str(visual_report),
+            "--output-md", str(rep / f"{pre}visual_capture_parity.md"),
+        ] + diff_dir_args + align_args)
+        dash_args += ["--visual-report", str(visual_report)]
+        generated_visual_report = visual_report
+    elif args.visual_batch_manifest is not None and args.visual_report is None:
+        if (args.visual_pairs_json is not None or args.visual_ref_png is not None
+                or args.visual_cand_png is not None):
+            parser.error("--visual-batch-manifest is mutually exclusive with "
+                         "--visual-pairs-json/--visual-ref-png/--visual-cand-png")
+        visual_report = rep / f"{pre}visual_batch_parity.json"
+        _run_step(toolkit_py, "visual-parity-auditor", [
+            "--batch-manifest", str(args.visual_batch_manifest.resolve(strict=True)),
+            "--output-json", str(visual_report),
+            "--output-md", str(rep / f"{pre}visual_batch_parity.md"),
+        ] + diff_dir_args + align_args)
+        dash_args += ["--visual-report", str(visual_report)]
+        generated_visual_report = visual_report
+    elif args.visual_pairs_json is not None and args.visual_report is None:
+        if args.visual_ref_png is not None or args.visual_cand_png is not None:
+            parser.error("--visual-pairs-json is mutually exclusive with --visual-ref-png/--visual-cand-png")
+        visual_report = rep / f"{pre}visual_parity_batch.json"
+        _run_step(toolkit_py, "visual-parity-auditor", [
+            "--pairs-json", str(args.visual_pairs_json.resolve(strict=True)),
+            "--output-json", str(visual_report),
+        ] + align_args)
+        dash_args += ["--visual-report", str(visual_report)]
+        generated_visual_report = visual_report
+    elif args.visual_ref_png is not None and args.visual_cand_png is not None and args.visual_report is None:
+        visual_report = rep / f"{pre}visual_parity.json"
+        visual_args = [
+            "--reference-png", str(args.visual_ref_png.resolve(strict=True)),
+            "--candidate-png", str(args.visual_cand_png.resolve(strict=True)),
+            "--output-json", str(visual_report),
+        ]
+        if args.visual_zones_json is not None:
+            visual_args += ["--zones-json", str(args.visual_zones_json.resolve(strict=True))]
+        _run_step(toolkit_py, "visual-parity-auditor", visual_args + align_args)
+        dash_args += ["--visual-report", str(visual_report)]
+        generated_visual_report = visual_report
+    elif args.visual_report is not None:
+        dash_args += ["--visual-report", str(args.visual_report.resolve(strict=True))]
+    elif (args.visual_ref_png is None) != (args.visual_cand_png is None):
+        parser.error("--visual-ref-png and --visual-cand-png must be given together")
+
     if args.full_ui_dialog_dir is not None:
         full_ui_report = rep / f"{pre}full_ui_dialog.json"
         dialog_args = [
@@ -657,6 +751,18 @@ def main() -> int:
                 dialog_args += ["--min-style-consistency-pct", str(args.dialog_min_style_consistency_pct)]
             for entry in args.dialog_exclude_style_files:
                 dialog_args += ["--exclude-style-files", entry]
+        if args.dialog_dialogs_rs is not None:
+            dialog_args += ["--dialogs-rs", str(args.dialog_dialogs_rs.resolve(strict=True))]
+        if args.dialog_audit_visual_coverage or args.dialog_emit_missing_capture_plan is not None:
+            vis_cov = args.visual_report or generated_visual_report
+            if vis_cov is None:
+                vis_cov = next((rep / f"{pre}{n}.json" for n in ("visual_capture_parity", "visual_batch_parity", "visual_parity_batch")
+                                if (rep / f"{pre}{n}.json").is_file()), None)
+            if vis_cov is None:
+                raise SystemExit("error: --dialog-audit-visual-coverage needs --visual-report or an existing <prefix>visual_*.json batch report")
+            dialog_args += ["--audit-dialog-visual-coverage", "--visual-report", str(vis_cov.resolve(strict=True))]
+            if args.dialog_emit_missing_capture_plan is not None:
+                dialog_args += ["--emit-missing-capture-plan", str(args.dialog_emit_missing_capture_plan)]
         if args.ui_menus_rs is not None:
             dialog_args += ["--menus-rs", str(args.ui_menus_rs.resolve(strict=True))]
             if args.dialog_fail_on_missing_dispatch:
@@ -742,89 +848,6 @@ def main() -> int:
         dash_args += ["--menu-shortcut-report", str(menu_report)]
     elif args.menu_shortcut_report is not None:
         dash_args += ["--menu-shortcut-report", str(args.menu_shortcut_report.resolve(strict=True))]
-
-    if (args.visual_capture_manifest is None) != (args.visual_reference_map is None):
-        parser.error("--visual-capture-manifest and --visual-reference-map must be given together")
-    if args.visual_capture_manifest is not None and (
-            args.visual_batch_manifest is not None or args.visual_pairs_json is not None
-            or args.visual_ref_png is not None or args.visual_cand_png is not None):
-        parser.error("--visual-capture-manifest is mutually exclusive with "
-                     "--visual-batch-manifest/--visual-pairs-json/--visual-ref-png/--visual-cand-png")
-
-    if args.visual_emit_diff_dir is not None and (
-            args.visual_batch_manifest is None and args.visual_capture_manifest is None):
-        parser.error("--visual-emit-diff-dir requires --visual-batch-manifest "
-                     "or --visual-capture-manifest + --visual-reference-map")
-    diff_dir_args = (["--emit-diff-dir", str(args.visual_emit_diff_dir.resolve())]
-                     if args.visual_emit_diff_dir is not None else [])
-    if args.visual_align_max_shift is not None and args.visual_align_max_shift <= 0:
-        parser.error("--visual-align-max-shift must be a positive integer")
-    align_args = (["--align-max-shift", str(args.visual_align_max_shift)]
-                  if args.visual_align_max_shift is not None else [])
-    if args.visual_detect_global_shift:
-        align_args = align_args + ["--detect-global-shift"]
-    if args.visual_probe_accent_rect:
-        align_args = align_args + ["--probe-accent-rect"]
-    if args.visual_probe_layout_boxes:
-        align_args = align_args + ["--probe-layout-boxes"]
-    if args.visual_fail_on_resolution_mismatch:
-        align_args = align_args + ["--fail-on-resolution-mismatch"]
-
-    if args.visual_inner_inset_px < 0:
-        parser.error("--visual-inner-inset-px must be >= 0")
-    batch_extra_args = []
-    if args.visual_inner_inset_px > 0:
-        batch_extra_args += ["--inner-inset-px", str(args.visual_inner_inset_px)]
-    if args.visual_baseline_report is not None:
-        batch_extra_args += ["--baseline-report",
-                             str(args.visual_baseline_report.resolve(strict=True))]
-    diff_dir_args = diff_dir_args + batch_extra_args
-
-    if args.visual_capture_manifest is not None and args.visual_report is None:
-        visual_report = rep / f"{pre}visual_capture_parity.json"
-        _run_step(toolkit_py, "visual-parity-auditor", [
-            "--capture-manifest", str(args.visual_capture_manifest.resolve(strict=True)),
-            "--reference-map", str(args.visual_reference_map.resolve(strict=True)),
-            "--output-json", str(visual_report),
-            "--output-md", str(rep / f"{pre}visual_capture_parity.md"),
-        ] + diff_dir_args + align_args)
-        dash_args += ["--visual-report", str(visual_report)]
-    elif args.visual_batch_manifest is not None and args.visual_report is None:
-        if (args.visual_pairs_json is not None or args.visual_ref_png is not None
-                or args.visual_cand_png is not None):
-            parser.error("--visual-batch-manifest is mutually exclusive with "
-                         "--visual-pairs-json/--visual-ref-png/--visual-cand-png")
-        visual_report = rep / f"{pre}visual_batch_parity.json"
-        _run_step(toolkit_py, "visual-parity-auditor", [
-            "--batch-manifest", str(args.visual_batch_manifest.resolve(strict=True)),
-            "--output-json", str(visual_report),
-            "--output-md", str(rep / f"{pre}visual_batch_parity.md"),
-        ] + diff_dir_args + align_args)
-        dash_args += ["--visual-report", str(visual_report)]
-    elif args.visual_pairs_json is not None and args.visual_report is None:
-        if args.visual_ref_png is not None or args.visual_cand_png is not None:
-            parser.error("--visual-pairs-json is mutually exclusive with --visual-ref-png/--visual-cand-png")
-        visual_report = rep / f"{pre}visual_parity_batch.json"
-        _run_step(toolkit_py, "visual-parity-auditor", [
-            "--pairs-json", str(args.visual_pairs_json.resolve(strict=True)),
-            "--output-json", str(visual_report),
-        ] + align_args)
-        dash_args += ["--visual-report", str(visual_report)]
-    elif args.visual_ref_png is not None and args.visual_cand_png is not None and args.visual_report is None:
-        visual_report = rep / f"{pre}visual_parity.json"
-        visual_args = [
-            "--reference-png", str(args.visual_ref_png.resolve(strict=True)),
-            "--candidate-png", str(args.visual_cand_png.resolve(strict=True)),
-            "--output-json", str(visual_report),
-        ]
-        if args.visual_zones_json is not None:
-            visual_args += ["--zones-json", str(args.visual_zones_json.resolve(strict=True))]
-        _run_step(toolkit_py, "visual-parity-auditor", visual_args + align_args)
-        dash_args += ["--visual-report", str(visual_report)]
-    elif args.visual_report is not None:
-        dash_args += ["--visual-report", str(args.visual_report.resolve(strict=True))]
-    elif (args.visual_ref_png is None) != (args.visual_cand_png is None):
-        parser.error("--visual-ref-png and --visual-cand-png must be given together")
 
     if args.a11y_viewport is not None and args.a11y_input_json is None:
         parser.error("--a11y-viewport requires --a11y-input-json")

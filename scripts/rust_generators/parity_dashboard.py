@@ -237,6 +237,21 @@ def _add_missing_dispatches(out: Dict[str, Any], data: Dict[str, Any]) -> None:
             out["missing_dialog_dispatches"] = [str(n) for n in names[:10]]
 
 
+def _add_dialog_visual_coverage(out: Dict[str, Any], data: Dict[str, Any]) -> None:
+    """Copy optional `dialog_visual_coverage` (dialog_binding_auditor --audit-dialog-visual-coverage)."""
+    cov = data.get("dialog_visual_coverage")
+    if not isinstance(cov, dict):
+        return
+    pct = cov.get("coverage_pct")
+    miss = cov.get("missing_visual_audit_count")
+    if _num(cov, "coverage_pct") is not None and _is_count(miss):
+        out["dialog_visual_coverage_pct"] = float(pct)
+        out["missing_visual_audit_count"] = miss
+        names = cov.get("missing_visual_audit_dialogs")
+        if miss > 0 and isinstance(names, list):
+            out["missing_visual_audit_dialogs"] = [str(n) for n in names[:10]]
+
+
 def _extract_dialogs(data: Dict[str, Any]) -> Dict[str, Any]:
     label = "dialog"
     handled = _require_int(data, "total_handled_controls", label)
@@ -341,6 +356,7 @@ def _extract_dialogs(data: Dict[str, Any]) -> Dict[str, Any]:
                 })
     out["unwired_button_sample"] = button_sample
     _add_missing_dispatches(out, data)
+    _add_dialog_visual_coverage(out, data)
     tf = data.get("top_files")
     if isinstance(tf, list):
         files = [
@@ -396,6 +412,7 @@ def _extract_full_ui_dialogs(data: Dict[str, Any]) -> Dict[str, Any]:
     if _is_count(unlabeled_radios_count):
         out["unlabeled_radios_count"] = unlabeled_radios_count
     _add_missing_dispatches(out, data)
+    _add_dialog_visual_coverage(out, data)
     sample: List[Dict[str, Any]] = []
     for key in ("unwired_interactive_items", "unwired_button_items", "egui_unwired_items"):
         items = data.get(key)
@@ -2022,6 +2039,9 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
             if "missing_dialog_dispatches_count" in d
             else ""
         )
+        if "dialog_visual_coverage_pct" in d:
+            disp_s += (f", dialog_visual_coverage_pct={d['dialog_visual_coverage_pct']}%"
+                       f", missing_visual_audit_count={d['missing_visual_audit_count']}")
         lines.append(
             f"| Dialog Controls | {d['handled_controls']}/{d['total_controls']} ({d['wired_pct']}%) | "
             f"{inter_s}buttons={d['handled_buttons']}/{d['handled_buttons'] + d['unwired_buttons']}{combo_s}, unwired_controls={d['unwired_controls']}{delta_s}{disp_s} |"
@@ -2334,6 +2354,14 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
             md = sec[_dk].get("missing_dialog_dispatches", [])
             action_lines.append(
                 f"- **Missing dialog dispatches**: {sec[_dk]['missing_dialog_dispatches_count']}"
+                + (f" (e.g. {', '.join(f'`{_escape_md_cell(x)}`' for x in md[:5])})" if md else "")
+            )
+    for _dk in ("dialog_bindings", "full_ui_dialog_bindings"):
+        if _dk in sec and sec[_dk].get("missing_visual_audit_count", 0) > 0:
+            md = sec[_dk].get("missing_visual_audit_dialogs", [])
+            action_lines.append(
+                f"- **Dialogs without visual audit**: {sec[_dk]['missing_visual_audit_count']}"
+                f" (coverage {sec[_dk].get('dialog_visual_coverage_pct')}%)"
                 + (f" (e.g. {', '.join(f'`{_escape_md_cell(x)}`' for x in md[:5])})" if md else "")
             )
     if "dialog_bindings" in sec and sec["dialog_bindings"].get("unwired_interactive_by_group"):
