@@ -725,7 +725,8 @@ def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
           profile_zones: Optional[List[str]] = None,
           probe_accent_rect: bool = False,
           probe_layout_boxes: bool = False,
-          inner_inset_px: int = 0) -> Dict[str, Any]:
+          inner_inset_px: int = 0,
+          detect_global_shift: bool = False) -> Dict[str, Any]:
     if Image is None:
         raise RuntimeError("Pillow is required (pip install pillow)")
     ref = Image.open(ref_path).convert("RGB")
@@ -794,6 +795,8 @@ def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
         extra["zone_profiles"] = profile_zone_pixels(ref, cand_cmp, zones, profile_zones, tolerance)
     if np is not None:
         extra["top_diff_regions"] = compute_top_diff_regions(ref, cand_cmp, tolerance=tolerance)
+    if detect_global_shift:
+        extra["global_shift"] = _estimate_global_shift(np.asarray(ref), np.asarray(cand_cmp))
     if probe_accent_rect:
         pb = primary_button_probe(ref, cand_cmp)
         if pb:
@@ -832,6 +835,43 @@ def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
         "color_calibration_suggestions": suggestions,
         "worst_zones": [{"zone": k, "rgb_similarity_pct": zones_out[k]["rgb_similarity_pct"]} for k in worst],
     }
+
+
+def _estimate_global_shift(ref_arr, cand_arr, max_shift: int = 8) -> Dict[str, Any]:
+    """Find the RGB-similarity-improving global pixel shift over the common interior."""
+    if np is None:
+        raise RuntimeError("numpy is required for global shift detection")
+    ra = np.asarray(ref_arr, dtype="int16")[:, :, :3]
+    ca = np.asarray(cand_arr, dtype="int16")[:, :, :3]
+    if ra.shape != ca.shape or ra.ndim != 3 or ra.shape[0] < 1 or ra.shape[1] < 1:
+        raise ValueError("global shift detection requires equal non-empty RGB image dimensions")
+    h, w = ra.shape[:2]
+    radius = min(max(0, int(max_shift)), 12, max(0, (min(h, w) - 1) // 2))
+
+    def similarity(dx: int, dy: int) -> float:
+        x0, x1 = max(0, -dx), min(w, w - dx)
+        y0, y1 = max(0, -dy), min(h, h - dy)
+        if x1 <= x0 or y1 <= y0:
+            return 0.0
+        diff = np.abs(ra[y0:y1, x0:x1] - ca[y0 + dy:y1 + dy, x0 + dx:x1 + dx])
+        return 100.0 * (1.0 - float(diff.mean()) / 255.0)
+
+    best_dx, best_dy, before = 0, 0, similarity(0, 0)
+    after = before
+    for dy in range(-radius, radius + 1):
+        for dx in range(-radius, radius + 1):
+            score = similarity(dx, dy)
+            if score > after + 1e-9:
+                best_dx, best_dy, after = dx, dy, score
+    return {"dx_px": best_dx, "dy_px": best_dy, "rgb_before_pct": round(before, 4),
+            "rgb_after_pct": round(after, 4), "rgb_gain_pct": round(after - before, 4)}
+
+
+def _global_shift_finding(shift: Dict[str, Any]) -> Optional[str]:
+    if (abs(shift["dx_px"]) >= 2 or abs(shift["dy_px"]) >= 2) and shift["rgb_gain_pct"] >= 0.5:
+        return (f"global_shift: Entire screen shifted by dx={shift['dx_px']}, dy={shift['dy_px']} px; "
+                f"RGB {shift['rgb_before_pct']}% -> {shift['rgb_after_pct']}%")
+    return None
 
 
 
@@ -1265,6 +1305,10 @@ def to_markdown(r: Dict[str, Any]) -> str:
         L += layout_box_markdown(None, r["layout_box_probes"])
     if r.get("inner_metrics"):
         L += inner_markdown([{"name": "single", "inner_metrics": r["inner_metrics"]}], {})
+    if r.get("global_shift"):
+        finding = _global_shift_finding(r["global_shift"])
+        if finding:
+            L += ["", "## Per-Screen Actionable Findings", "", f"- {finding}"]
     if r.get("top_hotspots"):
         L += ["", "## Top Diff Hotspots", ""] + hotspot_rows(r["top_hotspots"])
     L += ["", "Worst zones: " + ", ".join(f"{w['zone']} ({w['rgb_similarity_pct']})" for w in r["worst_zones"]), ""]
@@ -1348,7 +1392,7 @@ def audit_batch(pairs_path: str, max_shift_px: int = 3, diff_dir: Optional[str] 
                 hotspot_border_margin: int = 8,
                 probe_accent_rect: bool = False,
                 probe_layout_boxes: bool = False,
-                inner_inset_px: int = 0) -> Dict[str, Any]:
+                inner_inset_px: int = 0, detect_global_shift: bool = False) -> Dict[str, Any]:
     screens: List[Dict[str, Any]] = []
     for i, it in enumerate(load_pairs(pairs_path)):
         name = str(it.get("name") or f"screen_{i}")
@@ -1364,7 +1408,7 @@ def audit_batch(pairs_path: str, max_shift_px: int = 3, diff_dir: Optional[str] 
                     hotspot_border_margin=hotspot_border_margin,
                     probe_accent_rect=probe_accent_rect,
                     probe_layout_boxes=probe_layout_boxes,
-                    inner_inset_px=inner_inset_px)
+                    inner_inset_px=inner_inset_px, detect_global_shift=detect_global_shift)
         rep["name"] = name
         rep["worst_zone_shifts"] = worst_zone_shifts(rep.get("zones"), rep.get("alignment_diagnostics"))
         rep["reference"] = it["reference"]
@@ -1500,7 +1544,8 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
                    probe_accent_rect: bool = False,
                    probe_layout_boxes: bool = False,
                    inner_inset_px: int = 0,
-                   reference_inventory_dirs: Optional[List[str]] = None) -> Dict[str, Any]:
+                   reference_inventory_dirs: Optional[List[str]] = None,
+                   detect_global_shift: bool = False) -> Dict[str, Any]:
     """Run the single-pair audit() for every manifest entry; per-screen failures are recorded, not raised.
 
     ``reference_inventory_dirs`` (optional) adds ``reference_coverage``: the non-recursive ``*.png`` files in
@@ -1544,7 +1589,8 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
                         hotspot_border_margin=hotspot_border_margin,
                         probe_accent_rect=probe_accent_rect,
                         probe_layout_boxes=probe_layout_boxes,
-                        inner_inset_px=inner_inset_px)
+                        inner_inset_px=inner_inset_px,
+                        detect_global_shift=detect_global_shift)
             compared_refs.add(_norm_path(ref_abs))
             wz = rep["worst_zones"][0] if rep["worst_zones"] else None
             frame_bad = [{"side": side, "ref_hex": d["ref_median_hex"], "cand_hex": d["cand_median_hex"],
@@ -1568,6 +1614,7 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
                 "alignment_suggestions": rep["alignment_suggestions"],
                 "top_hotspots": rep["top_hotspots"][:3],
                 "worst_zone_shifts": worst_zone_shifts(rep.get("zones"), rep.get("alignment_diagnostics")),
+                **({"global_shift": rep["global_shift"]} if rep.get("global_shift") else {}),
                 **({"top_diff_regions": rep["top_diff_regions"][:2]} if rep.get("top_diff_regions") else {}),
                 **({"diff_image": diff_path} if diff_path else {}),
                 **({"primary_button_probe": rep["primary_button_probe"]}
@@ -1780,6 +1827,10 @@ def manifest_to_markdown(r: Dict[str, Any]) -> str:
             items.append(f"  - frame border mismatch ({fm['count']}): {sides}")
         for cs in s.get("color_calibration_suggestions", []):
             items.append(f"  - color: {cs['recommendation']} (zone {cs['zone']}, median delta {cs['median_rgb_delta']})")
+        if s.get("global_shift"):
+            finding = _global_shift_finding(s["global_shift"])
+            if finding:
+                items.append("  - " + finding)
         if items:
             findings += [f"- **{s['screen_id']}**"] + items
     if findings:
@@ -1819,6 +1870,12 @@ def batch_to_markdown(r: Dict[str, Any]) -> str:
             L += layout_box_markdown(sc["name"], sc["layout_box_probes"])
         if sc.get("top_hotspots"):
             L += ["", f"## {sc['name']} top hotspots", ""] + hotspot_rows(sc["top_hotspots"])
+    shift_findings = [(sc.get("name", "screen"), _global_shift_finding(sc["global_shift"]))
+                      for sc in r["screens"] if sc.get("global_shift")]
+    shift_findings = [(name, finding) for name, finding in shift_findings if finding]
+    if shift_findings:
+        L += ["", "## Per-Screen Actionable Findings", ""]
+        L += [f"- **{name}**\n  - {finding}" for name, finding in shift_findings]
     L += delta_markdown_batch(r)
     L.append("")
     return "\n".join(L)
@@ -1882,6 +1939,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--inner-inset-px", type=int, default=0,
                    help="also compute interior-only metrics on the box [N, N, W-N, H-N] (excludes translucent "
                         "OS window drop-shadow borders); primary full-frame metrics are unchanged (0 disables)")
+    p.add_argument("--detect-global-shift", action="store_true", default=False,
+                   help="estimate the whole-screen RGB alignment shift (up to 8 px) and report actionable shifts")
     p.add_argument("--reference-inventory-dir", action="append", dest="reference_inventory_dir", metavar="DIR",
                    help="(--capture-manifest/--batch-manifest) directory whose *.png files (non-recursive) form the "
                         "reference inventory; emits reference_coverage (covered/uncovered vs. references compared). "
@@ -1927,7 +1986,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                                     probe_accent_rect=a.probe_accent_rect,
                                     probe_layout_boxes=a.probe_layout_boxes,
                                     inner_inset_px=inset,
-                                    reference_inventory_dirs=a.reference_inventory_dir)
+                                    reference_inventory_dirs=a.reference_inventory_dir,
+                                    detect_global_shift=a.detect_global_shift)
         elif a.pairs_json:
             if Image is None:
                 raise RuntimeError("Pillow is required (pip install pillow)")
@@ -1937,7 +1997,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                                  max(0, a.hotspot_border_margin),
                                  probe_accent_rect=a.probe_accent_rect,
                                  probe_layout_boxes=a.probe_layout_boxes,
-                                 inner_inset_px=inset)
+                                 inner_inset_px=inset,
+                                 detect_global_shift=a.detect_global_shift)
         else:
             report = audit(a.reference_png, a.candidate_png, a.zones_json, a.output_diff_png,
                            max(0, a.max_shift_px), a.sub_bands, a.crop_diff_zones_dir,
@@ -1949,6 +2010,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                            probe_accent_rect=a.probe_accent_rect,
                            probe_layout_boxes=a.probe_layout_boxes,
                            inner_inset_px=inset,
+                           detect_global_shift=a.detect_global_shift,
                            zones_override=None if a.zones_json else preset_zones(a.zone_preset))
         if a.baseline_report:
             base = load_baseline(a.baseline_report)
