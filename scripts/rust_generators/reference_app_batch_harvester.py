@@ -19,6 +19,8 @@ import os
 import re
 import sys
 import tempfile
+import threading
+import queue
 import time
 from typing import Any, Dict, List, Optional
 
@@ -38,13 +40,20 @@ WM_COMMAND, IDOK, IDCANCEL = 0x0111, 1, 2
 CLOSE_MAX_STEPS, CLOSE_STEP_S, CLOSE_CANCEL_WAIT_S = 12, 0.15, 0.08
 INPUT_MODES = ("auto", "sendinput", "com", "wm_char")
 COM_TIMEOUT_S = 15
-# 3-line helper; command/progid travel via env vars so no quoting/injection issues.
-COM_PS_SCRIPT = (
+COM_STATUS_TIMEOUT_S = 3.0
+DEFAULT_POST_CLOSE_MS = 500
+# Persistent worker: the ProgID travels via env var; commands arrive one per stdin line and each
+# gets one status line (`OK` / `ERR:<msg>`) on stdout once SendCommand has returned.
+COM_WORKER_SCRIPT = (
     "$a=[Runtime.InteropServices.Marshal]::GetActiveObject($env:HARVEST_PROGID)\n"
+    "while($null -ne ($raw=[Console]::In.ReadLine())){$ok=$false;$msg=''\n"
+    "$p=$raw.IndexOf(\"`t\");if($p -ge 0){$seq=$raw.Substring(0,$p);$line=$raw.Substring($p+1)}else{$seq='';$line=$raw}\n"
     "for($i=0;$i-lt 40;$i++){try{$t=$a;if($a.ActiveDocument){$t=$a.ActiveDocument};"
-    "$t.SendCommand($env:HARVEST_CMD+\"`n\");exit 0}"
-    "catch{$hr=$_.Exception.HResult;if($hr -eq -2147418111 -or $hr -eq -2147417846 -or $_.Exception.Message -match '80010001|8001010A'){Start-Sleep -Milliseconds 250}else{throw}}}\n"
-    "throw 'SendCommand rejected after retries'\n"
+    "$t.SendCommand($line+\"`n\");$ok=$true;break}"
+    "catch{$hr=$_.Exception.HResult;if($hr -eq -2147418111 -or $hr -eq -2147417846 -or $_.Exception.Message -match '80010001|8001010A'){Start-Sleep -Milliseconds 250}else{$msg=$_.Exception.Message;break}}}\n"
+    "if($ok){[Console]::Out.WriteLine($seq+\"`tOK\")}else{if(-not $msg){$msg='SendCommand rejected after retries'};"
+    "[Console]::Out.WriteLine($seq+\"`tERR:\"+($msg -replace '[\\r\\n]+',' '))}\n"
+    "[Console]::Out.Flush()}\n"
 )
 
 
@@ -53,7 +62,7 @@ def _safe_name(name: str) -> str:
 
 
 def load_plan(path: str, default_wait: int) -> List[Dict[str, Any]]:
-    """Normalise the commands JSON into [{name, command, wait_ms, close_keys}]."""
+    """Normalise the commands JSON into [{name, command, wait_ms, close_keys, expected_title_regex}]."""
     with open(path, "r", encoding="utf-8-sig") as f:
         raw = json.load(f)
     if not isinstance(raw, list):
@@ -76,8 +85,16 @@ def load_plan(path: str, default_wait: int) -> List[Dict[str, Any]]:
             keys = [keys]
         if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys):
             raise ValueError(f"entry {i}: invalid 'close_keys'")
+        rx = item.get("expected_title_regex")
+        if rx is not None:
+            if not isinstance(rx, str):
+                raise ValueError(f"entry {i}: invalid 'expected_title_regex'")
+            try:
+                re.compile(rx)
+            except re.error as e:
+                raise ValueError(f"entry {i}: invalid 'expected_title_regex': {e}") from e
         plan.append({"name": name, "command": command, "wait_ms": int(wait),
-                     "close_keys": [k.lower() for k in keys]})
+                     "close_keys": [k.lower() for k in keys], "expected_title_regex": rx})
     return plan
 
 
@@ -274,47 +291,125 @@ def resolve_mode(mode: str, progid: Optional[str]) -> str:
     return mode
 
 
-def com_send(progid: str, command: str) -> Any:
-    """Dispatch `command` through COM `SendCommand` without blocking; returns the Popen handle.
+class ComSession:
+    """Persistent COM worker: ONE powershell.exe per batch instead of one per command.
 
-    SendCommand blocks synchronously while a modal dialog it opened is up, so the caller must
-    poll for the dialog, close it, then call `com_finish` to reap the process."""
-    import subprocess
-    env = dict(os.environ, HARVEST_PROGID=progid, HARVEST_CMD=command)
-    try:
-        return subprocess.Popen(
-            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", COM_PS_SCRIPT],
-            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    except OSError as e:
-        raise OSError(f"cannot launch powershell for COM: {e}") from e
+    `send` writes `prefix + command` to the worker's stdin without blocking; `read_status`
+    collects the one-line `OK`/`ERR:<msg>` reply through a reader thread + queue (bounded wait)."""
 
+    def __init__(self, progid: str, prefix: str = "") -> None:
+        self.progid, self.prefix = progid, prefix
+        self.proc: Any = None
+        self.q: "queue.Queue[Optional[str]]" = queue.Queue()
+        self.dirty = False
+        self._early: Optional[str] = None
+        self._seq = 0
 
-def com_error(proc: Any) -> Optional[str]:
-    """Error text when the COM process already exited non-zero, else None (still running/ok)."""
-    if proc is None or proc.poll() in (None, 0):
-        return None
-    out, err = proc.communicate()
-    return f"COM SendCommand failed: {(err or out or '').strip()[:300]}"
-
-
-def com_finish(proc: Any, timeout_s: float = 3.0) -> None:
-    """Wait up to `timeout_s` for the COM process to exit; terminate/kill it if stuck."""
-    if proc is None:
-        return
-    import subprocess
-    try:
-        proc.communicate(timeout=timeout_s)
-        return
-    except subprocess.TimeoutExpired:
-        proc.terminate()
-    try:
-        proc.communicate(timeout=1.0)
-    except subprocess.TimeoutExpired:
-        proc.kill()
+    def start(self) -> None:
+        import subprocess
+        env = dict(os.environ, HARVEST_PROGID=self.progid)
         try:
-            proc.communicate(timeout=1.0)
-        except subprocess.TimeoutExpired:
+            self.proc = subprocess.Popen(
+                ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", COM_WORKER_SCRIPT],
+                env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, text=True, encoding="utf-8")
+        except OSError as e:
+            raise OSError(f"cannot launch powershell for COM: {e}") from e
+        self.q, self.dirty, self._early = queue.Queue(), False, None
+        threading.Thread(target=self._reader, args=(self.proc, self.q), daemon=True).start()
+
+    @staticmethod
+    def _reader(proc: Any, q: Any) -> None:
+        try:
+            for line in proc.stdout:
+                q.put(line.rstrip("\r\n"))
+        except (OSError, ValueError):
             pass
+        q.put(None)  # EOF sentinel: worker died / closed
+
+    def alive(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None
+
+    def send(self, command: str) -> None:
+        if self.dirty or not self.alive():
+            self.close()
+            self.start()
+        try:  # drop any stale status line left over from a previous step
+            while True:
+                self.q.get_nowait()
+        except queue.Empty:
+            pass
+        self._early = None
+        self._seq += 1
+        try:
+            self.proc.stdin.write(f"{self._seq}\t{self.prefix}{command}\n")
+            self.proc.stdin.flush()
+        except (OSError, ValueError) as e:
+            self.dirty = True
+            raise OSError(f"COM worker write failed: {e}") from e
+
+    def _pull(self, timeout_s: Optional[float]) -> Optional[str]:
+        """Status body for the CURRENT seq (`OK`/`ERR:..`), `EOF` if the worker died, None when
+        nothing arrived (non-blocking if timeout_s is None). Replies for other seqs are dropped."""
+        end = None if timeout_s is None else time.time() + timeout_s
+        while True:
+            try:
+                if end is None:
+                    item = self.q.get_nowait()
+                else:
+                    item = self.q.get(timeout=max(0.0, end - time.time()))
+            except queue.Empty:
+                return None
+            if item is None:
+                return "EOF"
+            head, sep, body = item.partition("\t")
+            if sep and head == str(self._seq):
+                return body
+
+    def early_error(self) -> Optional[str]:
+        """Error text if the worker already answered ERR (or died); else None."""
+        if self._early is None:
+            self._early = self._pull(None)
+        if self._early == "EOF":
+            self.dirty = True
+            return "COM worker exited unexpectedly"
+        if self._early is not None and self._early.startswith("ERR:"):
+            return f"COM SendCommand failed: {self._early[4:].strip()[:300]}"
+        return None
+
+    def read_status(self, timeout_s: float = COM_STATUS_TIMEOUT_S) -> Optional[str]:
+        """Status for the current seq (`OK`/`ERR:..`), or None on timeout/death (worker recycled)."""
+        item = self._early
+        self._early = None
+        if item is None:
+            item = self._pull(timeout_s)
+        if item is None or item == "EOF":
+            self.dirty = True
+            return None
+        return item
+
+    def close(self) -> None:
+        proc, self.proc = self.proc, None
+        if proc is None:
+            return
+        import subprocess
+        try:
+            proc.stdin.close()
+        except (OSError, ValueError):
+            pass
+        try:
+            proc.wait(timeout=1.0)
+            return
+        except subprocess.TimeoutExpired:
+            proc.terminate()
+        try:
+            proc.wait(timeout=1.0)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            try:
+                proc.wait(timeout=1.0)
+            except subprocess.TimeoutExpired:
+                pass
 
 
 def close_new_windows(kb: Keyboard, process_name: str, baseline_hwnds: Any) -> bool:
@@ -384,7 +479,8 @@ def close_stale_dialogs(kb: Keyboard, process_name: str, main_hwnd: int) -> int:
 
 def harvest_one(kb: Keyboard, step: Dict[str, Any], process_name: str, out_dir: str,
                 sizes_json: str, map_json: Optional[str], mode: str = "sendinput",
-                progid: Optional[str] = None) -> Dict[str, Any]:
+                progid: Optional[str] = None, session: Optional[ComSession] = None,
+                post_close_ms: int = DEFAULT_POST_CLOSE_MS) -> Dict[str, Any]:
     res: Dict[str, Any] = {"name": step["name"], "command": step["command"], "ok": False,
                            "input_mode": mode}
     before = _process_windows(process_name)
@@ -408,12 +504,15 @@ def harvest_one(kb: Keyboard, step: Dict[str, Any], process_name: str, out_dir: 
         return res
     before = _process_windows(process_name)  # baseline after reaching clean idle state
     dialog: Optional[Dict[str, Any]] = None
-    com_proc: Any = None
+    com_sent = False
+    stuck: List[Dict[str, Any]] = []  # mismatched dialogs that refused to close (not baseline)
+    title_rx = step.get("expected_title_regex")
     try:
         if mode == "com":
-            if not progid:
-                raise ValueError("--input-mode com requires --com-progid")
-            com_proc = com_send(progid, step["command"])
+            if session is None:
+                raise ValueError("--input-mode com requires a ComSession (--com-progid)")
+            session.send(step["command"])
+            com_sent = True
         elif mode == "wm_char":
             kb.post_text(main["hwnd"], step["command"])
             kb.post_key(main["hwnd"], VK_RETURN)
@@ -423,16 +522,26 @@ def harvest_one(kb: Keyboard, step: Dict[str, Any], process_name: str, out_dir: 
         deadline = time.time() + step["wait_ms"] / 1000.0
         time.sleep(min(step["wait_ms"] / 1000.0, 0.2))
         while True:
-            dialog = detect_new_dialog(before, _process_windows(process_name), main["hwnd"])
+            dialog = detect_new_dialog(before + stuck, _process_windows(process_name),
+                                       main["hwnd"])
+            if dialog is not None and title_rx and not re.search(title_rx, dialog["title"] or "",
+                                                                 re.I):
+                # a late dialog from another step: close it, never record it under this key
+                res.setdefault("ignored_titles", []).append(dialog["title"])
+                close_new_windows(kb, process_name, {w["hwnd"] for w in before})
+                if kb.is_visible(dialog["hwnd"]):  # still open: skip it in detection only; it
+                    stuck = stuck + [dialog]  # stays OUT of `before` so the final close hits it
+                dialog = None
             if dialog is not None or time.time() >= deadline:
                 break
-            com_err = com_error(com_proc)
+            com_err = session.early_error() if com_sent and session else None
             if com_err:
                 res["error"] = com_err
                 return res
             time.sleep(0.1)
         if dialog is None:
-            res["error"] = com_error(com_proc) or "no new dialog window detected"
+            res["error"] = ((session.early_error() if com_sent and session else None)
+                            or "no new dialog window detected")
             return res
         w, h = int(dialog["rect"][2]), int(dialog["rect"][3])
         res.update({"title": dialog["title"], "class_name": dialog["class_name"], "size": [w, h]})
@@ -453,7 +562,18 @@ def harvest_one(kb: Keyboard, step: Dict[str, Any], process_name: str, out_dir: 
                 res["closed"] = not kb.is_visible(dialog["hwnd"])
         except OSError as e:
             res.setdefault("close_error", str(e))
-        com_finish(com_proc)  # closing the modal unblocks SendCommand; reap or kill if stuck
+        if post_close_ms > 0:  # settle, then dismiss late child popups before the next step
+            time.sleep(post_close_ms / 1000.0)
+            try:
+                close_new_windows(kb, process_name, {w["hwnd"] for w in before})
+            except OSError as e:
+                res.setdefault("close_error", str(e))
+        if com_sent and session is not None:  # closing the modal unblocks SendCommand
+            status = session.read_status()
+            if status is None:
+                res["com_status"] = "timeout"
+            else:
+                res["com_status"] = status[:300]
     return res
 
 
@@ -477,6 +597,11 @@ def build_parser() -> argparse.ArgumentParser:
                          "com (COM SendCommand), wm_char (PostMessage WM_CHAR).")
     ap.add_argument("--com-progid", metavar="PROGID", default=None,
                     help="COM ProgID such as AutoCAD.Application for --input-mode com/auto.")
+    ap.add_argument("--com-prefix", metavar="TEXT", default="",
+                    help="Prefix prepended to each COM command; backslash escapes are decoded "
+                         "(e.g. '\\x03\\x03' cancels any pending command first).")
+    ap.add_argument("--post-close-ms", type=int, default=DEFAULT_POST_CLOSE_MS, metavar="MS",
+                    help="Settle pause after closing a dialog, then late popups are closed again.")
     ap.add_argument("--dry-run", action="store_true",
                     help="Validate the plan and list process windows; send no input.")
     return ap
@@ -489,6 +614,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 2
     if not probe.IS_WINDOWS:
         print("error: reference-app-batch-harvester requires Windows (Win32 API)", file=sys.stderr)
+        return 2
+    if args.post_close_ms < 0:
+        print("error: --post-close-ms must be >= 0", file=sys.stderr)
+        return 2
+    try:
+        com_prefix = (args.com_prefix.encode("latin-1", "backslashreplace")
+                      .decode("unicode_escape") if "\\" in args.com_prefix else args.com_prefix)
+    except (UnicodeError, ValueError) as e:
+        print(f"error: invalid --com-prefix: {e}", file=sys.stderr)
         return 2
     mode = resolve_mode(args.input_mode, args.com_progid)
     if mode == "com" and not args.com_progid:
@@ -524,16 +658,27 @@ def main(argv: Optional[List[str]] = None) -> int:
         except OSError as e:
             print(f"error: cannot initialise harvest: {e}", file=sys.stderr)
             return 1
-        for s in plan:
-            r = harvest_one(kb, s, args.process_name, args.out_dir, args.reference_sizes_json,
-                            args.reference_map_json, mode, args.com_progid)
-            summary["results"].append(r)
-            if r["ok"]:
-                summary["harvested"] += 1
-                print(f"harvested {r['name']} = {r['size']}")
-            else:
-                summary["failed"] += 1
-                print(f"failed {r['name']}: {r.get('error', 'unknown')}", file=sys.stderr)
+        session = ComSession(args.com_progid, com_prefix) if mode == "com" else None
+        try:
+            if session is not None:
+                session.start()
+            for s in plan:
+                r = harvest_one(kb, s, args.process_name, args.out_dir, args.reference_sizes_json,
+                                args.reference_map_json, mode, args.com_progid, session,
+                                args.post_close_ms)
+                summary["results"].append(r)
+                if r["ok"]:
+                    summary["harvested"] += 1
+                    print(f"harvested {r['name']} = {r['size']}")
+                else:
+                    summary["failed"] += 1
+                    print(f"failed {r['name']}: {r.get('error', 'unknown')}", file=sys.stderr)
+        except OSError as e:
+            print(f"error: COM worker: {e}", file=sys.stderr)
+            summary["failed"] += 1
+        finally:
+            if session is not None:
+                session.close()
 
     rc = 0
     if args.output_json:

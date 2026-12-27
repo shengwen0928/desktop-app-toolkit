@@ -1974,3 +1974,10 @@ Wave 263：`i18n_parity_auditor.py --audit-cmd-labels-dir DIR` 遞迴檢查 Rust
 - `reference_app_batch_harvester.py` 的 `close_dialog` 改為迭代式由上而下關閉 Win32 對話框／MessageBox：實測 AutoCAD 2027 的 modal `#32770` 收到 `WM_CLOSE` 可能再彈出子 MessageBox，或直接忽略 `WM_CLOSE`，需改送 `WM_COMMAND`。
 - 新增 `close_new_windows()`：最多 12 輪（每輪 150ms），每輪列出目標程序中「不在 `baseline_hwnds` 內」的可見視窗（`EnumWindows` 順序＝z-order，最上層優先）；無剩餘即立即結束。否則對最上層視窗先 post `WM_COMMAND(IDCANCEL=2)`，80ms 後仍開啟則再 post `WM_COMMAND(IDOK=1)` 與 `WM_CLOSE`（`0x0010`），非 `#32770` 視窗仍未關閉時退回 Escape 按鍵。
 - `harvest_one` 的 `finally` 傳入 `process_name` 與觸發前基準視窗集合；未提供時維持舊的 `WM_CLOSE`＋Escape 行為，迭代後仍有殘留且為 SendInput 模式時才送 `close_keys`。`Keyboard` 新增 `post_command()`。
+
+## Wave 283
+
+- `reference_app_batch_harvester.py` 以常駐 COM worker `ComSession` 取代「每個步驟啟動一次 `powershell.exe`」：批次開始時只啟動一個 `powershell.exe -NoProfile -NonInteractive`，取得一次 `GetActiveObject($env:HARVEST_PROGID)`，之後迴圈以 `[Console]::In.ReadLine()` 讀一行指令、呼叫 `SendCommand`（沿用 `RPC_E_CALL_REJECTED`／`RPC_E_SERVERCALL_RETRYLATER` 重試），完成後輸出 `OK` 或 `ERR:<msg>` 並 flush。實測每次冷啟動約 2 秒，會讓指令晚到並錯位到下一步的視窗擷取。
+- Python 端寫入 `"<seq>\t" + prefix + command + "\n"`（每行帶單調遞增整數 seq，worker 回 `<seq>\tOK` 或 `<seq>\tERR:<msg>`，`read_status()` 忽略 seq 不符的過時回覆）後立即返回（非阻塞），輪詢對話框、截圖、關閉（解除 `SendCommand` 阻塞），再經讀取執行緒＋佇列以 3 秒逾時讀回一行狀態，絕不永久阻塞；逾時或 worker 意外結束時標記 dirty，下一步乾淨重啟；`main()` 的 `finally` 關閉 stdin 並 terminate／wait。結果新增 `com_status`。
+- 新增 `--com-prefix TEXT`（預設空；支援反斜線跳脫，如 `\x03\x03` 先取消待處理指令）與 `--post-close-ms MS`（預設 500）：關閉對話框後暫停並再執行一次 `close_new_windows`，清掉遲到的子彈窗。
+- commands JSON 新增選填 `expected_title_regex`：新偵測到的對話框標題若不符合 `re.search(regex, title, re.I)` 則關閉並忽略（記入 `ignored_titles`），不會錯記在下一個步驟的鍵名下。全程不含任何特定應用程式字串。
