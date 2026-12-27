@@ -229,6 +229,10 @@ def main() -> int:
                      help="7th dimension: target-locale TSV translation file (needs --i18n-ui-dir).")
     six.add_argument("--i18n-extra-source-dirs", action="append", default=None,
                      help="Extra engine/command source dirs for i18n_parity_auditor; repeatable or comma-separated.")
+    six.add_argument("--i18n-audit-cmd-labels-dir", type=Path, default=None,
+                     help="Rust source directory scanned for CommandSpec labels and menu path translations.")
+    six.add_argument("--i18n-fail-on-missing-cmd-labels", action="store_true",
+                     help="Fail the i18n step when engine command/menu labels are missing from the TSV.")
     six.add_argument("--i18n-fail-on-duplicates", action="store_true",
                      help="Fail the i18n step when the TSV has duplicate (context, key) entries.")
     six.add_argument("--i18n-audit-hardcoded-ui-strings", action="store_true", default=False,
@@ -527,7 +531,8 @@ def main() -> int:
         extra_dirs = [d.strip() for raw in (args.i18n_extra_source_dirs or [])
                       for d in raw.split(",") if d.strip()]
         if extra_dirs or args.i18n_fail_on_duplicates or args.i18n_audit_hardcoded_ui_strings \
-                or args.i18n_min_coverage_pct is not None or args.i18n_audit_t_calls:
+                or args.i18n_min_coverage_pct is not None or args.i18n_audit_t_calls \
+                or args.i18n_audit_cmd_labels_dir is not None or args.i18n_fail_on_missing_cmd_labels:
             # Wave 120: backend command labels + duplicate-key check via i18n_parity_auditor.
             auditor = Path(__file__).resolve().parent / "rust_generators" / "i18n_parity_auditor.py"
             cmd = [sys.executable, str(auditor),
@@ -537,6 +542,10 @@ def main() -> int:
                    "--markdown", str(rep / f"{pre}i18n_parity.md")]
             for d in extra_dirs:
                 cmd += ["--extra-source-dirs", str(Path(d).resolve(strict=True))]
+            if args.i18n_audit_cmd_labels_dir is not None:
+                cmd += ["--audit-cmd-labels-dir", str(args.i18n_audit_cmd_labels_dir.resolve(strict=True))]
+            if args.i18n_fail_on_missing_cmd_labels:
+                cmd.append("--fail-on-missing-cmd-labels")
             if args.i18n_fail_on_duplicates:
                 cmd.append("--fail-on-duplicates")
             if args.i18n_min_coverage_pct is not None:

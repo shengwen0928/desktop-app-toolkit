@@ -559,7 +559,8 @@ def _extract_i18n(data: Dict[str, Any]) -> Dict[str, Any]:
         if names:
             out["missing_keys_sample"] = names
     # v2 auditor fields (optional; absent in legacy asset-i18n-sync reports).
-    for key in ("total_command_labels", "missing_command_labels_count", "duplicate_keys_count"):
+    for key in ("total_command_labels", "missing_command_labels_count", "duplicate_keys_count",
+                "cmd_labels_missing_count"):
         v = data.get(key)
         if isinstance(v, int) and not isinstance(v, bool):
             out[key] = v
@@ -1177,6 +1178,7 @@ _BASELINE_RULES = (
     ("icon_parity", "dimension_mismatches_count", "up_bad"),
     ("real_corpus", "roundtrip_lossless", "down_bad"),
     ("i18n_parity", "missing_keys_count", "up_bad"),
+    ("i18n_parity", "cmd_labels_missing_count", "up_bad"),
     ("ui_layout_geometry", "out_of_bounds_count", "up_bad"),
     ("ui_layout_geometry", "overlap_count", "up_bad"),
     ("theme_parity", "failing_pairs_count", "up_bad"),
@@ -1739,6 +1741,10 @@ def _build_gate_checklist(sections: Dict[str, Any], control_style: Optional[Dict
             and (not has_tck or tck == 0),
             f"coverage={i18['coverage_pct']:.2f}%, duplicates={dups}"
             + (f", t_call_missing_keys={tck}" if has_tck else ""))
+        cmd_missing = i18.get("cmd_labels_missing_count")
+        if _is_count(cmd_missing):
+            add("Engine command/menu i18n 100%", cmd_missing == 0,
+                f"missing={cmd_missing}")
     vp = sections.get("visual_parity")
     if isinstance(vp, dict):
         pct = next((float(vp[k]) for k in ("exact_resolution_match_pct", "resolution_match_rate_pct")

@@ -57,6 +57,9 @@ DEFAULT_LABEL_REGEXES = [
     r'\b[A-Za-z_][A-Za-z0-9_]*Spec::new\s*\(\s*"(?:[^"\\]|\\.)*"\s*,\s*"((?:[^"\\]|\\.)*)"',
 ]
 DEFAULT_MENU_ARRAY_REGEX = r"\.\s*menu\s*\(\s*&\[([^\]]+)\]"
+_COMMAND_SPEC_LABEL_RX = re.compile(
+    r'\bCommandSpec::new\s*\(\s*"(?:[^"\\]|\\.)*"\s*,\s*"((?:[^"\\]|\\.)*)"'
+)
 _QUOTED_RX = re.compile(r'"((?:[^"\\]|\\.)*)"')
 
 
@@ -91,6 +94,33 @@ def collect_command_labels(
                         if seg.strip():
                             labels.setdefault(seg, set()).add(where)
     return labels
+
+
+def audit_cmd_labels(cmd_dir: Path, tsv_path: Path) -> dict[str, Any]:
+    """Audit unique CommandSpec display labels and menu path segments."""
+    root = cmd_dir.resolve(strict=True)
+    labels: set[str] = set()
+    for rs in sorted(root.rglob("*.rs")):
+        if is_test_path(rs.relative_to(root)):
+            continue
+        text = strip_cfg_test_blocks(rs.read_text(encoding="utf-8-sig", errors="replace"))
+        for match in _COMMAND_SPEC_LABEL_RX.finditer(text):
+            label = _unescape_rust(match.group(1))
+            if label.strip():
+                labels.add(label)
+        for match in re.finditer(DEFAULT_MENU_ARRAY_REGEX, text):
+            for quoted in _QUOTED_RX.finditer(match.group(1)):
+                segment = _unescape_rust(quoted.group(1))
+                if segment.strip():
+                    labels.add(segment)
+    have = load_tsv_keys(tsv_path)
+    missing = sorted(label for label in labels if label not in have)
+    return {
+        "cmd_labels_total": len(labels),
+        "cmd_labels_translated": len(labels) - len(missing),
+        "cmd_labels_missing_count": len(missing),
+        "cmd_labels_missing": missing,
+    }
 
 
 UI_WIDGET_CALLS = ("show_dialog", "group_box", "button", "checkbox", "radio_value", "label", "strong", "hint_text", "on_hover_text")
@@ -296,6 +326,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--audit-ui-dir", type=Path, required=True)
     parser.add_argument("--tsv", type=Path, required=True)
+    parser.add_argument("--audit-cmd-labels-dir", type=Path, default=None,
+                        help="Recursively audit CommandSpec display labels and .menu path segments in Rust files.")
+    parser.add_argument("--fail-on-missing-cmd-labels", action="store_true",
+                        help="With --audit-cmd-labels-dir: exit 2 when command/menu labels are missing from the TSV.")
     parser.add_argument("--output-report", "--output-json", dest="output_report", type=Path, required=True)
     parser.add_argument(
         "--extra-source-dirs",
@@ -380,6 +414,9 @@ def main() -> int:
     if args.fail_on_missing_t_keys and not args.audit_t_calls:
         parser.error("--fail-on-missing-t-keys requires --audit-t-calls")
 
+    if args.fail_on_missing_cmd_labels and args.audit_cmd_labels_dir is None:
+        parser.error("--fail-on-missing-cmd-labels requires --audit-cmd-labels-dir")
+
     if args.hardcoded_file_filter is not None and not args.audit_hardcoded_ui_strings:
         parser.error("--hardcoded-file-filter requires --audit-hardcoded-ui-strings")
 
@@ -414,6 +451,8 @@ def main() -> int:
         )
     if args.audit_t_calls:
         report.update(audit_t_calls(args.ui_src_dir or args.audit_ui_dir, args.tsv.resolve(strict=True)))
+    if args.audit_cmd_labels_dir is not None:
+        report.update(audit_cmd_labels(args.audit_cmd_labels_dir, args.tsv.resolve(strict=True)))
     args.output_report.parent.mkdir(parents=True, exist_ok=True)
     args.output_report.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     if args.markdown is not None:
@@ -444,6 +483,9 @@ def main() -> int:
             return 2
     if args.fail_on_missing_t_keys and report.get("t_call_missing_keys_count", 0) > 0:
         print(f"t() call keys missing from TSV: {report['t_call_missing_keys_count']}", file=sys.stderr)
+        return 2
+    if args.fail_on_missing_cmd_labels and report.get("cmd_labels_missing_count", 0) > 0:
+        print(f"engine command/menu labels missing from TSV: {report['cmd_labels_missing_count']}", file=sys.stderr)
         return 2
     limit = args.max_hardcoded_ui_strings
     if args.audit_hardcoded_ui_strings and limit is not None:
