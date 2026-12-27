@@ -240,6 +240,10 @@ def main() -> int:
                      help="With --dialog-audit-control-style, pass --styled-prefix <value>.")
     six.add_argument("--dialog-min-style-consistency-pct", type=float, default=None,
                      help="With --dialog-audit-control-style, pass --min-style-consistency-pct <value> (auditor exits 2 below threshold).")
+    six.add_argument("--ui-menus-rs", type=Path, default=None,
+                     help="Menus source file forwarded to dialog-binding-auditor as --menus-rs (dialog dispatch cross-check).")
+    six.add_argument("--dialog-fail-on-missing-dispatch", action="store_true",
+                     help="With --ui-menus-rs, pass --fail-on-missing-dialog-dispatch (auditor exits 2 on missing dispatch arms).")
     six.add_argument("--full-ui-dialog-report", type=Path, default=None,
                      help="Pre-built whole-UI dialog-binding-auditor JSON report (used when --full-ui-dialog-dir is not given).")
     six.add_argument("--layout-source-dir", type=Path, default=None,
@@ -459,6 +463,10 @@ def main() -> int:
                 dialog_args += ["--styled-prefix", args.dialog_styled_prefix]
             if args.dialog_min_style_consistency_pct is not None:
                 dialog_args += ["--min-style-consistency-pct", str(args.dialog_min_style_consistency_pct)]
+        if args.ui_menus_rs is not None:
+            dialog_args += ["--menus-rs", str(args.ui_menus_rs.resolve(strict=True))]
+            if args.dialog_fail_on_missing_dispatch:
+                dialog_args.append("--fail-on-missing-dialog-dispatch")
         _run_step(toolkit_py, "dialog-binding-auditor", dialog_args)
         dash_args += ["--full-ui-dialog-report", str(full_ui_report)]
     elif args.full_ui_dialog_report is not None:
@@ -633,10 +641,13 @@ def main() -> int:
             _print_visual_summary(report_path)
     full_ui_path = rep / f"{pre}full_ui_dialog.json"
     if args.full_ui_dialog_dir is not None and full_ui_path.is_file():
-        csc = _load_json(full_ui_path).get("control_style_consistency")
+        full_ui_data = _load_json(full_ui_path)
+        csc = full_ui_data.get("control_style_consistency")
         if isinstance(csc, dict):
             print(f"[parity-pipeline] control_style_consistency: {csc.get('consistency_pct', 0):.2f}% "
                   f"(styled={csc.get('styled_count', 0)}, legacy={csc.get('legacy_count', 0)})", flush=True)
+        if "missing_dialog_dispatches_count" in full_ui_data:
+            print(f"[parity-pipeline] missing_dialog_dispatches_count: {full_ui_data['missing_dialog_dispatches_count']}", flush=True)
     i18n_summary_path = args.i18n_report or rep / f"{pre}i18n.json"
     if i18n_summary_path.is_file():
         try:

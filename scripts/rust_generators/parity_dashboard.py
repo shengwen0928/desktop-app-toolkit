@@ -227,6 +227,16 @@ def _extract_sysvars(data: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def _add_missing_dispatches(out: Dict[str, Any], data: Dict[str, Any]) -> None:
+    """Copy optional menu->dispatch cross-check results (dialog_binding_auditor --menus-rs)."""
+    cnt = data.get("missing_dialog_dispatches_count")
+    if isinstance(cnt, int) and not isinstance(cnt, bool):
+        out["missing_dialog_dispatches_count"] = cnt
+        names = data.get("missing_dialog_dispatches")
+        if cnt > 0 and isinstance(names, list):
+            out["missing_dialog_dispatches"] = [str(n) for n in names[:10]]
+
+
 def _extract_dialogs(data: Dict[str, Any]) -> Dict[str, Any]:
     label = "dialog"
     handled = _require_int(data, "total_handled_controls", label)
@@ -297,6 +307,7 @@ def _extract_dialogs(data: Dict[str, Any]) -> Dict[str, Any]:
                     "line": line if isinstance(line, int) and not isinstance(line, bool) else 0,
                 })
     out["unwired_button_sample"] = button_sample
+    _add_missing_dispatches(out, data)
     tf = data.get("top_files")
     if isinstance(tf, list):
         files = [
@@ -324,6 +335,7 @@ def _extract_full_ui_dialogs(data: Dict[str, Any]) -> Dict[str, Any]:
         "wired_pct": round((handled / total) * 100.0, 2) if total else 0.0,
         "disabled_by_design_count": _opt_int(data, "total_egui_disabled_by_design", label),
     }
+    _add_missing_dispatches(out, data)
     sample: List[Dict[str, Any]] = []
     for key in ("unwired_interactive_items", "unwired_button_items", "egui_unwired_items"):
         items = data.get(key)
@@ -1614,9 +1626,14 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
             hc = d["handled_combos"]
             tc = hc + d["unwired_combos"]
             combo_s = f", combos={hc}/{tc}"
+        disp_s = (
+            f", missing_dialog_dispatches={d['missing_dialog_dispatches_count']}"
+            if "missing_dialog_dispatches_count" in d
+            else ""
+        )
         lines.append(
             f"| Dialog Controls | {d['handled_controls']}/{d['total_controls']} ({d['wired_pct']}%) | "
-            f"{inter_s}buttons={d['handled_buttons']}/{d['handled_buttons'] + d['unwired_buttons']}{combo_s}, unwired_controls={d['unwired_controls']}{delta_s} |"
+            f"{inter_s}buttons={d['handled_buttons']}/{d['handled_buttons'] + d['unwired_buttons']}{combo_s}, unwired_controls={d['unwired_controls']}{delta_s}{disp_s} |"
         )
     if "full_ui_dialog_bindings" in sec:
         f = sec["full_ui_dialog_bindings"]
@@ -1887,6 +1904,13 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
             action_lines.append(
                 f"- **Icon dimension mismatches**: {ic['dimension_mismatches_count']}"
                 + (f" (e.g. {', '.join(f'`{_escape_md_cell(x)}`' for x in dn)})" if dn else "")
+            )
+    for _dk in ("dialog_bindings", "full_ui_dialog_bindings"):
+        if _dk in sec and sec[_dk].get("missing_dialog_dispatches_count", 0) > 0:
+            md = sec[_dk].get("missing_dialog_dispatches", [])
+            action_lines.append(
+                f"- **Missing dialog dispatches**: {sec[_dk]['missing_dialog_dispatches_count']}"
+                + (f" (e.g. {', '.join(f'`{_escape_md_cell(x)}`' for x in md[:5])})" if md else "")
             )
     if "dialog_bindings" in sec and sec["dialog_bindings"].get("unwired_interactive_by_group"):
         top_ig = sorted(sec["dialog_bindings"]["unwired_interactive_by_group"].items(), key=lambda kv: (-kv[1], kv[0]))[:5]
