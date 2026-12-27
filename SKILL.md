@@ -2033,3 +2033,12 @@ Wave 263：`i18n_parity_auditor.py --audit-cmd-labels-dir DIR` 遞迴檢查 Rust
 
 - 預設 `popup_labels` 改為 `["recover", "discard", "later", "recovery"]`（移除 `"restore"`）。
 - 偵測主視窗內復原彈窗時，排除標題列區帶（`y < 36`）的按鈕。
+
+
+## Wave 293
+
+`interactive_click_parity_auditor.py` 三項修正：
+
+- `Channel.call`：接受 `reply.get("id") in (None, req_id)`，無 ID 回覆的伺服器可正常運作；不同 ID 仍視為過期回覆丟棄。
+- `probe_tabs`：原生對話框（如 `options_dialog`）各分頁的 `clipped_widgets` 以對話框自身外框（`_dialog_rect`）判斷，不再以主視窗 viewport 判斷。
+- `crash_relaunch_step`：重啟後以 `base_hwnds` 排除該 PID 最大視窗（主視窗），主視窗不再被誤判為復原彈窗，無復原檔時 `expect_popup: false` 可通過。

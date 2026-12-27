@@ -75,7 +75,7 @@ class Channel:
                 raise ValueError(f"non-object JSON-RPC reply to id {req_id}: {reply!r}")
             # A reply without an id (some servers omit it) is accepted; a different id is a stale
             # reply from an earlier timed-out call, so discard it and keep reading.
-            if reply.get("id") == req_id:
+            if reply.get("id") in (None, req_id):
                 return reply
 
     def close(self) -> None:
@@ -199,6 +199,11 @@ def analyse_popup(new_els: List[Dict[str, Any]],
     unlabeled = [element_key(e) for e in buttons if not label_of(e)]
     unlabeled = [k if isinstance(k, str) else list(k) for k in unlabeled]
     frame, frame_kind = pick_frame(visible, box)
+    if frame_kind == "container" and frame and frame[0] == 0 and frame[1] == 0:
+        # A frame anchored at the origin is a separate OS viewport (its own coordinate space): the
+        # main window's size, which earlier chrome cases may have shrunk, is not its bound; the
+        # container check below still catches anything outside the dialog's own frame.
+        viewport = None
     clipped: List[Dict[str, Any]] = []
     for e in visible:
         r = raw_rect(e)
@@ -578,7 +583,18 @@ class Auditor:
             time.sleep(0.2)
             els = self.elements() or []
             cur = [e for e in els if is_visible(e)]
-            info = analyse_popup(cur, state_viewport(self.rpc(self.args.state_method)))
+            dlg = rec.get("_dialog_rect")
+            bnd = rec.get("bounds")
+            native_dlg = bool(case.get("native_dialog") or rec.get("opened_as_native_viewport")
+                              or (rec.get("frame_kind") == "container" and isinstance(bnd, (list, tuple))
+                                  and len(bnd) == 4 and bnd[0] <= 1 and bnd[1] <= 1))
+            if native_dlg and isinstance(dlg, (list, tuple)) and len(dlg) == 4:
+                # Native dialog: its content lives in its own OS window, so bound it by the dialog's
+                # own outer rect, never by the main viewport.
+                viewport = (float(dlg[2]), float(dlg[3]))
+            else:
+                viewport = state_viewport(self.rpc(self.args.state_method))
+            info = analyse_popup(cur, viewport)
             entry["clipped_widgets"] = len(info["clipped_widgets"])
             entry["unlabeled_buttons"] = len(info["unlabeled_buttons"])
             if info["clipped_widgets"]:
@@ -616,6 +632,16 @@ class Auditor:
                 continue
             time.sleep(st.get("wait_ms", 250) / 1000.0)
             cur = [e for e in (self.elements() or []) if is_visible(e)]
+            # A dialog frame anchored at the origin is a separate OS viewport: audit only the
+            # elements inside it (main-window elements share its coordinate space in the tree).
+            origin_frames = [element_rect(e) for e in cur
+                             if str(e.get("role", "")).casefold() in FRAME_ROLES
+                             and element_rect(e) and element_rect(e)[:2] == (0.0, 0.0)]
+            if origin_frames:
+                fw, fh = max(origin_frames, key=lambda f: f[2] * f[3])[2:]
+                cur = [e for e in cur if (element_rect(e) is not None
+                                          and element_rect(e)[0] + element_rect(e)[2] <= fw + 1
+                                          and element_rect(e)[1] + element_rect(e)[3] <= fh + 1)]
             info = analyse_popup(cur, state_viewport(self.rpc(self.args.state_method)))
             item["clipped_widgets"] = len(info["clipped_widgets"])
             item["unlabeled_buttons"] = len(info["unlabeled_buttons"])
@@ -756,11 +782,22 @@ class Auditor:
         # Baseline of Win32 windows is empty-of-popups only by exclusion of the main frame, so take
         # it from the current set minus nothing: the recovery popup is judged by a11y + child HWNDs.
         time.sleep(max(0, int(st.get("wait_ms", 2500))) / 1000.0)
-        self.base_hwnds = set()
+        # The main window (largest visible window of the relaunched PID) is never a recovery popup.
+        try:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            try:
+                from os_window_probe import enumerate_windows  # type: ignore
+            finally:
+                sys.path.pop(0)
+            mine = [w for w in enumerate_windows() if w["pid"] == new_proc.pid]
+            main_w = max(mine, key=lambda w: w["rect"][2] * w["rect"][3], default=None)
+            self.base_hwnds = {main_w["hwnd"]} if main_w else set()
+        except Exception:  # noqa: BLE001
+            self.base_hwnds = set()
         els = [e for e in (self.elements() or []) if is_visible(e)]
         buttons = [e for e in els if is_button(e)]
         expect = st.get("expect_popup")
-        native_hwnds = self.snapshot_hwnds()
+        native_hwnds = self.snapshot_hwnds() - self.base_hwnds
         needles = [str(n).casefold() for n in (st.get("popup_labels") or
                                                ["recover", "discard", "later", "recovery"])]
         # Exclude the top titlebar band (y < 36): main window chrome (Maximize/Restore) is not a modal.
