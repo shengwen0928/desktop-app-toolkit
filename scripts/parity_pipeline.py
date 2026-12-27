@@ -378,9 +378,11 @@ def main() -> int:
     capture_mismatches: list = []
     if args.live_capture_plan is not None:
         capture_manifest = rep / f"{pre}live_capture_manifest.json"
+        capture_summary_md = rep / f"{pre}live_capture_summary.md"
         capture_args = [
             "--plan-json", str(args.live_capture_plan.resolve(strict=True)),
             "--out-json", str(capture_manifest),
+            "--summary-md", str(capture_summary_md),
         ]
         if args.capture_fail_on_size_mismatch:
             capture_args.append("--fail-on-size-mismatch")
@@ -694,6 +696,7 @@ def main() -> int:
     if args.visual_baseline_report is not None:
         print(f"[parity-pipeline] visual_baseline_report: {args.visual_baseline_report}", flush=True)
     if args.live_capture_plan is not None:
+        print(f"[parity-pipeline] live_capture_summary_md: {capture_summary_md}", flush=True)
         print(f"[parity-pipeline] capture_size_mismatches: {len(capture_mismatches)}", flush=True)
     for name in ("visual_capture_parity", "visual_batch_parity"):
         report_path = rep / f"{pre}{name}.json"
