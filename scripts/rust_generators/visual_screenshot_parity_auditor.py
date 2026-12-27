@@ -1083,6 +1083,83 @@ def delta_markdown_batch(r: Dict[str, Any]) -> List[str]:
     return L + delta_table(rows)
 
 
+_BASELINE_METRICS = (("rgb", "rgb_similarity_pct"), ("match", "pixel_match_within_tol_pct"),
+                     ("edge", "edge_similarity_pct"))
+
+
+def _screen_metrics(s: Dict[str, Any]) -> Optional[Dict[str, float]]:
+    """rgb/match/edge percentages of a manifest (flat) or batch (``overall``) screen entry, else None."""
+    if s.get("status", "ok") != "ok":
+        return None
+    m = s.get("overall") if isinstance(s.get("overall"), dict) else s
+    try:
+        return {k: float(m[src]) for k, src in _BASELINE_METRICS}
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def apply_baseline_manifest(report: Dict[str, Any], base: Dict[str, Any]) -> None:
+    """Attach ``baseline_delta`` (overall + per-screen by name) to a manifest/capture-manifest report.
+
+    The baseline may be a previous manifest report (``per_screen``/``screen_id``) or a batch report
+    (``screens``/``name``); screens are matched by name and each matched entry also gets ``baseline_delta``.
+    """
+    base_rows = base.get("per_screen") if isinstance(base.get("per_screen"), list) else base.get("screens")
+    if not isinstance(base_rows, list):
+        raise ValueError("baseline report has neither 'per_screen' nor 'screens'")
+    base_by_name: Dict[Any, Dict[str, float]] = {}
+    for s in base_rows:
+        m = _screen_metrics(s) if isinstance(s, dict) else None
+        if m is not None:
+            base_by_name[s.get("screen_id") or s.get("name")] = m
+    per_screen: Dict[str, Dict[str, float]] = {}
+    unmatched: List[str] = []
+    for s in report["per_screen"]:
+        name = s.get("screen_id")
+        cur, old = _screen_metrics(s), base_by_name.get(name)
+        if cur is None:
+            continue
+        if old is None:
+            unmatched.append(name)
+            continue
+        d = {f"{k}_delta": round(cur[k] - old[k], 4) for k, _ in _BASELINE_METRICS}
+        s["baseline_delta"] = d
+        per_screen[name] = d
+    overall: Dict[str, Optional[float]] = {}
+    summ = base.get("summary") if isinstance(base.get("summary"), dict) else {}
+    for k, src in _BASELINE_METRICS:
+        key = f"mean_{src}"
+        cur_v = report.get(key)
+        old_v = base.get(key, summ.get(key))
+        if old_v is None and base_by_name:
+            old_v = sum(m[k] for m in base_by_name.values()) / len(base_by_name)
+        overall[f"mean_{src}_delta"] = (round(float(cur_v) - float(old_v), 4)
+                                        if cur_v is not None and old_v is not None else None)
+    report["baseline_delta"] = {**overall, "matched_screens": len(per_screen),
+                                "unmatched_screens": unmatched, "per_screen": per_screen}
+
+
+def _signed(v: Any) -> str:
+    return "n/a" if v is None else f"{v:+.4f}"
+
+
+def baseline_delta_markdown(r: Dict[str, Any]) -> List[str]:
+    """Concise ``## Delta vs Baseline`` section for manifest reports (empty without a baseline)."""
+    bd = r.get("baseline_delta")
+    if not bd:
+        return []
+    L = ["", "## Delta vs Baseline", "",
+         f"- mean_rgb_similarity_delta: {_signed(bd.get('mean_rgb_similarity_pct_delta'))}",
+         f"- mean_pixel_match_within_tol_delta: {_signed(bd.get('mean_pixel_match_within_tol_pct_delta'))}",
+         f"- mean_edge_similarity_delta: {_signed(bd.get('mean_edge_similarity_pct_delta'))}",
+         f"- matched screens: {bd['matched_screens']}; unmatched: {bd['unmatched_screens'] or 'none'}", "",
+         "| screen | rgb delta | match delta | edge delta |", "|---|---|---|---|"]
+    for name, d in bd["per_screen"].items():
+        L.append(f"| {name} | {_signed(d['rgb_delta'])} | {_signed(d['match_delta'])} | "
+                 f"{_signed(d['edge_delta'])} |")
+    return L
+
+
 def size_mismatch_line(ref_size: List[int], cand_size: List[int], delta: List[int]) -> str:
     return (f"size mismatch: candidate {cand_size[0]}x{cand_size[1]} vs reference {ref_size[0]}x{ref_size[1]} "
             f"(dw={delta[0]:+d}px, dh={delta[1]:+d}px)")
@@ -1565,6 +1642,7 @@ def manifest_to_markdown(r: Dict[str, Any]) -> str:
                  f"{s['pixel_match_within_tol_pct']} | {s['edge_similarity_pct']} | {s['mean_abs_rgb_diff']} | "
                  f"{wz['zone'] + ' (' + str(wz['rgb_similarity_pct']) + ')' if wz else 'n/a'} |")
     L += top_priorities_markdown(r["per_screen"])
+    L += baseline_delta_markdown(r)
     L += worst_regions_markdown(r["per_screen"])
     for s in r["per_screen"]:
         if s["status"] != "ok":
@@ -1699,12 +1777,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         p.error("--capture-manifest requires --reference-map")
     if a.reference_map and not a.capture_manifest:
         p.error("--reference-map requires --capture-manifest")
-    if a.capture_manifest and (a.profile_zone or a.baseline_report):
-        p.error("--profile-zone and --baseline-report are not supported with --capture-manifest")
+    if a.capture_manifest and a.profile_zone:
+        p.error("--profile-zone is only supported in single-pair mode (not with --capture-manifest)")
     if a.batch_manifest and (a.pairs_json or a.reference_png or a.candidate_png):
         p.error("--batch-manifest is mutually exclusive with --pairs-json and --reference/--candidate")
-    if a.batch_manifest and (a.profile_zone or a.baseline_report):
-        p.error("--profile-zone and --baseline-report are not supported with --batch-manifest")
+    if a.batch_manifest and a.profile_zone:
+        p.error("--profile-zone is only supported in single-pair mode (not with --batch-manifest)")
     if a.pairs_json and (a.reference_png or a.candidate_png):
         p.error("--pairs-json is mutually exclusive with --reference/--candidate")
     if (not a.capture_manifest and not a.batch_manifest and not a.pairs_json
@@ -1747,7 +1825,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                            zones_override=None if a.zones_json else preset_zones(a.zone_preset))
         if a.baseline_report:
             base = load_baseline(a.baseline_report)
-            (apply_baseline_batch if a.pairs_json else apply_baseline_single)(report, base)
+            if a.batch_manifest or a.capture_manifest:
+                apply_baseline_manifest(report, base)
+            else:
+                (apply_baseline_batch if a.pairs_json else apply_baseline_single)(report, base)
     except Exception as exc:  # noqa: BLE001
         print(f"error: {exc}", file=sys.stderr)
         return 2
