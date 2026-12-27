@@ -538,6 +538,7 @@ MENU_DIALOG_ASSIGN_RE = re.compile(r'\bdialog\s*=\s*Some\(\s*"([^"]+)"\s*(?:\.to
 MENU_DIALOG_ID_VAR_RE = re.compile(r'\bdialog\s*=\s*Some\(\s*id\s*\.\s*to_string\(\)\s*\)')
 DISPATCH_ARM_RE = re.compile(r'((?:"[^"\n]+"\s*\|\s*)*"[^"\n]+")\s*(?:if\b[^=\n]*)?=>')
 STRING_LIT_RE = re.compile(r'"([^"\n]+)"')
+DISPATCH_PREFIX_RE = re.compile(r'\.(?:strip_prefix|starts_with)\(\s*"([^"\n]+)"\s*\)')
 
 
 def audit_menu_dialog_dispatch(menus_rs: Path, dispatch_sources: List[Path]) -> Dict[str, Any]:
@@ -553,15 +554,18 @@ def audit_menu_dialog_dispatch(menus_rs: Path, dispatch_sources: List[Path]) -> 
             if arms:
                 menu_ids.update(STRING_LIT_RE.findall(arms[-1].group(1)))
     dispatched: set[str] = set()
+    prefixes: set[str] = set()
     for src in dispatch_sources:
         if not src.is_file():
             continue
         text = _clean_source(src.read_text(encoding="utf-8", errors="ignore"))
         for m in DISPATCH_ARM_RE.finditer(text):
             dispatched.update(STRING_LIT_RE.findall(m.group(1)))
-    missing = sorted(i for i in menu_ids if i not in dispatched)
+        prefixes.update(DISPATCH_PREFIX_RE.findall(text))
+    missing = sorted(i for i in menu_ids if i not in dispatched and not any(i.startswith(p) for p in prefixes))
     return {
         "menus_dialog_ids_count": len(menu_ids),
+        "dispatched_prefixes": sorted(prefixes),
         "missing_dialog_dispatches": missing,
         "missing_dialog_dispatches_count": len(missing),
     }
