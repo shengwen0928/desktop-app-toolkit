@@ -188,10 +188,11 @@ def audit_hardcoded_ui_strings(
 
 _T_CALL_RX = re.compile(r'(?<![A-Za-z0-9_])(?:i18n::)?t\(\s*"((?:[^"\\]|\\.)*)"\s*\)')
 _TL_MACRO_RX = re.compile(r'(?<![A-Za-z0-9_])tl!\(\s*"((?:[^"\\]|\\.)*)"')
+_TF_MACRO_RX = re.compile(r'(?<![A-Za-z0-9_])(?:crate::)?tf!\(\s*"((?:[^"\\]|\\.)*)"')
 
 
 def audit_t_calls(ui_dir: Path, tsv_path: Path, limit: int = 50) -> dict[str, Any]:
-    """Find literal translation calls and `tl!` keys absent from the TSV."""
+    """Find literal translation calls and translation macro keys absent from the TSV."""
     root = ui_dir.resolve(strict=True)
     have = load_tsv_keys(tsv_path)
     used: set[str] = set()
@@ -199,7 +200,7 @@ def audit_t_calls(ui_dir: Path, tsv_path: Path, limit: int = 50) -> dict[str, An
         if is_test_path(rs.relative_to(root)):
             continue
         text = strip_cfg_test_blocks(rs.read_text(encoding="utf-8-sig", errors="replace"))
-        for rx in (_T_CALL_RX, _TL_MACRO_RX):
+        for rx in (_T_CALL_RX, _TL_MACRO_RX, _TF_MACRO_RX):
             for m in rx.finditer(text):
                 line_start = text.rfind("\n", 0, m.start()) + 1
                 if text[line_start:m.start()].lstrip().startswith("//"):
@@ -349,7 +350,7 @@ def main() -> int:
     parser.add_argument(
         "--audit-t-calls",
         action="store_true",
-        help="Also report direct literal t(\"...\") / i18n::t(\"...\") call keys missing from the TSV "
+        help="Also report literal t(\"...\") / i18n::t(\"...\") and tl!(\"...\") / tf!(\"...\") keys missing from the TSV "
         "(scans --ui-src-dir, default --audit-ui-dir).",
     )
     parser.add_argument(

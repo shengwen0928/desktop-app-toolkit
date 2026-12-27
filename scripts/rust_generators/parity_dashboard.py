@@ -688,6 +688,9 @@ def _extract_menu_shortcut(data: Dict[str, Any]) -> Dict[str, Any]:
     out["accelerator_match_pct"] = _require_float(data, "accelerator_match_pct", label)
     conflicts = data.get("own_shortcut_conflicts")
     out["own_shortcut_conflicts_count"] = len(conflicts) if isinstance(conflicts, dict) else 0
+    duplicate_shortcuts = data.get("duplicate_shortcuts_count")
+    if _is_count(duplicate_shortcuts):
+        out["duplicate_shortcuts_count"] = duplicate_shortcuts
     sample: List[str] = []
     unresolved = data.get("unresolved_commands")
     if isinstance(unresolved, list):
@@ -1500,6 +1503,9 @@ def _build_gate_checklist(sections: Dict[str, Any], control_style: Optional[Dict
             w_s = f"{float(w):.2f}" if isinstance(w, (int, float)) and not isinstance(w, bool) else "n/a"
             add("Ribbon 100% wired (0 no-ops)", n == 0, f"{w_s}% wired ({n} no-op(s))")
     ms =sections.get("menu_shortcut_parity")
+    if isinstance(ms, dict) and _is_count(ms.get("duplicate_shortcuts_count")):
+        n = ms["duplicate_shortcuts_count"]
+        add("Menu shortcut conflicts 0", n == 0, f"{n} duplicate shortcut(s)")
     if isinstance(ms, dict) and _is_count(ms.get("noop_invocations_count")):
         n = ms["noop_invocations_count"]
         add("Menu/UI no-op placeholders 0", n == 0, f"noop={n}")
