@@ -143,6 +143,38 @@ def audit_unlabeled_text_inputs(source_dir: Path, exclude_dirs: List[str] | None
     locations: List[Dict[str, Any]] = []
     text_edit_start = re.compile(r'\bTextEdit\s*::\s*(?:singleline|multiline)\s*\(')
     accessible_marker = re.compile(r'\.\s*(?:labelled_by|accessible_name|widget_info)\s*\(')
+    binding_re = re.compile(r'\blet\s+([A-Za-z_]\w*)\s*=')
+
+    def bounded_scope(text: str, start: int, var: str) -> str:
+        """Return text through the first enclosing-block exit or variable rebind."""
+        limit = min(len(text), start + 800)
+        rebinding_re = re.compile(rf'\blet\s+(?:mut\s+)?{re.escape(var)}\b')
+        depth = 0
+        i = start
+        while i < limit:
+            rebind = rebinding_re.match(text, i)
+            if rebind:
+                return text[start:i]
+            ch = text[i]
+            if ch == '{':
+                depth += 1
+            elif ch == '}':
+                depth -= 1
+                if depth < 0:
+                    return text[start:i]
+            i += 1
+        rebind = rebinding_re.search(text, start, limit)
+        if rebind:
+            return text[start:rebind.start()]
+        return text[start:limit]
+
+    def direct_response_label(scope: str, var: str) -> bool:
+        direct_re = re.compile(
+            rf'\b{re.escape(var)}(?:\.response)*\s*(?:\.\s*clone\s*\(\s*\))?'
+            r'\s*\.\s*(?:labelled_by|accessible_name|widget_info)\s*\('
+        )
+        return bool(direct_re.search(scope))
+
     for rust_file in iter_rust_files(source_dir, exclude_dirs):
         try:
             cleaned = _clean_source(rust_file.read_text(encoding="utf-8", errors="ignore"))
@@ -155,6 +187,45 @@ def audit_unlabeled_text_inputs(source_dir: Path, exclude_dirs: List[str] | None
                 end = len(cleaned)
             statement = cleaned[match.start():end + (end < len(cleaned))]
             if accessible_marker.search(statement):
+                continue
+            line_start = cleaned.rfind("\n", 0, match.start()) + 1
+            prior_start = max(0, line_start - 1200)
+            prior = cleaned[prior_start:match.start()]
+            prior = prior[prior.rfind(";") + 1:]
+            bindings = list(binding_re.finditer(prior))
+            binding = bindings[-1] if bindings else None
+            var = binding.group(1) if binding else None
+            follow_start = end + (end < len(cleaned))
+            labeled = False
+            if var:
+                response_scope = bounded_scope(cleaned, follow_start, var)
+                labeled = direct_response_label(response_scope, var)
+                if not labeled:
+                    builder_scope = bounded_scope(cleaned, follow_start, var)
+                    call = re.search(
+                        rf'\bui\s*\.\s*(?:add|add_enabled|put)\s*\([^;]*?\b{re.escape(var)}\b',
+                        builder_scope, re.S,
+                    )
+                    if call:
+                        statement_end = builder_scope.find(';', call.end())
+                        if statement_end == -1:
+                            statement_end = len(builder_scope)
+                        call_statement = builder_scope[call.start():statement_end]
+                        labeled = bool(accessible_marker.search(call_statement))
+                        if not labeled:
+                            response_binding = re.search(
+                                r'\blet\s+(?:mut\s+)?([A-Za-z_]\w*)\s*=\s*$',
+                                builder_scope[max(0, call.start() - 120):call.start()],
+                            )
+                            if response_binding:
+                                response_var = response_binding.group(1)
+                                response_scope = bounded_scope(
+                                    cleaned,
+                                    follow_start + min(len(builder_scope), statement_end + 1),
+                                    response_var,
+                                )
+                                labeled = direct_response_label(response_scope, response_var)
+            if labeled:
                 continue
             line = cleaned.count("\n", 0, match.start()) + 1
             snippet = " ".join(statement.split())[:180]
@@ -709,13 +780,13 @@ def main(argv: List[str] | None = None) -> int:
     parser.add_argument("--only-styled-files", action="store_true", help="With --audit-control-style, only count files that mention --styled-prefix (skips e.g. dark side panels); skipped count is reported as skipped_non_styled_files.")
     parser.add_argument("--fail-on-legacy-controls", action="store_true", help="With --audit-control-style, exit 2 when legacy_count > 0.")
     parser.add_argument("--min-style-consistency-pct", type=float, default=None, help="With --audit-control-style, exit 2 and list unmigrated file:line entries when consistency_pct is strictly below this threshold.")
-    parser.add_argument("--source-dir", required=True, help="UI source directory or file to scan.")
+    parser.add_argument("--source-dir", "--ui-root", dest="source_dir", required=True, help="UI source directory or file to scan.")
     parser.add_argument("--include-controls", action="store_true", help="Also audit checkbox(), slider(), edit_h(), and radio() bindings in addition to button().")
     parser.add_argument("--include-egui", action="store_true", help="Also audit standard egui::Ui controls (ui.button/small_button/checkbox/selectable_label/selectable_value/add(Button::new ..)); only explicitly discarded responses count as unwired. Default off keeps legacy counts unchanged.")
     parser.add_argument("--baseline", default="", help="Optional previous JSON report to compute closure delta.")
     parser.add_argument("--emit-action-plan", action="store_true", help="Include prefix-grouped unwired control action plan in the JSON report.")
     parser.add_argument("--fail-on-regression", action="store_true", help="Exit 1 if unwired button or control counts increase vs --baseline.")
-    parser.add_argument("--output-report", "--output-json", dest="output_report", default="", help="Optional JSON report output path.")
+    parser.add_argument("--output-report", "--output-json", "--json-out", dest="output_report", default="", help="Optional JSON report output path.")
     parser.add_argument("--exclude-dirs", nargs="*", default=list(DEFAULT_EXCLUDE_DIRS), help="Directory names to skip while scanning (default: tests). Test files (tests.rs, *_tests.rs) and #[cfg(test)] blocks are always skipped.")
     parser.add_argument("--menus-rs", default=None, help="Optional menus source file: cross-check string dialog ids it opens (`.dialog = Some(\"id\".to_string())`) against `\"id\" =>` dispatch arms; adds menus_dialog_ids_count / missing_dialog_dispatches(_count) to the report.")
     parser.add_argument("--dialogs-rs", default=None, help="With --menus-rs, dispatch source file (default: every dialogs.rs under --source-dir, else all scanned files).")
