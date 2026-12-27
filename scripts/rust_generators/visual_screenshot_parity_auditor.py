@@ -182,6 +182,61 @@ def compute_pil(ref, cand, zones):
     return mad, match, edge, zr
 
 
+def compute_worst_regions(ref, cand, zones: Dict[str, List[float]], zones_out: Dict[str, Any],
+                          top_k: int = 3) -> List[Dict[str, Any]]:
+    """Up to ``top_k`` zones with the lowest (rgb_similarity_pct, edge_similarity_pct), ascending.
+
+    Each item: name, bbox [x0, y0, x1, y1], rgb_similarity_pct, edge_similarity_pct, ref_mean_hex, cap_mean_hex.
+    Edge similarity is computed per zone directly (numpy, else Pillow FIND_EDGES).
+    """
+    w, h = ref.size
+    er = ec = None
+    if np is not None:
+        er = _gray_edges_np(np.asarray(ref, dtype="int16"))
+        ec = _gray_edges_np(np.asarray(cand, dtype="int16"))
+    items: List[Dict[str, Any]] = []
+    for name, z in zones_out.items():
+        band = zones.get(name)
+        if not band:
+            continue
+        a, b = int(round(band[0] * h)), int(round(band[1] * h))
+        if b <= a:
+            continue
+        if er is not None:
+            r, c = er[a:b], ec[a:b]
+            edge = _edge_similarity(0, 0, float((r * c).sum()), float((r * r).sum()), float((c * c).sum()))
+        else:
+            pr = list(ref.crop((0, a, w, b)).convert("L").filter(ImageFilter.FIND_EDGES).getdata())
+            pc = list(cand.crop((0, a, w, b)).convert("L").filter(ImageFilter.FIND_EDGES).getdata())
+            edge = _edge_similarity(0, 0, float(sum(p * q for p, q in zip(pr, pc))),
+                                    float(sum(p * p for p in pr)), float(sum(q * q for q in pc)))
+        items.append({
+            "name": name,
+            "bbox": [0, a, w, b],
+            "rgb_similarity_pct": z["rgb_similarity_pct"],
+            "edge_similarity_pct": round(float(edge), 4),
+            "ref_mean_hex": _hex([int(round(v)) for v in z["ref_mean_rgb"]]),
+            "cap_mean_hex": _hex([int(round(v)) for v in z["cand_mean_rgb"]]),
+        })
+    items.sort(key=lambda x: (x["rgb_similarity_pct"], x["edge_similarity_pct"]))
+    return items[:max(0, top_k)]
+
+
+def worst_regions_markdown(screens: List[Dict[str, Any]]) -> List[str]:
+    """Compact per-screen table of each screen's worst_regions_top3 (empty when no screen carries any)."""
+    rows = [(s.get("screen_id") or s.get("name"), r) for s in screens if s.get("status", "ok") == "ok"
+            for r in (s.get("worst_regions_top3") or [])]
+    if not rows:
+        return []
+    L = ["", "## Worst Regions Per Screen (Top 3)", "",
+         "| screen | region | bbox | rgb % | edge % | ref mean | cap mean |",
+         "|---|---|---|---|---|---|---|"]
+    for sid, r in rows:
+        L.append(f"| {sid} | {r['name']} | {r['bbox']} | {r['rgb_similarity_pct']} | "
+                 f"{r['edge_similarity_pct']} | {r['ref_mean_hex']} | {r['cap_mean_hex']} |")
+    return L
+
+
 SHIFT_GAIN_THRESHOLD = 2.0
 
 
@@ -699,6 +754,7 @@ def audit(ref_path: str, cand_path: str, zones_path: Optional[str] = None,
         extra["layout_box_probes"] = layout_box_probes(ref, cand_cmp)
     return {
         **extra,
+        "worst_regions_top3": compute_worst_regions(ref, cand_cmp, zones, zones_out),
         "window_frame_diagnostics": window_frame_diagnostics(ref, cand_cmp, tolerance),
         "hotspot_min_density": hotspot_min_density,
         "top_hotspots": hotspots,
@@ -1340,6 +1396,7 @@ def audit_manifest(manifest_path: Optional[str], max_shift_px: int = 3, top_hots
                 "edge_similarity_pct": rep["edge_similarity_pct"],
                 "mean_abs_rgb_diff": rep["mean_abs_rgb_diff"],
                 "worst_zone": wz,
+                "worst_regions_top3": rep["worst_regions_top3"],
                 "alignment_suggestions": rep["alignment_suggestions"],
                 "top_hotspots": rep["top_hotspots"][:3],
                 "worst_zone_shifts": worst_zone_shifts(rep.get("zones"), rep.get("alignment_diagnostics")),
@@ -1508,6 +1565,7 @@ def manifest_to_markdown(r: Dict[str, Any]) -> str:
                  f"{s['pixel_match_within_tol_pct']} | {s['edge_similarity_pct']} | {s['mean_abs_rgb_diff']} | "
                  f"{wz['zone'] + ' (' + str(wz['rgb_similarity_pct']) + ')' if wz else 'n/a'} |")
     L += top_priorities_markdown(r["per_screen"])
+    L += worst_regions_markdown(r["per_screen"])
     for s in r["per_screen"]:
         if s["status"] != "ok":
             continue
@@ -1559,6 +1617,7 @@ def batch_to_markdown(r: Dict[str, Any]) -> str:
                  f"{sc['size_match']} | {sc['resized']} | {o['rgb_similarity_pct']} | "
                  f"{o['pixel_match_within_tol_pct']} | {o['edge_similarity_pct']} | {o['mean_abs_rgb_diff']} |")
     L += top_priorities_markdown(r["screens"])
+    L += worst_regions_markdown(r["screens"])
     for sc in r["screens"]:
         if sc["zones_mode"] == "cad_main":
             L += ["", f"## {sc['name']} zones", "", "| zone | rgb_sim % | match % | mad |", "|---|---|---|---|"]
