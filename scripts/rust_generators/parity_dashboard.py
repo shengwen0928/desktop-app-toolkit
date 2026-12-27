@@ -681,11 +681,13 @@ def _extract_menu_shortcut(data: Dict[str, Any]) -> Dict[str, Any]:
         for k in (
             "menu_invocation_sites", "menu_commands_total", "menu_commands_resolved",
             "menu_commands_unresolved", "own_shortcuts_total",
-            "accelerators_total", "accelerators_matched",
         )
     }
     out["menu_command_resolution_pct"] = _require_float(data, "menu_command_resolution_pct", label)
-    out["accelerator_match_pct"] = _require_float(data, "accelerator_match_pct", label)
+    if "accelerators_total" in data and "accelerators_matched" in data:
+        out["accelerators_total"] = _require_int(data, "accelerators_total", label)
+        out["accelerators_matched"] = _require_int(data, "accelerators_matched", label)
+        out["accelerator_match_pct"] = _require_float(data, "accelerator_match_pct", label)
     conflicts = data.get("own_shortcut_conflicts")
     out["own_shortcut_conflicts_count"] = len(conflicts) if isinstance(conflicts, dict) else 0
     duplicate_shortcuts = data.get("duplicate_shortcuts_count")
@@ -1186,11 +1188,12 @@ def _score_layout(s: Dict[str, Any]) -> Optional[float]:
 
 def _score_menu_shortcut(s: Dict[str, Any]) -> Optional[float]:
     res, acc = _num(s, "menu_command_resolution_pct"), _num(s, "accelerator_match_pct")
-    if res is None or acc is None:
+    if res is None:
         return None
     conflicts = s.get("own_shortcut_conflicts_count")
     conflicts = conflicts if isinstance(conflicts, int) and not isinstance(conflicts, bool) else 0
-    return max(0.0, 0.5 * res + 0.5 * acc - 2.0 * conflicts)
+    score = res if acc is None else 0.5 * res + 0.5 * acc
+    return max(0.0, score - 2.0 * conflicts)
 
 
 def _score_visual(s: Dict[str, Any]) -> Optional[float]:
@@ -1248,9 +1251,10 @@ def _gap_summary(dim: str, s: Dict[str, Any]) -> str:
     if dim == "ribbon_parity":
         return f"{i('commands_unresolved_count')} ribbon commands unresolved"
     if dim == "menu_shortcut_parity":
-        return (f"{i('menu_commands_unresolved')} menu commands unresolved, "
-                f"{i('accelerators_total') - i('accelerators_matched')} accelerators unmatched, "
-                f"{i('own_shortcut_conflicts_count')} conflicts")
+        gap = f"{i('menu_commands_unresolved')} menu commands unresolved"
+        if "accelerators_total" in s and "accelerators_matched" in s:
+            gap += f", {i('accelerators_total') - i('accelerators_matched')} accelerators unmatched"
+        return f"{gap}, {i('own_shortcut_conflicts_count')} conflicts"
     if dim == "visual_parity":
         return f"worst zone {s.get('worst_zone', 'n/a')}"
     if dim == "a11y_tree":
@@ -1881,8 +1885,9 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
         ms = sec["menu_shortcut_parity"]
         lines.append(
             f"| Menus & Shortcuts | {ms['menu_commands_resolved']}/{ms['menu_commands_total']} menu cmds ({ms['menu_command_resolution_pct']}%) "
-            f"| accelerators={ms['accelerators_matched']}/{ms['accelerators_total']} ({ms['accelerator_match_pct']}%), "
-            f"unresolved={ms['menu_commands_unresolved']} |"
+            + (f"| accelerators={ms['accelerators_matched']}/{ms['accelerators_total']} ({ms['accelerator_match_pct']}%), "
+               if "accelerator_match_pct" in ms else "| ")
+            + f"unresolved={ms['menu_commands_unresolved']} |"
         )
     if "visual_parity" in sec:
         vp = sec["visual_parity"]
@@ -1987,7 +1992,7 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
             f"- **Unresolved menu commands**: {ms['menu_commands_unresolved']}"
             + (f" (e.g. {', '.join(f'`{_escape_md_cell(x)}`' for x in ks)})" if ks else "")
         )
-    if "menu_shortcut_parity" in sec and sec["menu_shortcut_parity"]["accelerator_match_pct"] < 100.0:
+    if "menu_shortcut_parity" in sec and sec["menu_shortcut_parity"].get("accelerator_match_pct", 100.0) < 100.0:
         ms = sec["menu_shortcut_parity"]
         action_lines.append(
             f"- **Missing AutoCAD accelerators**: {ms['accelerators_total'] - ms['accelerators_matched']} "

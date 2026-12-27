@@ -927,6 +927,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--fail-on-size-mismatch", action="store_true",
                     help="exit 2 (after writing --out-json) when any step has size_match false "
                     "(default: off)")
+    ap.add_argument("--fail-on-overflow", action="store_true",
+                    help="exit 2 (after writing --out-json) when any captured screen exceeds max_size "
+                    "(default: off)")
     args = ap.parse_args(argv)
     try:
         plan = json.loads(Path(args.plan_json).read_text(encoding="utf-8-sig"))
@@ -956,6 +959,13 @@ def main(argv: Optional[List[str]] = None) -> int:
             if m.get("bbox"):
                 line += f" bbox={m['bbox']}"
             print(line, file=sys.stderr)
+        return 2
+    overflows = summary.get("size_overflows") or []
+    if args.fail_on_overflow and overflows:
+        print(f"error: {len(overflows)} screen size overflow(s):", file=sys.stderr)
+        for item in overflows:
+            print(f"  {item['name']}: actual={item.get('actual')} max_size={item['max_size']}",
+                  file=sys.stderr)
         return 2
     return 0 if summary["ok"] else 1
 
