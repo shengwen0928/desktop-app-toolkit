@@ -1968,3 +1968,9 @@ Wave 263：`i18n_parity_auditor.py --audit-cmd-labels-dir DIR` 遞迴檢查 Rust
 - `reference_app_batch_harvester.py` 的 COM 派送改為非阻塞：實測 AutoCAD 2027 COM 的 `SendCommand` 開啟 modal 對話框時會同步阻塞，直到對話框關閉才返回。`com_send()` 改用 `subprocess.Popen` 並回傳 Popen 控制代碼，harvester 可立即輪詢新對話框視窗、記錄精確尺寸、擷取 PNG，再送 `WM_CLOSE` 解除 modal 阻塞。
 - 對話框關閉後（`finally`）由 `com_finish()` 等待 COM 程序最多 3 秒自然結束，逾時則 `terminate`、再 `kill`；若 COM 程序在任何對話框出現前即以非 0 結束，`com_error()` 會擷取 stderr 並回報真正的 COM 錯誤（而非「no new dialog window detected」）。
 - 適用於所有以同步 modal 阻塞 `SendCommand` 的宿主程式；Wave 280 修正：截圖檔名淨化後撞名時自動加 `_2`、`_3`…（`interactive_click_parity_auditor.py`），`os_window_probe.screenshot_window` 對 GDI 控制代碼做 null 檢查並於 `finally` 逐一防護釋放。
+
+## Wave 282
+
+- `reference_app_batch_harvester.py` 的 `close_dialog` 改為迭代式由上而下關閉 Win32 對話框／MessageBox：實測 AutoCAD 2027 的 modal `#32770` 收到 `WM_CLOSE` 可能再彈出子 MessageBox，或直接忽略 `WM_CLOSE`，需改送 `WM_COMMAND`。
+- 新增 `close_new_windows()`：最多 12 輪（每輪 150ms），每輪列出目標程序中「不在 `baseline_hwnds` 內」的可見視窗（`EnumWindows` 順序＝z-order，最上層優先）；無剩餘即立即結束。否則對最上層視窗先 post `WM_COMMAND(IDCANCEL=2)`，80ms 後仍開啟則再 post `WM_COMMAND(IDOK=1)` 與 `WM_CLOSE`（`0x0010`），非 `#32770` 視窗仍未關閉時退回 Escape 按鍵。
+- `harvest_one` 的 `finally` 傳入 `process_name` 與觸發前基準視窗集合；未提供時維持舊的 `WM_CLOSE`＋Escape 行為，迭代後仍有殘留且為 SendInput 模式時才送 `close_keys`。`Keyboard` 新增 `post_command()`。

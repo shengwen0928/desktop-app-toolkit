@@ -34,6 +34,8 @@ CLOSE_WAIT_S = 0.25
 VK_RETURN, VK_ESCAPE = 0x0D, 0x1B
 KEYEVENTF_KEYUP, KEYEVENTF_UNICODE = 0x0002, 0x0004
 WM_KEYDOWN, WM_KEYUP, WM_CHAR, WM_CLOSE = 0x0100, 0x0101, 0x0102, 0x0010
+WM_COMMAND, IDOK, IDCANCEL = 0x0111, 1, 2
+CLOSE_MAX_STEPS, CLOSE_STEP_S, CLOSE_CANCEL_WAIT_S = 12, 0.15, 0.08
 INPUT_MODES = ("auto", "sendinput", "com", "wm_char")
 COM_TIMEOUT_S = 15
 # 3-line helper; command/progid travel via env vars so no quoting/injection issues.
@@ -206,6 +208,10 @@ class Keyboard:
             time.sleep(CLOSE_WAIT_S)
         return not self.is_visible(hwnd)
 
+    def post_command(self, hwnd: int, command_id: int) -> None:
+        """PostMessage WM_COMMAND(wParam=command_id) e.g. IDCANCEL=2 / IDOK=1 to a dialog."""
+        self.user32.PostMessageW(self.wintypes.HWND(hwnd), WM_COMMAND, command_id, 0)
+
 
 def _utf16_units(ch: str) -> List[int]:
     data = ch.encode("utf-16-le")
@@ -311,10 +317,47 @@ def com_finish(proc: Any, timeout_s: float = 3.0) -> None:
             pass
 
 
+def close_new_windows(kb: Keyboard, process_name: str, baseline_hwnds: Any) -> bool:
+    """Dismiss every new visible window top-down (a dialog may spawn a child MessageBox).
+
+    Per step, for the topmost window not in `baseline_hwnds`: post WM_COMMAND IDCANCEL, then if
+    still open IDOK + WM_CLOSE, then Escape for non-#32770 windows.  True when none remain.
+    """
+    known = set(baseline_hwnds)
+    stuck_hwnd, stuck_count = None, 0
+    for _ in range(CLOSE_MAX_STEPS):
+        fresh = [w for w in _process_windows(process_name)
+                 if w["hwnd"] not in known and kb.is_visible(w["hwnd"])]
+        if not fresh:
+            return True
+        top = fresh[0]  # EnumWindows order = z-order, topmost first
+        h = top["hwnd"]
+        stuck_count = stuck_count + 1 if h == stuck_hwnd else 1
+        stuck_hwnd = h
+        if stuck_count > 3:
+            break
+        kb.post_command(h, IDCANCEL)
+        time.sleep(CLOSE_CANCEL_WAIT_S)
+        if kb.is_visible(h):
+            kb.post_command(h, IDOK)
+            kb.user32.PostMessageW(kb.wintypes.HWND(h), WM_CLOSE, 0, 0)
+            time.sleep(CLOSE_CANCEL_WAIT_S)
+            if kb.is_visible(h):
+                kb.post_key(h, VK_ESCAPE)
+        time.sleep(CLOSE_STEP_S)
+    return not [w for w in _process_windows(process_name)
+                if w["hwnd"] not in known and kb.is_visible(w["hwnd"])]
+
+
 def close_dialog(kb: Keyboard, keys: List[str], hwnd: Optional[int] = None,
-                 use_sendinput: bool = True) -> None:
-    """Close via WM_CLOSE (+ Escape message fallback) on the dialog HWND; SendInput keys last."""
-    if hwnd is not None:
+                 use_sendinput: bool = True, process_name: Optional[str] = None,
+                 baseline_hwnds: Optional[Any] = None) -> None:
+    """Close the dialog: iterative top-down IDCANCEL/IDOK/WM_CLOSE over new process windows when
+    `process_name`+`baseline_hwnds` are given; else WM_CLOSE (+Escape); SendInput keys last."""
+    if process_name is not None and baseline_hwnds is not None:
+        if close_new_windows(kb, process_name, baseline_hwnds) or not use_sendinput:
+            return
+    elif hwnd is not None:
         if kb.close_window(hwnd):
             return
         if not use_sendinput:
@@ -404,7 +447,8 @@ def harvest_one(kb: Keyboard, step: Dict[str, Any], process_name: str, out_dir: 
         res["error"] = str(e)
     finally:
         try:
-            close_dialog(kb, step["close_keys"], dialog["hwnd"] if dialog else None, use_si)
+            close_dialog(kb, step["close_keys"], dialog["hwnd"] if dialog else None, use_si,
+                         process_name, {w["hwnd"] for w in before})
             if dialog is not None:
                 res["closed"] = not kb.is_visible(dialog["hwnd"])
         except OSError as e:
