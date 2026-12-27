@@ -613,11 +613,15 @@ def _extract_ribbon(data: Dict[str, Any]) -> Dict[str, Any]:
         for k in (
             "tabs_count", "panels_count", "buttons_total", "unique_commands_count",
             "commands_resolved_count", "commands_unresolved_count", "controls_count",
-            "icons_referenced_count", "cuix_panels_total", "cuix_panels_matched",
+            "icons_referenced_count",
         )
     }
     out["command_resolution_pct"] = _require_float(summ, "command_resolution_pct", label)
-    out["panel_id_match_pct"] = _require_float(summ, "panel_id_match_pct", label)
+    # CUIX XML comparison is optional (absent when no --cuix-ribbon-xml was given to the auditor).
+    if "cuix_panels_total" in summ:
+        out["cuix_panels_total"] = _require_int(summ, "cuix_panels_total", label)
+        out["cuix_panels_matched"] = _require_int(summ, "cuix_panels_matched", label)
+        out["panel_id_match_pct"] = _require_float(summ, "panel_id_match_pct", label)
     unresolved = data.get("unresolved_commands")
     sample: List[str] = []
     if isinstance(unresolved, list):
@@ -1188,7 +1192,9 @@ _SCORERS = (
     ("i18n_parity", "i18n_parity", lambda s: _num(s, "coverage_pct")),
     ("ui_layout_geometry", "ui_layout_geometry", _score_layout),
     ("theme_parity", "theme_parity", lambda s: _num(s, "contrast_pass_pct")),
-    ("ribbon_parity", "ribbon_parity", lambda s: _num(s, "command_resolution_pct")),
+    ("ribbon_parity", "ribbon_parity", lambda s: (
+        _num(s, "ribbon_wired_pct", "command_resolution_pct") if "cuix_panels_total" not in s
+        else _num(s, "command_resolution_pct"))),
     ("menu_shortcut_parity", "menu_shortcut_parity", _score_menu_shortcut),
     ("visual_parity", "visual_parity", _score_visual),
     ("a11y_tree", "a11y_tree", lambda s: _num(s, "a11y_health_pct")),
@@ -1807,8 +1813,10 @@ def render_markdown(dashboard: Dict[str, Any]) -> str:
         rb = sec["ribbon_parity"]
         lines.append(
             f"| Ribbon Parity | {rb['commands_resolved_count']}/{rb['unique_commands_count']} commands ({rb['command_resolution_pct']}%) "
-            f"| tabs={rb['tabs_count']}, panels={rb['panels_count']}, buttons={rb['buttons_total']}, "
-            f"cuix_panel_match={rb['cuix_panels_matched']}/{rb['panels_count']} ({rb['panel_id_match_pct']}%) |"
+            f"| tabs={rb['tabs_count']}, panels={rb['panels_count']}, buttons={rb['buttons_total']}"
+            + (f", cuix_panel_match={rb['cuix_panels_matched']}/{rb['panels_count']} ({rb['panel_id_match_pct']}%)"
+               if "cuix_panels_total" in rb else "")
+            + " |"
         )
         if "ribbon_noop_count" in rb:
             lines.append(
