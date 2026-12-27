@@ -673,6 +673,8 @@ class Auditor:
                     self.probe_all_tabs(st, entry, rec, fails, tag)
                 elif action == "win32_chrome":
                     self.chrome_step(st, entry, rec, fails, tag, name)
+                elif action == "crash_relaunch":
+                    self.crash_relaunch_step(st, entry, rec, fails, tag, name)
                 else:
                     entry["ok"] = False
                     fails.append(f"{tag}: unknown action {st.get('action')!r}")
@@ -698,6 +700,79 @@ class Auditor:
                             if info.get("bounds") else None)
             if st.get("dismiss", True):
                 self.dismiss_popup(before)
+
+    def crash_relaunch_step(self, st: Dict[str, Any], entry: Dict[str, Any], rec: Dict[str, Any],
+                            fails: List[str], tag: str, name: str) -> None:
+        """Wave 291: simulate an unexpected shutdown (hard kill, no graceful quit), relaunch the app
+        with the same --launch-cmd on a fresh port and audit/capture the crash-recovery popup."""
+        proc = getattr(self, "proc", None)
+        if proc is None or not getattr(self.args, "launch_cmd", None):
+            entry["ok"] = False
+            fails.append(f"{tag}: needs --launch-cmd (cannot crash/relaunch an external app)")
+            return
+        try:
+            self.ch.close()
+        except Exception:  # noqa: BLE001
+            pass
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=10.0)
+        entry["killed_pid"] = proc.pid
+        time.sleep(0.5)
+        port = free_loopback_port()
+        try:
+            new_proc = launch_app(self.args, port)
+        except (OSError, ValueError) as e:
+            entry["ok"] = False
+            fails.append(f"{tag}: relaunch failed: {e}")
+            self.proc = None
+            return
+        self.proc = new_proc
+        self.pid = new_proc.pid
+        try:
+            self.ch = wait_for_channel(self.args, port, new_proc)
+            if self.args.wait_ready_min_elements > 0:
+                wait_ready(self, self.args.wait_ready_min_elements, self.args.startup_timeout_sec, new_proc)
+        except RuntimeError as e:
+            entry["ok"] = False
+            fails.append(f"{tag}: relaunched app not ready: {e}")
+            return
+        entry["relaunch_pid"] = new_proc.pid
+        entry["relaunch_port"] = port
+        # Baseline of Win32 windows is empty-of-popups only by exclusion of the main frame, so take
+        # it from the current set minus nothing: the recovery popup is judged by a11y + child HWNDs.
+        time.sleep(max(0, int(st.get("wait_ms", 2500))) / 1000.0)
+        self.base_hwnds = set()
+        els = [e for e in (self.elements() or []) if is_visible(e)]
+        buttons = [e for e in els if is_button(e)]
+        expect = st.get("expect_popup")
+        native_hwnds = self.snapshot_hwnds()
+        needles = [str(n).casefold() for n in (st.get("popup_labels") or
+                                               ["recover", "restore", "discard", "later"])]
+        popup = any(n in label_of(b).casefold() for b in buttons for n in needles)
+        entry["popup"] = popup
+        entry["native_windows"] = len(native_hwnds)
+        if popup:
+            info = self.check_popup(els, tag, fails)
+            entry["buttons"] = info["buttons"]
+            rect = ([round(info["bounds"][0]), round(info["bounds"][1]),
+                     round(info["bounds"][2] - info["bounds"][0]),
+                     round(info["bounds"][3] - info["bounds"][1])] if info.get("bounds") else None)
+            self.extra_shot(rec, name, rect)
+        else:
+            # Native Win32 child window case: capture whichever extra window the app opened.
+            sub: Dict[str, Any] = {}
+            self.capture(sub, {"name": name}, native=True)
+            if sub.get("screenshot_path"):
+                popup = True
+                entry["popup"] = True
+                entry["native_popup"] = True
+                rec.setdefault("extra_shots", []).append(
+                    {"name": name, "path": sub["screenshot_path"], "dialog_rect": None})
+        if expect is True and not popup:
+            fails.append(f"{tag}: expected recovery popup did not appear after relaunch")
+        elif expect is False and popup:
+            fails.append(f"{tag}: unexpected recovery popup appeared after relaunch")
 
     def chrome_step(self, st: Dict[str, Any], entry: Dict[str, Any], rec: Dict[str, Any],
                     fails: List[str], tag: str, name: str) -> None:
@@ -1357,6 +1432,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         auditor = Auditor(ch, args)
         auditor.pid = proc.pid if proc is not None else None
+        auditor.proc = proc
         if args.wait_ready_min_elements > 0:
             try:
                 wait_ready(auditor, args.wait_ready_min_elements, args.startup_timeout_sec, proc)
@@ -1372,6 +1448,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         results = [auditor.run_case(c) for c in cases]
     finally:
         try:
+            # Wave 291: crash_relaunch swaps the live process/channel on the auditor.
+            live = locals().get("auditor")
+            if live is not None and proc is not None:
+                proc, ch = getattr(live, "proc", None), live.ch
             if proc is not None:
                 shutdown_launched(proc, ch, args.quit_method)
         finally:

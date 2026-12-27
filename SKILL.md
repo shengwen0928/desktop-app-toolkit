@@ -2019,3 +2019,10 @@ Wave 263：`i18n_parity_auditor.py --audit-cmd-labels-dir DIR` 遞迴檢查 Rust
 
 - `steps` 新動作 `{"action": "probe_all_tabs", "screenshot_prefix": "...", "max_tabs": 20}`：列出目前視窗所有可見 `role == "tab"` 控制項（例如主視窗 Ribbon 分頁），依序點擊，每個分頁檢查未標示按鈕與超出視埠的元件；設定 `--screenshot-out-dir` 時擷取 `<prefix>_<safe_tab>.png` 並併入 `--emit-capture-manifest`。找不到任何分頁時該步驟失敗。
 - CLI 旗標 `--audit-main-tabs`：自動於案例最前面插入 `main_window_tabs` 案例（純 steps，無需 trigger_command）。
+## Wave 291
+
+`interactive_click_parity_auditor.py` 新增意外關閉／當機復原彈窗稽核（通用、僅標準庫、無應用特定字串）：
+
+- `steps` 新動作 `{"action": "crash_relaunch", "screenshot_name": "...", "expect_popup": true, "wait_ms": 2500, "popup_labels": ["recover","restore","discard","later"]}`：需 `--launch-cmd`；以 `proc.kill()` + `proc.wait()` 強制終止（不走正常退出），等 0.5 秒後用同一個 `--launch-cmd` 在新連接埠重啟，等待控制通道就緒後檢查復原彈窗（主視窗 a11y 按鈕比對 `popup_labels`，否則退而擷取原生 Win32 子視窗），稽核按鈕標示與裁切，並截圖併入 `--screenshot-out-dir` 與 `--emit-capture-manifest`。
+- 稽核器的 `proc`／`ch`／`pid`／`base_hwnds` 會被乾淨更新，結束時關閉的是重啟後的新行程。
+- 沒有 `--launch-cmd` 時該步驟明確失敗；`expect_popup` 為 true/false 時驗證有無彈窗。
