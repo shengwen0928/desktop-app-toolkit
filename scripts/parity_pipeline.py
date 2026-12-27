@@ -271,6 +271,10 @@ def main() -> int:
                      help="Pass --audit-unlabeled-inputs to the full-UI dialog-binding-auditor step.")
     six.add_argument("--dialog-fail-on-unlabeled-inputs", action="store_true", default=False,
                      help="Pass --fail-on-unlabeled-inputs to the full-UI dialog-binding-auditor step (also enables the audit).")
+    six.add_argument("--dialog-audit-unlabeled-combos", action="store_true", default=False,
+                     help="Pass --audit-unlabeled-combos to the full-UI dialog-binding-auditor step.")
+    six.add_argument("--dialog-fail-on-unlabeled-combos", action="store_true", default=False,
+                     help="Pass --fail-on-unlabeled-combos to the full-UI dialog-binding-auditor step (also enables the audit).")
     six.add_argument("--dialog-audit-unlabeled-drag-values", action="store_true", default=False,
                      help="Pass --audit-unlabeled-drag-values to the full-UI dialog-binding-auditor step.")
     six.add_argument("--dialog-fail-on-unlabeled-drag-values", action="store_true", default=False,
@@ -540,6 +544,10 @@ def main() -> int:
             dialog_args.append("--audit-unlabeled-inputs")
         if args.dialog_fail_on_unlabeled_inputs:
             dialog_args.append("--fail-on-unlabeled-inputs")
+        if args.dialog_audit_unlabeled_combos or args.dialog_fail_on_unlabeled_combos:
+            dialog_args.append("--audit-unlabeled-combos")
+        if args.dialog_fail_on_unlabeled_combos:
+            dialog_args.append("--fail-on-unlabeled-combos")
         if args.dialog_audit_unlabeled_drag_values or args.dialog_fail_on_unlabeled_drag_values:
             dialog_args.append("--audit-unlabeled-drag-values")
         if args.dialog_fail_on_unlabeled_drag_values:

@@ -216,6 +216,8 @@ def _combo_statement_end(text: str, call_end: int) -> int:
                 return -1
             i = close + 1
             continue
+        if ch == "}" or ch == ",":
+            return i - 1
         if ch == ";":
             return i
         i += 1
@@ -276,7 +278,6 @@ def audit_unlabeled_combos(source_dir: Path, exclude_dirs: List[str] | None = No
             if labeled:
                 continue
             line = cleaned.count("\n", 0, match.start()) + 1
-            line_start = cleaned.rfind("\n", 0, match.start()) + 1
             locations.append({"file": rel, "line": line, "snippet": " ".join(statement.split())[:180]})
     locations.sort(key=lambda item: (item["file"], item["line"], item["snippet"]))
     return {"unlabeled_combos_count": len(locations), "unlabeled_combos": locations}
@@ -931,7 +932,7 @@ def render_markdown(report: Dict[str, Any]) -> str:
         lines += ["## Unlabeled ComboBox controls", "",
                   f"- Unlabeled controls: {report.get('unlabeled_combos_count', 0)}"]
         for item in report.get("unlabeled_combos", []):
-            lines.append(f"  - `{item['file']}:{item['line']}` ??{item['snippet']}")
+            lines.append(f"  - `{item['file']}:{item['line']}` — {item['snippet']}")
         lines.append("")
     return "\n".join(lines)
 
