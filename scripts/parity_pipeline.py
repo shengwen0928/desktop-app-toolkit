@@ -322,6 +322,10 @@ def main() -> int:
                      help="Forward --probe-accent-rect to every visual-parity-auditor run (capture-manifest, batch-manifest, pairs-json, single PNG pair); adds primary_button_probe (accent-colour button rect delta_xywh).")
     six.add_argument("--visual-probe-layout-boxes", action="store_true", default=False,
                      help="Forward --probe-layout-boxes to every visual-parity-auditor run (capture-manifest, batch-manifest, pairs-json, single PNG pair); adds layout_box_probes.")
+    six.add_argument("--visual-inner-inset-px", type=int, default=0,
+                     help="When > 0, forward --inner-inset-px N to visual-parity-auditor (capture-manifest / batch-manifest modes): adds interior-inset parity beside full-frame.")
+    six.add_argument("--visual-baseline-report", type=Path, default=None,
+                     help="Previous visual-parity JSON forwarded as --baseline-report to visual-parity-auditor (capture-manifest / batch-manifest modes); adds baseline delta.")
     six.add_argument("--visual-report", type=Path, default=None,
                      help="Pre-built visual-parity-auditor JSON report (used when --visual-ref-png/--visual-cand-png are not given).")
     six.add_argument("--a11y-input-json", type=Path, default=None,
@@ -592,6 +596,16 @@ def main() -> int:
     if args.visual_probe_layout_boxes:
         align_args = align_args + ["--probe-layout-boxes"]
 
+    if args.visual_inner_inset_px < 0:
+        parser.error("--visual-inner-inset-px must be >= 0")
+    batch_extra_args = []
+    if args.visual_inner_inset_px > 0:
+        batch_extra_args += ["--inner-inset-px", str(args.visual_inner_inset_px)]
+    if args.visual_baseline_report is not None:
+        batch_extra_args += ["--baseline-report",
+                             str(args.visual_baseline_report.resolve(strict=True))]
+    diff_dir_args = diff_dir_args + batch_extra_args
+
     if args.visual_capture_manifest is not None and args.visual_report is None:
         visual_report = rep / f"{pre}visual_capture_parity.json"
         _run_step(toolkit_py, "visual-parity-auditor", [
@@ -664,6 +678,10 @@ def main() -> int:
             dash_args.append("--fail-on-gate-gap")
         _run_step(toolkit_py, "parity-dashboard", dash_args)
     print("=== [parity-pipeline] SUMMARY ===", flush=True)
+    if args.visual_inner_inset_px > 0:
+        print(f"[parity-pipeline] visual_inner_inset_px: {args.visual_inner_inset_px}", flush=True)
+    if args.visual_baseline_report is not None:
+        print(f"[parity-pipeline] visual_baseline_report: {args.visual_baseline_report}", flush=True)
     if args.live_capture_plan is not None:
         print(f"[parity-pipeline] capture_size_mismatches: {len(capture_mismatches)}", flush=True)
     for name in ("visual_capture_parity", "visual_batch_parity"):
