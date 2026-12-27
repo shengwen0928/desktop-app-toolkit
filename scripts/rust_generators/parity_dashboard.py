@@ -617,6 +617,11 @@ def _extract_ribbon(data: Dict[str, Any]) -> Dict[str, Any]:
         )
     }
     out["command_resolution_pct"] = _require_float(summ, "command_resolution_pct", label)
+    # Optional icon coverage fields are emitted by newer ribbon auditors.
+    if "icon_coverage_pct" in summ:
+        out["icon_assigned_count"] = _require_int(summ, "icon_assigned_count", label)
+        out["icon_missing_count"] = _require_int(summ, "icon_missing_count", label)
+        out["icon_coverage_pct"] = _require_float(summ, "icon_coverage_pct", label)
     # CUIX XML comparison is optional (absent when no --cuix-ribbon-xml was given to the auditor).
     if "cuix_panels_total" in summ:
         out["cuix_panels_total"] = _require_int(summ, "cuix_panels_total", label)
@@ -1481,6 +1486,10 @@ def _build_gate_checklist(sections: Dict[str, Any], control_style: Optional[Dict
         n = rp.get("commands_unresolved_count")
         if _is_count(n):
             add("Ribbon command resolution 100%", n == 0, f"unresolved={n}")
+        icon_missing = rp.get("icon_missing_count")
+        if _is_count(icon_missing) and isinstance(rp.get("icon_coverage_pct"), (int, float)) and not isinstance(rp.get("icon_coverage_pct"), bool):
+            coverage = float(rp["icon_coverage_pct"])
+            add("Ribbon icon coverage 100%", icon_missing == 0, f"missing={icon_missing}, coverage={coverage:g}%")
         n = rp.get("ribbon_silent_noop_risk_count")
         if _is_count(n):
             add("Ribbon silent-noop risks 0", n == 0, f"risks={n}")

@@ -410,6 +410,11 @@ def audit(
                 {"combo": combo, "canonical": canonical_base(ids_[0]), "commands": sorted(ids_), "entries": ours_detail[combo]}
             )
     wrapper_combos = {w["combo"] for w in wrapper_pairs}
+    duplicate_shortcuts = [
+        {"shortcut": combo, "commands": sorted({cid.lower() for cid in command_ids})}
+        for combo, command_ids in sorted(ours.items())
+        if len({canonical_base(cid) for cid in command_ids}) > 1
+    ]
 
     report: Dict[str, Any] = {
         "menu_files": [str(p) for p in menu_files],
@@ -432,6 +437,8 @@ def audit(
             {"combo": c, "entries": d} for c, d in sorted(ours_detail.items()) if len(d) > 1 and c not in wrapper_combos
         ],
         "own_shortcut_wrapper_pairs": wrapper_pairs,
+        "duplicate_shortcuts_count": len(duplicate_shortcuts),
+        "duplicate_shortcuts": duplicate_shortcuts,
     }
     if accelerator_xml is not None:
         acc = load_accelerators(accelerator_xml)
@@ -465,6 +472,11 @@ def to_markdown(r: Dict[str, Any]) -> str:
         f"- Invocation sites: {r['menu_invocation_sites']}; engine commands: {r['engine_commands_total']}; UI commands: {r['ui_commands_total']}",
         f"- Resolved by kind: {r['resolved_by_kind']}",
     ]
+    duplicates = r.get("duplicate_shortcuts", [])
+    lines.append(f"- Duplicate shortcuts: {r.get('duplicate_shortcuts_count', len(duplicates))}")
+    for duplicate in duplicates:
+        commands = ", ".join(f"`{command}`" for command in duplicate["commands"])
+        lines.append(f"  - `{duplicate['shortcut']}`: {commands}")
     if r.get("noop_invocations_count", 0) > 0:
         locs = [f"{n['file']}:{n['line']}" for n in r["noop_invocations"]]
         shown = ", ".join(locs[:10]) + (f", ... +{len(locs) - 10} more" if len(locs) > 10 else "")

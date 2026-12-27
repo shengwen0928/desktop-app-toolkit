@@ -93,7 +93,7 @@ def collect_command_labels(
     return labels
 
 
-UI_WIDGET_CALLS = ("show_dialog", "group_box", "button", "checkbox", "radio_value", "label", "hint_text", "on_hover_text")
+UI_WIDGET_CALLS = ("show_dialog", "group_box", "button", "checkbox", "radio_value", "label", "strong", "hint_text", "on_hover_text")
 _WIDGET_CALL_RX = re.compile(r"\b(" + "|".join(UI_WIDGET_CALLS) + r")\s*\(")
 _NON_ASCII_RX = re.compile(r"[^\x00-\x7f]")
 
@@ -187,10 +187,11 @@ def audit_hardcoded_ui_strings(
 
 
 _T_CALL_RX = re.compile(r'(?<![A-Za-z0-9_])(?:i18n::)?t\(\s*"((?:[^"\\]|\\.)*)"\s*\)')
+_TL_MACRO_RX = re.compile(r'(?<![A-Za-z0-9_])tl!\(\s*"((?:[^"\\]|\\.)*)"')
 
 
 def audit_t_calls(ui_dir: Path, tsv_path: Path, limit: int = 50) -> dict[str, Any]:
-    """Find direct literal `t("...")` / `i18n::t("...")` calls whose key is absent from the TSV."""
+    """Find literal translation calls and `tl!` keys absent from the TSV."""
     root = ui_dir.resolve(strict=True)
     have = load_tsv_keys(tsv_path)
     used: set[str] = set()
@@ -198,13 +199,14 @@ def audit_t_calls(ui_dir: Path, tsv_path: Path, limit: int = 50) -> dict[str, An
         if is_test_path(rs.relative_to(root)):
             continue
         text = strip_cfg_test_blocks(rs.read_text(encoding="utf-8-sig", errors="replace"))
-        for m in _T_CALL_RX.finditer(text):
-            line_start = text.rfind("\n", 0, m.start()) + 1
-            if text[line_start:m.start()].lstrip().startswith("//"):
-                continue
-            key = _unescape_rust(m.group(1))
-            if key.strip():
-                used.add(key)
+        for rx in (_T_CALL_RX, _TL_MACRO_RX):
+            for m in rx.finditer(text):
+                line_start = text.rfind("\n", 0, m.start()) + 1
+                if text[line_start:m.start()].lstrip().startswith("//"):
+                    continue
+                key = _unescape_rust(m.group(1))
+                if key.strip():
+                    used.add(key)
     missing = sorted(k for k in used if k not in have)
     return {
         "t_call_keys_count": len(used),
