@@ -554,6 +554,14 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--port", type=int, help="live app control channel port (127.0.0.1)")
     ap.add_argument("--host", default="127.0.0.1", help="control channel host (default 127.0.0.1)")
     ap.add_argument("--token", default=None, help="optional control channel auth token")
+    ap.add_argument("--token-file", metavar="TEMPLATE", default=None,
+                    help="path template of the per-port auth token file the app writes at startup, "
+                         "e.g. '{localappdata}\\aiwcad-control-{port}.token' (placeholders {port}, "
+                         "{localappdata}, {temp}). Waited for up to --startup-timeout-sec, read as "
+                         "UTF-8 and stripped; overrides --token")
+    ap.add_argument("--wait-ready-min-elements", type=int, default=0, metavar="INT",
+                    help="before the first case, poll the a11y RPC until at least INT visible "
+                         "elements exist (default 0 = skip); bounded by --startup-timeout-sec")
     ap.add_argument("--spec-json", help="JSON list of interactive test cases")
     ap.add_argument("--output-json", required=True, help="report JSON (or generated spec) to write")
     ap.add_argument("--output-md", default=None, help="optional Markdown report to write")
@@ -648,17 +656,75 @@ def launch_app(args: argparse.Namespace, port: int) -> "subprocess.Popen[bytes]"
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def expand_token_path(template: str, port: int) -> Path:
+    """Substitute {port}, {localappdata} and {temp} placeholders in a token-file template."""
+    values = {
+        "port": str(port),
+        "localappdata": os.environ.get("LOCALAPPDATA", ""),
+        "temp": os.environ.get("TEMP") or os.environ.get("TMPDIR") or "/tmp",
+    }
+    for key, val in values.items():
+        template = template.replace("{" + key + "}", val)
+    return Path(template)
+
+
+def wait_token_file(path: Path, deadline: float,
+                    proc: "Optional[subprocess.Popen[bytes]]") -> str:
+    """Poll until the token file exists and is non-empty; return its stripped UTF-8 content.
+    `deadline` is a time.monotonic() value."""
+    while time.monotonic() < deadline:
+        if path.is_file():
+            try:
+                tok = path.read_text(encoding="utf-8-sig").strip()
+            except OSError:
+                tok = ""
+            if tok:
+                return tok
+        if proc is not None and proc.poll() is not None:
+            raise RuntimeError(f"launched app exited (code {proc.returncode}) before token "
+                               f"file appeared: {path}")
+        time.sleep(0.1)
+    raise RuntimeError(f"token file did not appear (or stayed empty) before the "
+                       f"startup timeout: {path}")
+
+
+def resolve_token(args: argparse.Namespace, port: int, deadline: float,
+                  proc: "Optional[subprocess.Popen[bytes]]") -> Optional[str]:
+    """--token-file wins over --token when given."""
+    if args.token_file:
+        return wait_token_file(expand_token_path(args.token_file, port), deadline, proc)
+    return args.token
+
+
+def wait_ready(auditor: "Auditor", min_elements: int, budget_sec: float) -> int:
+    """Poll the a11y RPC until at least `min_elements` visible elements exist.
+    Returns the last visible count; raises RuntimeError on timeout."""
+    deadline = time.monotonic() + max(0.1, budget_sec)
+    count = 0
+    while True:
+        els = auditor.elements()
+        if els is not None:
+            count = sum(1 for e in els if is_visible(e))
+            if count >= min_elements:
+                return count
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"wait-ready timeout after {budget_sec:.1f}s: "
+                               f"{count} < {min_elements} visible elements")
+        time.sleep(0.4)
+
+
 def wait_for_channel(args: argparse.Namespace, port: int,
                      proc: "subprocess.Popen[bytes]") -> Channel:
     """Connect once the spawned app accepts connections; fail fast if it exits early."""
     deadline = time.monotonic() + max(0.1, args.startup_timeout_sec)
+    token = resolve_token(args, port, deadline, proc)
     last: Optional[Exception] = None
     while time.monotonic() < deadline:
         code = proc.poll()
         if code is not None:
             raise RuntimeError(f"launched app exited early with code {code}")
         try:
-            return Channel(args.host, port, args.token, timeout=max(0.05, args.timeout_ms / 1000.0))
+            return Channel(args.host, port, token, timeout=max(0.05, args.timeout_ms / 1000.0))
         except OSError as e:
             last = e
             time.sleep(0.25)
@@ -781,12 +847,24 @@ def main(argv: Optional[List[str]] = None) -> int:
                   file=sys.stderr)
             return 2
         try:
-            ch = Channel(args.host, args.port, args.token, timeout=max(0.05, args.timeout_ms / 1000.0))
-        except OSError as e:
+            token = resolve_token(args, args.port,
+                                  time.monotonic() + max(0.1, args.startup_timeout_sec), None)
+            ch = Channel(args.host, args.port, token, timeout=max(0.05, args.timeout_ms / 1000.0))
+        except (OSError, RuntimeError) as e:
             print(f"error: cannot connect to {args.host}:{args.port}: {e}", file=sys.stderr)
             return 2
     try:
         auditor = Auditor(ch, args)
+        if args.wait_ready_min_elements > 0:
+            try:
+                wait_ready(auditor, args.wait_ready_min_elements, args.startup_timeout_sec)
+            except RuntimeError as e:
+                if proc is not None:
+                    shutdown_launched(proc, ch, args.quit_method)
+                    proc = None
+                ch.close()
+                print(f"error: {e}", file=sys.stderr)
+                return 2
         results = [auditor.run_case(c) for c in cases]
     finally:
         try:

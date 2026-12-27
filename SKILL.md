@@ -1932,3 +1932,10 @@ Wave 263：`i18n_parity_auditor.py --audit-cmd-labels-dir DIR` 遞迴檢查 Rust
 - 新增 `--launch-cmd CMD`（字串或 JSON 清單，含 `{port}` 佔位符，如 `target\release\aiwcad.exe --sample --control {port}`）、`--cwd DIR`、`--startup-timeout-sec FLOAT`（預設 20.0，等待控制通道可連線）與 `--quit-method METHOD`（預設 `app.quit`）。`--port` 為 0 或省略時以 `socket.bind(('127.0.0.1', 0))` 自動挑選空閒埠；若指定埠已有程序在監聽則拒絕啟動，絕不碰既有的使用者程序。
 - 稽核結束（含例外）時於 `finally` 先呼叫 `--quit-method` 優雅關閉，逾時再 `terminate`／`kill`，且只處理本工具自己啟動的子程序；啟動後提前結束或逾時未就緒則 exit 2。
 - 不帶 `--launch-cmd` 時，`--port PORT` 連線既有執行中應用程式的行為完全不變。
+
+## Wave 277
+
+- 實測 Wave 276 對真實 `aiwcad.exe` 稽核時發現：有控制通道的桌面應用程式啟動時會寫入每埠的驗證權杖檔（如 `{localappdata}\aiwcad-control-{port}.token`），而 `interactive_click_parity_auditor.py` 只接受靜態 `--token`。
+- 新增 `--token-file TEMPLATE`，支援 `{port}`、`{localappdata}`、`{temp}` 佔位符；於連線前（以 `--startup-timeout-sec` 為上限輪詢）等待展開後的權杖檔出現且內容非空，以 UTF-8（容忍 BOM）讀取並去除前後空白後傳入 `Channel(...)`。與 `--launch-cmd` 併用時，若子程序在權杖檔出現前結束則立即失敗；未啟動子程序（`--port` 連線既有應用程式）時同樣會等待權杖檔。指定 `--token-file` 時優先於 `--token`。
+- 新增 `--wait-ready-min-elements INT`（預設 0＝不等待）：大於 0 時，在執行第一個對話框案例前輪詢 `--a11y-method`（預設 `ui.elements`），直到可見元素數量達到 INT，上限為 `--startup-timeout-sec`，行為對齊 `live_ui_capture.py` 的 `wait_ready`；逾時則關閉本工具啟動的子程序並 exit 2。
+- 權杖檔逾時、子程序提前結束或未就緒皆以 exit 2 回報；不帶新參數時行為與 Wave 276 完全相同。
