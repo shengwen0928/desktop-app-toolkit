@@ -76,6 +76,7 @@ Routes a single command (`python toolkit.py <subcommand> ...`) across all evolve
   theme-parity-auditor -> Generic Theme Colour Parity & WCAG Contrast Auditor (dark/light token symmetry, text 4.5:1 / control 3.0:1).
   menu-shortcut-parity-auditor -> Generic Menu / Context-Menu Command Resolution & Keyboard Accelerator Parity Auditor.
   visual-parity-auditor -> Generic Visual Screenshot Parity Auditor (global + per-zone RGB/pixel/edge similarity, diff heatmap).
+  os-window-probe -> Generic Win32 OS-Window Probe (enumerate any process's windows; record dialog [w, h] into --reference-sizes-json).
   parity-dashboard -> Generic Real-Target Parity Dashboard Aggregator (combines corpus/alias/sysvar/dialog/stub reports).
   i18n-parity-audit -> Generic i18n Parity Auditor (UI macro keys + optional command-label sources vs locale TSV).
   pe-rsrc-dialog-batch -> Generic Parallel PE Dialog/DIALOGEX Batch Re-Extractor (full font, style, ex_style, help_id, DLU).
@@ -170,6 +171,7 @@ ROUTES = {
     "menu-shortcut-parity-auditor": ("python_module", "rust_generators.menu_shortcut_parity_auditor"),
     "visual-parity-auditor": ("python_module", "rust_generators.visual_screenshot_parity_auditor"),
     "live-ui-capture": ("python_module", "rust_generators.live_ui_capture"),
+    "os-window-probe": ("python_module", "rust_generators.os_window_probe"),
     "a11y-tree-auditor": ("python_module", "rust_generators.a11y_tree_auditor"),
     "interactive-click-parity-auditor": ("python_module", "rust_generators.interactive_click_parity_auditor"),
     "typography-icon-parity-auditor": ("python_module", "rust_generators.typography_icon_parity_auditor"),

@@ -1903,3 +1903,10 @@ Wave 263：`i18n_parity_auditor.py --audit-cmd-labels-dir DIR` 遞迴檢查 Rust
 - `live_ui_capture.py` 的 `screenshot` 步驟新增 `"close_after": true`（預設 false）：截圖後自動關閉由 `"command"` 開啟的對話框並等待 150ms（`close_wait_ms` 可調），避免批次擷取時對話框堆疊。預設以 `ui.key` 送出 Escape；可用 `"close_command"`（經 `command_method` 送出）或 `close_method`／`close_params` 覆寫。關閉失敗只記錄 `close_error`，不使截圖失敗。
 - 新增 `"capture_window": true`：沿用 PID 感知的 `capture_os_window`，另行擷取原生 Win32 子視窗，輸出預設為 `<out_png>_window.png`（`window_out_png` 可覆寫），結果記於 `window_capture`；標題比對預設取 `command`，亦可給 `title_regex`／`title_pattern`。
 - `dialog_binding_auditor.py --emit-missing-capture-plan` 產生的每個缺漏對話框步驟皆帶 `"close_after": true`，數十個對話框的擷取計畫可一次連續執行、零人工介入。
+
+## Wave 273
+
+- 新增 `scripts/rust_generators/os_window_probe.py`（`toolkit.py os-window-probe`）：以 stdlib + ctypes Win32 API 列舉任一執行中程序的所有可見視窗，零寫死路徑；非 Windows 主機以 exit 2 明確告知。
+- 以 `--process-name NAME`（如 `acad.exe`、`aiwcad.exe`）或 `--pid INT` 指定程序，`--title-regex REGEX` 可再過濾特定對話框；`--list` 逐行輸出 `{hwnd, pid, process_name, title, class_name, rect: [x,y,w,h], client_size: [cw,ch]}`。
+- `--record-key KEY --reference-sizes-json PATH` 將符合視窗的 `[w, h]` 合併寫入 `{dialog_key: [w, h]}` 對照表（保留其他鍵、原子取代），可直接交給 `interactive_click_parity_auditor.py --reference-sizes-json` 驗證 1:1 尺寸一致；`--size-source client` 可改記錄 client 尺寸（預設為視窗外框）。
+- `--screenshot-png PATH` 以 PrintWindow 擷取符合視窗存成 PNG（純 stdlib 編碼）；`--output-json PATH` 輸出完整 JSON 報告（`count`、`windows`、`selected`、`recorded`）。無符合視窗而要求記錄或截圖時 exit 1。
