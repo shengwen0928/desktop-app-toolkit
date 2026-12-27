@@ -262,6 +262,9 @@ def _extract_dialogs(data: Dict[str, Any]) -> Dict[str, Any]:
     panic_safety_violations_count = data.get("panic_safety_violations_count")
     if _is_count(panic_safety_violations_count):
         out["panic_safety_violations_count"] = panic_safety_violations_count
+    unsafe_code_violations_count = data.get("unsafe_code_violations_count")
+    if _is_count(unsafe_code_violations_count):
+        out["unsafe_code_violations_count"] = unsafe_code_violations_count
     unlabeled_text_inputs_count = data.get("unlabeled_text_inputs_count")
     if _is_count(unlabeled_text_inputs_count):
         out["unlabeled_text_inputs_count"] = unlabeled_text_inputs_count
@@ -371,6 +374,9 @@ def _extract_full_ui_dialogs(data: Dict[str, Any]) -> Dict[str, Any]:
     panic_safety_violations_count = data.get("panic_safety_violations_count")
     if _is_count(panic_safety_violations_count):
         out["panic_safety_violations_count"] = panic_safety_violations_count
+    unsafe_code_violations_count = data.get("unsafe_code_violations_count")
+    if _is_count(unsafe_code_violations_count):
+        out["unsafe_code_violations_count"] = unsafe_code_violations_count
     unlabeled_drag_values_count = data.get("unlabeled_drag_values_count")
     if _is_count(unlabeled_drag_values_count):
         out["unlabeled_drag_values_count"] = unlabeled_drag_values_count
@@ -1657,6 +1663,14 @@ def _build_gate_checklist(sections: Dict[str, Any], control_style: Optional[Dict
     if panic_safety_counts:
         n = max(panic_safety_counts)
         add("UI panic/unwrap safety 100%", n == 0, f"{n} unwrap/expect/panic call(s)")
+    unsafe_code_counts = [
+        report.get("unsafe_code_violations_count")
+        for report in (sections.get("dialog_bindings"), sections.get("full_ui_dialog_bindings"))
+        if isinstance(report, dict) and _is_count(report.get("unsafe_code_violations_count"))
+    ]
+    if unsafe_code_counts:
+        n = max(unsafe_code_counts)
+        add("UI zero unsafe code 100%", n == 0, f"{n} unsafe code occurrence(s)")
     ms = sections.get("menu_shortcut_parity")
     if isinstance(ms, dict) and _is_count(ms.get("duplicate_shortcuts_count")):
         n = ms["duplicate_shortcuts_count"]

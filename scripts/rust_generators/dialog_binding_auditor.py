@@ -777,6 +777,38 @@ def audit_panic_safety(source_dir: Path, exclude_dirs: List[str] | None = None) 
     return {"panic_safety_violations_count": len(locations), "panic_safety_violations": locations}
 
 
+def audit_unsafe_code(source_dir: Path, exclude_dirs: List[str] | None = None) -> Dict[str, Any]:
+    """Find unsafe Rust constructs and unsafe_code lint allowances in non-test source."""
+    patterns = (
+        ("unsafe_block", re.compile(r"\bunsafe\s*\{")),
+        ("unsafe_fn", re.compile(r'\bunsafe\s+(?:extern\s+(?:"[^"]*"\s+)?)?fn\b')),
+        ("unsafe_impl_trait", re.compile(r"\bunsafe\s+(?:impl|trait)\b")),
+        ("allow_unsafe_code", re.compile(r"\ballow\s*\(\s*unsafe_code\s*\)")),
+    )
+    locations: List[Dict[str, Any]] = []
+    if not source_dir.exists():
+        return {"unsafe_code_violations_count": 0, "unsafe_code_violations": locations}
+    for rust_file in iter_rust_files(source_dir, exclude_dirs):
+        try:
+            cleaned = _strip_rust_string_literals(
+                _clean_source(rust_file.read_text(encoding="utf-8", errors="ignore"))
+            )
+        except OSError:
+            continue
+        rel = rust_file.name if source_dir.is_file() else rust_file.relative_to(source_dir).as_posix()
+        for kind, pattern in patterns:
+            for match in pattern.finditer(cleaned):
+                line = cleaned.count("\n", 0, match.start()) + 1
+                line_start = cleaned.rfind("\n", 0, match.start()) + 1
+                line_end = cleaned.find("\n", match.start())
+                if line_end == -1:
+                    line_end = len(cleaned)
+                snippet = " ".join(cleaned[line_start:line_end].split())[:180]
+                locations.append({"file": rel, "line": line, "kind": kind, "snippet": snippet})
+    locations.sort(key=lambda item: (item["file"], item["line"], item["kind"]))
+    return {"unsafe_code_violations_count": len(locations), "unsafe_code_violations": locations}
+
+
 def audit_deprecated_egui(source_dir: Path, exclude_dirs: List[str] | None = None) -> Dict[str, Any]:
     """Find deprecated egui APIs in non-test Rust source files."""
     patterns = (
@@ -1313,6 +1345,13 @@ def render_markdown(report: Dict[str, Any]) -> str:
         for item in violations:
             lines.append(f"  - `{item['file']}:{item['line']}` \u2014 {item['kind']}: {item['snippet']}")
         lines.append("")
+    if "unsafe_code_violations_count" in report:
+        violations = report.get("unsafe_code_violations") or []
+        lines += ["## Unsafe code", "",
+                  f"- Violations: {report.get('unsafe_code_violations_count', 0)}"]
+        for item in violations:
+            lines.append(f"  - `{item['file']}:{item['line']}` — {item['kind']}: {item['snippet']}")
+        lines.append("")
     return "\n".join(lines)
 
 
@@ -1358,6 +1397,8 @@ def main(argv: List[str] | None = None) -> int:
     parser.add_argument("--fail-on-deprecated-egui", action="store_true", help="With --audit-deprecated-egui, exit 1 when deprecated egui APIs are found.")
     parser.add_argument("--audit-panic-safety", action="store_true", help="Find unwrap/expect calls and panic/todo/unimplemented macros in non-test Rust source files.")
     parser.add_argument("--fail-on-panic-safety", action="store_true", help="With --audit-panic-safety, exit 1 when panic-safety violations are found.")
+    parser.add_argument("--audit-unsafe-code", action="store_true", help="Find unsafe blocks, functions, impls/traits, and unsafe_code allowances in non-test Rust source files.")
+    parser.add_argument("--fail-on-unsafe-code", action="store_true", help="With --audit-unsafe-code, exit 1 when unsafe-code violations are found.")
     args = parser.parse_args(argv)
 
     if args.audit_all_static_a11y or args.fail_on_all_static_a11y:
@@ -1386,6 +1427,9 @@ def main(argv: List[str] | None = None) -> int:
         return 2
     if args.fail_on_panic_safety and not args.audit_panic_safety:
         print("error: --fail-on-panic-safety requires --audit-panic-safety", file=sys.stderr)
+        return 2
+    if args.fail_on_unsafe_code and not args.audit_unsafe_code:
+        print("error: --fail-on-unsafe-code requires --audit-unsafe-code", file=sys.stderr)
         return 2
     if args.fail_on_unlabeled_inputs and not args.audit_unlabeled_inputs:
         print("error: --fail-on-unlabeled-inputs requires --audit-unlabeled-inputs", file=sys.stderr)
@@ -1461,6 +1505,8 @@ def main(argv: List[str] | None = None) -> int:
         report.update(audit_deprecated_egui(src_root, args.exclude_dirs))
     if args.audit_panic_safety:
         report.update(audit_panic_safety(src_root, args.exclude_dirs))
+    if args.audit_unsafe_code:
+        report.update(audit_unsafe_code(src_root, args.exclude_dirs))
     def _item_rows(want_button: bool) -> List[Dict[str, Any]]:
         rows = [
             {
@@ -1615,6 +1661,10 @@ def main(argv: List[str] | None = None) -> int:
     if args.fail_on_panic_safety and report.get("panic_safety_violations_count", 0) > 0:
         count = report["panic_safety_violations_count"]
         print(f"panic-safety violations found: {count}", file=sys.stderr)
+        return 1
+    if args.fail_on_unsafe_code and report.get("unsafe_code_violations_count", 0) > 0:
+        count = report["unsafe_code_violations_count"]
+        print(f"unsafe-code violations found: {count}", file=sys.stderr)
         return 1
     if args.fail_on_unlabeled_inputs and report.get("unlabeled_text_inputs_count", 0) > 0:
         count = report["unlabeled_text_inputs_count"]
