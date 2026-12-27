@@ -328,6 +328,8 @@ def main() -> int:
     six.add_argument("--app-name", default="Target App")
     six.add_argument("--baseline-dashboard", type=Path, default=None)
     six.add_argument("--fail-on-regression", action="store_true")
+    six.add_argument("--fail-on-gate-gap", action="store_true", default=False,
+                     help="Forward --fail-on-gate-gap to parity-dashboard: exit 2 after writing outputs if any gate is not PASS.")
     six.add_argument("--inherit-from-baseline", action="store_true",
                      help="Forward --inherit-from-baseline to parity-dashboard (needs --baseline-dashboard): dimensions not refreshed this run inherit the baseline's report paths.")
     six.add_argument("--live-capture-plan", type=Path, default=None,
@@ -645,6 +647,8 @@ def main() -> int:
             dash_args.append("--inherit-from-baseline")
         if args.fail_on_regression:
             dash_args.append("--fail-on-regression")
+        if args.fail_on_gate_gap:
+            dash_args.append("--fail-on-gate-gap")
         _run_step(toolkit_py, "parity-dashboard", dash_args)
     print("=== [parity-pipeline] SUMMARY ===", flush=True)
     if args.live_capture_plan is not None:

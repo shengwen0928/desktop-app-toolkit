@@ -2144,6 +2144,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--i18n-report", default="", help="Optional JSON report from asset-i18n-sync --audit-ui-dir (7th dimension).")
     parser.add_argument("--baseline-dashboard", default="", help="Optional previous dashboard JSON; compare all shared dimensions and record regressions.")
     parser.add_argument("--fail-on-regression", action="store_true", help="Exit 1 if any input report or baseline comparison contains regressions.")
+    parser.add_argument("--fail-on-gate-gap", action="store_true", default=False, help="Exit 2 (after writing outputs) if any gate in the gate checklist is not PASS.")
     parser.add_argument("--output-json", default="", help="Optional output JSON dashboard path.")
     parser.add_argument("--output-md", default="", help="Optional output Markdown scorecard path.")
     parser.add_argument("--inherit-from-baseline", action="store_true", help="With --baseline-dashboard, inherit omitted report paths from the baseline's input_reports; explicit flags override.")
@@ -2200,6 +2201,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     print(json_text)
     if args.fail_on_regression and dash.get("regressions"):
         return 1
+    if args.fail_on_gate_gap:
+        total = dash.get("gate_total_count") or 0
+        if total > 0 and (dash.get("gate_pass_count") or 0) < total:
+            failing = [str(g.get("gate")) for g in dash.get("gate_checklist") or [] if g.get("status") != "PASS"]
+            print("error: gate gap(s): " + ", ".join(failing), file=sys.stderr)
+            return 2
     return 0
 
 
