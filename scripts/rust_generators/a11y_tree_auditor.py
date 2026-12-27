@@ -275,7 +275,11 @@ def load_capture_screens(path: Path, seen_paths: Optional[set] = None) -> Tuple[
     for step in steps:
         if not isinstance(step, dict) or not step.get("out_a11y_json"):
             continue
-        src = Path(step["out_a11y_json"]).resolve()
+        src = Path(step["out_a11y_json"])
+        if not src.is_absolute():
+            manifest_relative = path.parent / src
+            src = manifest_relative if manifest_relative.exists() or not src.exists() else src
+        src = src.resolve()
         if src in seen_paths:
             continue
         seen_paths.add(src)
@@ -321,6 +325,7 @@ def capture_manifest_markdown(rep: Dict[str, Any]) -> str:
         lines.append(f"| {screen['name']} | {summary['total_elements']} | {summary['unlabeled_interactive']} |")
     return "\n".join(lines) + "\n"
 
+
 def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(description="Generic accessibility tree parity auditor.")
     grp = p.add_mutually_exclusive_group(required=True)
@@ -331,6 +336,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--out-json", default=None)
     p.add_argument("--out-md", default=None)
     p.add_argument("--fail-on-issues", action="store_true", help="Exit 1 if critical a11y defects > 0")
+    p.add_argument("--fail-on-missing-a11y-files", action="store_true",
+                   help="Exit 2 if capture manifest references missing accessibility files")
     a = p.parse_args(argv)
 
     if a.capture_manifest:
@@ -361,6 +368,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             o.parent.mkdir(parents=True, exist_ok=True)
             o.write_text(capture_manifest_markdown(rep), encoding="utf-8")
         print(json.dumps({k: v for k, v in rep.items() if k != "screens"}, indent=2, ensure_ascii=False))
+        if a.fail_on_missing_a11y_files and rep.get("missing_a11y_files"):
+            print(f"error: {len(rep['missing_a11y_files'])} accessibility capture file(s) missing", file=sys.stderr)
+            return 2
         return 1 if a.fail_on_issues and rep["total_issues"] > 0 else 0
 
     if a.inputs_json:
