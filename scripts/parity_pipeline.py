@@ -257,6 +257,10 @@ def main() -> int:
                      help="Menus source file forwarded to dialog-binding-auditor as --menus-rs (dialog dispatch cross-check).")
     six.add_argument("--dialog-fail-on-missing-dispatch", action="store_true",
                      help="With --ui-menus-rs, pass --fail-on-missing-dialog-dispatch (auditor exits 2 on missing dispatch arms).")
+    six.add_argument("--dialog-audit-placeholders", action="store_true",
+                     help="Pass --audit-placeholders to the full-UI dialog-binding-auditor step.")
+    six.add_argument("--dialog-fail-on-placeholders", action="store_true",
+                     help="Pass --fail-on-placeholders to the full-UI dialog-binding-auditor step (also enables the audit).")
     six.add_argument("--full-ui-dialog-report", type=Path, default=None,
                      help="Pre-built whole-UI dialog-binding-auditor JSON report (used when --full-ui-dialog-dir is not given).")
     six.add_argument("--layout-source-dir", type=Path, default=None,
@@ -485,6 +489,10 @@ def main() -> int:
             "--output-report", str(full_ui_report),
             "--markdown", str(rep / f"{pre}dialog_bindings.md"),
         ]
+        if args.dialog_audit_placeholders:
+            dialog_args.append("--audit-placeholders")
+        if args.dialog_fail_on_placeholders:
+            dialog_args.append("--fail-on-placeholders")
         if args.dialog_audit_control_style:
             dialog_args.append("--audit-control-style")
             if args.dialog_only_styled_files:
@@ -678,6 +686,9 @@ def main() -> int:
             dash_args.append("--fail-on-gate-gap")
         _run_step(toolkit_py, "parity-dashboard", dash_args)
     print("=== [parity-pipeline] SUMMARY ===", flush=True)
+    if args.dialog_audit_placeholders or args.dialog_fail_on_placeholders:
+        mode = "fail-on-placeholders" if args.dialog_fail_on_placeholders else "audit-placeholders"
+        print(f"[parity-pipeline] dialog_placeholder_audit: active ({mode})", flush=True)
     if args.visual_inner_inset_px > 0:
         print(f"[parity-pipeline] visual_inner_inset_px: {args.visual_inner_inset_px}", flush=True)
     if args.visual_baseline_report is not None:
