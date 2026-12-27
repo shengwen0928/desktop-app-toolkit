@@ -93,7 +93,7 @@ def collect_command_labels(
     return labels
 
 
-UI_WIDGET_CALLS = ("show_dialog", "group_box", "button", "checkbox", "radio_value", "label")
+UI_WIDGET_CALLS = ("show_dialog", "group_box", "button", "checkbox", "radio_value", "label", "hint_text", "on_hover_text")
 _WIDGET_CALL_RX = re.compile(r"\b(" + "|".join(UI_WIDGET_CALLS) + r")\s*\(")
 _NON_ASCII_RX = re.compile(r"[^\x00-\x7f]")
 
