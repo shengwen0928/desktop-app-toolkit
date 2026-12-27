@@ -351,9 +351,13 @@ def main() -> int:
                      help="live-ui-capture plan JSON; run FIRST (before visual/a11y auditors), writing <reports-dir>/<prefix>_live_capture_manifest.json.")
     six.add_argument("--capture-fail-on-size-mismatch", action="store_true",
                      help="Forward --fail-on-size-mismatch to live-ui-capture (needs --live-capture-plan): the capture step exits 2 when any step has size_match false; mismatches are still printed.")
+    six.add_argument("--live-fail-on-overflow", action="store_true",
+                     help="Forward --fail-on-overflow to live-ui-capture (needs --live-capture-plan): the capture step exits 2 when any step overflows.")
     args = parser.parse_args()
     if args.capture_fail_on_size_mismatch and args.live_capture_plan is None:
         parser.error("--capture-fail-on-size-mismatch requires --live-capture-plan")
+    if args.live_fail_on_overflow and args.live_capture_plan is None:
+        parser.error("--live-fail-on-overflow requires --live-capture-plan")
     if args.fail_on_regression and args.baseline_dashboard is None:
         parser.error("--fail-on-regression requires --baseline-dashboard")
     if args.inherit_from_baseline and args.baseline_dashboard is None:
@@ -386,6 +390,8 @@ def main() -> int:
         ]
         if args.capture_fail_on_size_mismatch:
             capture_args.append("--fail-on-size-mismatch")
+        if args.live_fail_on_overflow:
+            capture_args.append("--fail-on-overflow")
         try:
             _run_step(toolkit_py, "live-ui-capture", capture_args)
         finally:

@@ -684,7 +684,13 @@ def _extract_menu_shortcut(data: Dict[str, Any]) -> Dict[str, Any]:
         )
     }
     out["menu_command_resolution_pct"] = _require_float(data, "menu_command_resolution_pct", label)
-    if "accelerators_total" in data and "accelerators_matched" in data:
+    has_accelerators_total = "accelerators_total" in data
+    has_accelerators_matched = "accelerators_matched" in data
+    if has_accelerators_total != has_accelerators_matched:
+        raise ValueError(
+            f"{label}: accelerators_total and accelerators_matched must be provided together"
+        )
+    if has_accelerators_total:
         out["accelerators_total"] = _require_int(data, "accelerators_total", label)
         out["accelerators_matched"] = _require_int(data, "accelerators_matched", label)
         out["accelerator_match_pct"] = _require_float(data, "accelerator_match_pct", label)
@@ -1506,7 +1512,7 @@ def _build_gate_checklist(sections: Dict[str, Any], control_style: Optional[Dict
             w = rp.get("ribbon_wired_pct", rp.get("wired_commands_pct"))
             w_s = f"{float(w):.2f}" if isinstance(w, (int, float)) and not isinstance(w, bool) else "n/a"
             add("Ribbon 100% wired (0 no-ops)", n == 0, f"{w_s}% wired ({n} no-op(s))")
-    ms =sections.get("menu_shortcut_parity")
+    ms = sections.get("menu_shortcut_parity")
     if isinstance(ms, dict) and _is_count(ms.get("duplicate_shortcuts_count")):
         n = ms["duplicate_shortcuts_count"]
         add("Menu shortcut conflicts 0", n == 0, f"{n} duplicate shortcut(s)")
